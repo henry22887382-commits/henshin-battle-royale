@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+
+class ZLayer(int, Enum):
+    GROUND = 0
+    AIR = 1
+
+
+class FormState(str, Enum):
+    TRANSFORMED = "TRANSFORMED"
+    HUMAN = "HUMAN"
+    ELIMINATED = "ELIMINATED"
+
+
+class Element(str, Enum):
+    NONE = "NONE"
+    FIRE = "FIRE"
+    WATER = "WATER"
+    ELECTRIC = "ELECTRIC"
+    WIND = "WIND"
+    ICE = "ICE"
+
+
+class StatusType(str, Enum):
+    WET = "WET"            # 潮濕：強化電傳導與麻痺
+    BURN = "BURN"          # 灼燒：持續扣能 + 降防
+    PARALYZE = "PARALYZE"  # 麻痺：定身 / 中斷動作
+    POISON = "POISON"      # 中毒：緩速 + 延長冷卻
+    FREEZE = "FREEZE"      # 凍結：無法移動 + 碎冰額外扣能
+    SLEEP = "SLEEP"        # 睡眠：失去行動能力，受擊驚醒首擊加傷
+    STUN = "STUN"          # 暈眩：切換被打斷或撞牆暈眩
+
+
+class AttackMode(str, Enum):
+    BASIC = "BASIC"
+    ARMOR = "ARMOR"
+    POWER = "POWER"
+
+
+class ActionType(str, Enum):
+    NONE = "NONE"
+    ATTACK = "ATTACK"
+    DODGE = "DODGE"
+    DEFEND = "DEFEND"
+    Z_MOBILITY = "Z_MOBILITY"
+    POWER_ACTIVE = "POWER_ACTIVE"
+    FINISHER = "FINISHER"
+    ARMOR_SPECIAL = "ARMOR_SPECIAL"
+    SWAP_ARMOR = "SWAP_ARMOR"
+    SWAP_FINISHER = "SWAP_FINISHER"
+    SWAP_POWER = "SWAP_POWER"
+    SWITCH_ATTACK_MODE = "SWITCH_ATTACK_MODE"
+    TRANSFORM = "TRANSFORM"
+    ACTIVATE_SPECIAL_FORM = "ACTIVATE_SPECIAL_FORM"
+    INTERACT = "INTERACT"
+
+
+@dataclass(frozen=True)
+class PowerDef:
+    id: str
+    name: str
+    theme: str
+    tier: int  # 1, 2, 3
+    atk_mult: float = 1.0
+    def_mult: float = 1.0
+    speed_mult: float = 1.0
+    drain_mult: float = 1.0
+    human_regen_mult: float = 1.0
+    push_mult: float = 1.0
+    vision_bonus: float = 0.0
+    xray_radius: float = 0.0
+    dodge_cd_mult: float = 1.0
+    has_special_attack: bool = False
+    special_attack_range: float = 0.0
+    special_attack_damage: float = 0.0
+    special_attack_element: Element = Element.NONE
+    special_attack_3d: bool = False
+    active_name: str = ""
+    active_cooldown: int = 80
+    cooldown_mult: float = 1.0
+    status_dur_mult: float = 1.0
+    pickup_radius_bonus: float = 0.0
+    melee_range_bonus: float = 0.0
+    stealth_in_grass: bool = False
+    grants_z_mobility: bool = False
+    special_form_drain_mult: float = 2.5
+    special_form_power_mult: float = 1.45
+
+
+@dataclass(frozen=True)
+class ArmorDef:
+    id: str
+    name: str
+    category: str  # WEAPON, MOBILITY, SPECIAL, HIGH
+    tier: int
+    changes_basic_attack: bool = False
+    attack_range: float = 2.6
+    attack_damage: float = 9.0
+    attack_cooldown: int = 10
+    attack_element: Element = Element.NONE
+    is_3d_ranged: bool = False
+    push_force: float = 1.5
+    sleep_build: float = 0.0
+    poison_build: float = 0.0
+    atk_bonus: float = 0.0
+    def_bonus: float = 0.0
+    speed_bonus: float = 0.0
+    grants_z_mobility: bool = False
+    projectile_immune: bool = False
+    grants_xray: bool = False
+    auto_cleanse_cost: float = 0.0
+    destruct_mult: float = 1.0
+    pull_z_down: bool = False
+    special_slot_cost: float = 0.0
+    special_cooldown: int = 60
+    has_armor_finisher: bool = False
+    armor_finisher_cost: float = 1.0
+
+
+@dataclass(frozen=True)
+class FinisherDef:
+    id: str
+    name: str
+    category: str
+    is_enchant: bool = False
+    is_high_tier: bool = False
+    slot_cost: float = 1.0
+    cooldown: int = 60
+    damage: float = 26.0
+    range_radius: float = 4.5
+    element: Element = Element.NONE
+    applies_status: StatusType | None = None
+    status_duration: int = 40
+    push_force: float = 3.0
+    is_3d: bool = False
+    jumps_z: bool = False
+    ignores_defense: bool = False
+    destruct_obstacles: bool = False
+    dash_distance: float = 0.0
+    freeze_time_ticks: int = 0
+
+
+@dataclass
+class Driver:
+    power_slots: int = 1
+    armor_slots: int = 1
+    finisher_slots: int = 1
+    equipped_power: str = "fire_bird"
+    power_level: int = 1
+    max_power_level: int = 3
+    special_form_unlocked: bool = False
+    special_form_active: bool = False
+    equipped_armors: list[str] = field(default_factory=lambda: ["reinforce_armor"])
+    equipped_finishers: list[str] = field(default_factory=lambda: ["final_impact"])
+
+
+@dataclass
+class Fighter:
+    id: str
+    name: str
+    is_human_controlled: bool = False
+    x: float = 60.0
+    y: float = 60.0
+    z_layer: ZLayer = ZLayer.GROUND
+    z_air_timer: int = 0
+    facing_x: float = 1.0
+    facing_y: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+
+    form: FormState = FormState.TRANSFORMED
+    energy: float = 100.0
+    max_energy: float = 100.0
+    finisher_slots_energy: float = 2.0
+    max_finisher_slots_energy: float = 2.0
+    coins: int = 20
+
+    driver: Driver = field(default_factory=Driver)
+    bag_powers: list[str] = field(default_factory=list)
+    bag_armors: list[str] = field(default_factory=list)
+    bag_finishers: list[str] = field(default_factory=list)
+    has_final_enhancer: bool = False
+
+    attack_mode: AttackMode = AttackMode.ARMOR
+    enchant_charges: int = 0
+    invuln_ticks: int = 0
+    defend_ticks: int = 0
+    stealth_ticks: int = 0
+    super_armor_ticks: int = 0
+    overdrive_ticks: int = 0
+    crit_next_hit: bool = False
+    dodge_cd: int = 0
+    attack_cd: int = 0
+    power_active_cd: int = 0
+    finisher_cd: int = 0
+    armor_special_cd: int = 0
+    history_ring: list[tuple[float, float, float]] = field(default_factory=list)
+
+    switching_ticks: int = 0
+    pending_switch_action: dict[str, Any] | None = None
+    casting_ticks: int = 0
+    pending_cast_action: dict[str, Any] | None = None
+
+    statuses: dict[StatusType, int] = field(default_factory=dict)
+    sleep_progress: float = 0.0
+    kills: int = 0
+    damage_dealt: float = 0.0
+    survived_ticks: int = 0
+    elimination_order: int = 0
+    action_counts: dict[str, int] = field(default_factory=dict)
+    stuck_move_ticks: int = 0
+    hits_landed: int = 0
+
+    @property
+    def is_low_energy_fx(self) -> bool:
+        return self.form == FormState.TRANSFORMED and (self.energy / self.max_energy) <= 0.25
+
+
+@dataclass
+class Obstacle:
+    id: str
+    x: float
+    y: float
+    width: float
+    height: float
+    is_high: bool  # True = 高掩體, False = 矮掩體
+    destructible: bool = False
+    hp: float = 100.0
+
+
+@dataclass
+class Device:
+    id: str
+    kind: str  # "CAR", "HYDRANT", "WIRE"
+    x: float
+    y: float
+    radius: float = 1.6
+    triggered: bool = False
+    fuse_ticks: int = 0
+    linked_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TerrainPatch:
+    id: str
+    kind: str  # "GRASS", "WATER", "FIRE", "ICE", "POISON_CLOUD", "ROCK_WALL"
+    x: float
+    y: float
+    radius: float
+    ttl_ticks: int = -1  # -1 = 永久
+
+
+@dataclass
+class VendingMachine:
+    id: str
+    x: float
+    y: float
+    grid_pair: str
+    cooldown_ticks: int = 0
+
+
+@dataclass
+class Monster:
+    id: str
+    is_boss: bool
+    x: float
+    y: float
+    hp: float
+    max_hp: float
+    atk: float
+    reward_coins: int
+    respawn_ticks: int = 0
+
+
+@dataclass
+class LootDrop:
+    id: str
+    kind: str  # "POWER", "ARMOR", "FINISHER", "FINAL_ENHANCER", "COINS"
+    item_id: str
+    x: float
+    y: float
+    amount: int = 0
+
+
+@dataclass
+class Airdrop:
+    id: str
+    x: float
+    y: float
+    eta_ticks: int
+    landed: bool = False
+    items: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class Projectile:
+    id: str
+    owner_id: str
+    x: float
+    y: float
+    z_layer: ZLayer
+    vx: float
+    vy: float
+    is_3d: bool
+    damage: float
+    element: Element
+    push_force: float
+    sleep_build: float = 0.0
+    poison_build: float = 0.0
+    ttl_ticks: int = 30
+    radius: float = 0.6
+
+
+@dataclass
+class BotAction:
+    move_x: float = 0.0
+    move_y: float = 0.0
+    aim_x: float = 1.0
+    aim_y: float = 0.0
+    action: ActionType = ActionType.NONE
+    slot_index: int = 0
+    item_id: str = ""
+    interact_kind: str = ""  # "DRAW_ITEM", "SELL_EXTRA", "UPGRADE_POWER", "UPGRADE_DRIVER", "PICKUP"

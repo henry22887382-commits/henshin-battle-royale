@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>《變身大亂鬥》0.1m³ 立體像素 2.5D 觀察窗</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #060911;
+    color: #e2e8f0;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+  #main { flex: 1; display: flex; flex-direction: column; position: relative; }
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: #0f172a;
+    border-bottom: 1px solid #1e293b;
+    font-size: 13px;
+    z-index: 20;
+  }
+  button, select {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  button:hover { background: #334155; }
+  button.active { background: #2563eb; border-color: #60a5fa; }
+  #viewport { flex: 1; position: relative; overflow: hidden; }
+  #webgl-container { width: 100%; height: 100%; }
+  #hud-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  #minimap-wrap {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px;
+    pointer-events: none;
+    z-index: 15;
+  }
+  #minimap-title { font-size: 11px; color: #94a3b8; margin-bottom: 4px; text-align: center; }
+  #hud-help {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 11px;
+    line-height: 1.55;
+    pointer-events: none;
+    color: #cbd5e1;
+    z-index: 15;
+  }
+  #sidebar {
+    width: 360px;
+    background: #0b1120;
+    border-left: 1px solid #1e293b;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 20;
+  }
+  #sidebar h2 {
+    font-size: 13px;
+    padding: 10px 14px;
+    border-bottom: 1px solid #1e293b;
+    color: #93c5fd;
+  }
+  #fighters-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .card {
+    background: #131c2e;
+    border: 1px solid #293548;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .card.human-ctrl { border-color: #38bdf8; box-shadow: 0 0 0 1px #38bdf8; }
+  .card.eliminated { opacity: 0.4; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+  .bar-bg { height: 7px; background: #090d16; border-radius: 4px; overflow: hidden; margin: 4px 0; }
+  .bar-fill { height: 100%; transition: width 0.08s linear; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .tag {
+    background: #0f172a;
+    border: 1px solid #334155;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+  #events-log {
+    height: 145px;
+    border-top: 1px solid #1e293b;
+    padding: 8px 12px;
+    overflow-y: auto;
+    font-size: 11px;
+    background: #070b14;
+  }
+  .evt { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<div id="main">
+  <div id="toolbar">
+    <strong>變身大亂鬥 0.1m³ Voxel 2.5D</strong>
+    <span id="tick-info" style="color:#93c5fd">Tick: 0</span>
+    <button id="btn-pause">暫停</button>
+    <button class="spd active" data-s="1">1x</button>
+    <button class="spd" data-s="2">2x</button>
+    <button class="spd" data-s="4">4x</button>
+    <select id="mode-select">
+      <option value="COMPACT">緊湊 (12-9-5-死鬥)</option>
+      <option value="STANDARD">標準 (6-6-5-4-3-2-死鬥)</option>
+    </select>
+    <button id="btn-reset">重開</button>
+    <button id="btn-center">鏡頭置中</button>
+    <button id="btn-follow">跟隨接管: 關</button>
+    <button id="btn-release">純觀戰</button>
+  </div>
+
+  <div id="viewport">
+    <div id="webgl-container"></div>
+    <canvas id="hud-overlay"></canvas>
+    <div id="minimap-wrap">
+      <div id="minimap-title">5×5 都市縮圈圖 (500m)</div>
+      <canvas id="minimap" width="135" height="135"></canvas>
+    </div>
+    <div id="hud-help">
+      <strong>鏡頭</strong>：滾輪縮放 ｜ 左鍵平移 ｜ 右鍵旋轉<br/>
+      <strong>手操</strong>：WASD 移動 ｜ Space 普攻 ｜ Shift 閃避 ｜ F 必殺<br/>
+      E Z軸機動 ｜ Q 切換普攻 ｜ R 變身 ｜ G 撿裝/販賣機
+    </div>
+  </div>
+</div>
+
+<div id="sidebar">
+  <h2>參賽者客觀狀態（物品欄 / 資源 / 能量）</h2>
+  <div id="fighters-list"></div>
+  <div id="events-log"></div>
+</div>
+
+<script src="/vendor/three.min.js"></script>
+<script>
+const VOXEL_UNIT = 0.1; // 統一 0.1m³ 體素單元
+const container = document.getElementById("webgl-container");
+const hudCanvas = document.getElementById("hud-overlay");
+const hudCtx = hudCanvas.getContext("2d");
+const mmCanvas = document.getElementById("minimap");
+const mmCtx = mmCanvas.getContext("2d");
+
+let state = null;
+let controlledId = null;
+const keys = {};
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x090d16);
+
+const camera = new THREE.OrthographicCamera(-50, 50, 50, -50, 1, 1600);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.85);
+dirLight.position.set(160, 320, 200);
+scene.add(dirLight);
+
+let camTarget = new THREE.Vector3(250, 0, 250);
+let camYaw = Math.PI * 0.25;
+let camViewSize = 26; // 近距離清晰觀看 0.1m³ 體素人物與街道
+let followControlled = false;
+let dragMode = null;
+let lastMouse = { x: 0, y: 0 };
+
+function updateCamera() {
+  const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+  camera.left = -camViewSize * aspect;
+  camera.right = camViewSize * aspect;
+  camera.top = camViewSize;
+  camera.bottom = -camViewSize;
+  camera.updateProjectionMatrix();
+
+  const dist = 420;
+  const pitch = 0.62;
+  camera.position.set(
+    camTarget.x + Math.sin(camYaw) * Math.cos(pitch) * dist,
+    Math.sin(pitch) * dist,
+    camTarget.z + Math.cos(camYaw) * Math.cos(pitch) * dist
+  );
+  camera.lookAt(camTarget);
+}
+
+function onResize() {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  renderer.setSize(w, h);
+  hudCanvas.width = w;
+  hudCanvas.height = h;
+  updateCamera();
+}
+window.addEventListener("resize", onResize);
+onResize();
+
+container.addEventListener("contextmenu", e => e.preventDefault());
+container.addEventListener("wheel", e => {
+  e.preventDefault();
+  const factor = e.deltaY > 0 ? 1.12 : 0.89;
+  camViewSize = Math.max(10, Math.min(260, camViewSize * factor));
+  updateCamera();
+}, { passive: false });
+
+container.addEventListener("mousedown", e => {
+  dragMode = e.button === 2 ? "rotate" : "pan";
+  lastMouse = { x: e.clientX, y: e.clientY };
+});
+window.addEventListener("mouseup", () => { dragMode = null; });
+window.addEventListener("mousemove", e => {
+  if (!dragMode) return;
+  const dx = e.clientX - lastMouse.x;
+  const dy = e.clientY - lastMouse.y;
+  lastMouse = { x: e.clientX, y: e.clientY };
+  if (dragMode === "rotate") {
+    camYaw -= dx * 0.008;
+  } else {
+    followControlled = false;
+    updateFollowBtn();
+    const panScale = (camViewSize * 2) / Math.max(1, container.clientHeight);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+    const fwdX = -Math.sin(camYaw);
+    const fwdZ = -Math.cos(camYaw);
+    camTarget.x = Math.max(0, Math.min(500, camTarget.x - (rightX * dx - fwdX * dy) * panScale));
+    camTarget.z = Math.max(0, Math.min(500, camTarget.z - (rightZ * dx - fwdZ * dy) * panScale));
+  }
+  updateCamera();
+});
+
+// ============================================================================
+// 0.1m³ 體素模型建構器 (InstancedMesh，只用等大 0.1×0.1×0.1 立方體)
+// ============================================================================
+const sharedVoxelGeo = new THREE.BoxGeometry(VOXEL_UNIT, VOXEL_UNIT, VOXEL_UNIT);
+const sharedVoxelMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+
+// 每個模型擁有獨立材質實例，避免低血量紅閃污染全場物件
+class VoxelModelBuilder {
+  constructor(voxelSize = VOXEL_UNIT) {
+    this.unit = voxelSize;
+    this.voxels = new Map(); // "x,y,z" -> colorHex
+  }
+  set(ix, iy, iz, colorHex) {
+    this.voxels.set(`${ix},${iy},${iz}`, colorHex);
+  }
+  fillBox(x0, y0, z0, x1, y1, z1, colorHex) {
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let z = z0; z <= z1; z++) {
+          this.set(x, y, z, colorHex);
+        }
+      }
+    }
+  }
+  buildInstancedMesh() {
+    const visible = [];
+    for (const [key, col] of this.voxels.entries()) {
+      const [x, y, z] = key.split(",").map(Number);
+      const exposed =
+        !this.voxels.has(`${x + 1},${y},${z}`) ||
+        !this.voxels.has(`${x - 1},${y},${z}`) ||
+        !this.voxels.has(`${x},${y + 1},${z}`) ||
+        !this.voxels.has(`${x},${y - 1},${z}`) ||
+        !this.voxels.has(`${x},${y},${z + 1}`) ||
+        !this.voxels.has(`${x},${y},${z - 1}`);
+      if (exposed) visible.push({ x, y, z, col });
+    }
+    const geo = this.unit === VOXEL_UNIT ? sharedVoxelGeo : new THREE.BoxGeometry(this.unit, this.unit, this.unit);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, visible.length));
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    visible.forEach((v, i) => {
+      dummy.position.set(v.x * this.unit, (v.z + 0.5) * this.unit, v.y * this.unit);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.setHex(v.col);
+      mesh.setColorAt(i, color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
+  }
+}
+
+// 都市與區域像素風地磚貼圖工廠 (NearestFilter 保持清晰像素格)
+function makeZoneTexture(zone) {
+  const cv = document.createElement("canvas");
+  cv.width = 100;
+  cv.height = 100;
+  const g = cv.getContext("2d");
+
+  if (zone === "CITY" || zone === "CONTEST") {
+    // 人行道外框 + 雙向柏油馬路 + 白斑馬線 + 黃虛線
+    g.fillStyle = "#475569";
+    g.fillRect(0, 0, 100, 100);
+    g.fillStyle = "#1e293b"; // 十字柏油道路
+    g.fillRect(0, 36, 100, 28);
+    g.fillRect(36, 0, 28, 100);
+    g.fillStyle = "#334155"; // 街區地塊
+    g.fillRect(4, 4, 28, 28); g.fillRect(68, 4, 28, 28);
+    g.fillRect(4, 68, 28, 28); g.fillRect(68, 68, 28, 28);
+    // 黃色車道線
+    g.fillStyle = "#facc15";
+    for (let i = 0; i < 100; i += 8) {
+      if (i < 34 || i > 64) {
+        g.fillRect(i, 49, 4, 2);
+        g.fillRect(49, i, 2, 4);
+      }
+    }
+    // 斑馬線
+    g.fillStyle = "#e2e8f0";
+    for (let i = 38; i < 62; i += 5) {
+      g.fillRect(31, i, 4, 3);
+      g.fillRect(65, i, 4, 3);
+      g.fillRect(i, 31, 3, 4);
+      g.fillRect(i, 65, 3, 4);
+    }
+  } else if (zone === "SCRAPYARD") {
+    g.fillStyle = "#2b2523";
+    g.fillRect(0, 0, 100, 100);
+    g.fillStyle = "#3c322e";
+    for (let i = 0; i < 60; i++) {
+      g.fillRect((i * 17) % 94, (i * 29) % 94, 4, 4);
+    }
+    g.strokeStyle = "#574942";
+    g.lineWidth = 2;
+    g.strokeRect(3, 3, 94, 94);
+  } else if (zone === "FOREST") {
+    g.fillStyle = "#193825";
+    g.fillRect(0, 0, 100, 100);
+    g.fillStyle = "#224a31";
+    for (let i = 0; i < 80; i++) {
+      g.fillRect((i * 13) % 96, (i * 23) % 96, 3, 3);
+    }
+    // 公園泥土小徑
+    g.fillStyle = "#4d3e32";
+    g.fillRect(45, 0, 10, 100);
+    g.fillRect(0, 45, 100, 10);
+  } else if (zone === "WETLAND") {
+    g.fillStyle = "#1c333d";
+    g.fillRect(0, 0, 100, 100);
+    g.fillStyle = "#0ea5e9";
+    g.fillRect(20, 20, 60, 60);
+    g.fillStyle = "#38bdf8";
+    g.fillRect(26, 26, 48, 48);
+    // 木棧道
+    g.fillStyle = "#785337";
+    g.fillRect(46, 0, 8, 100);
+    g.fillRect(0, 46, 100, 8);
+  } else if (zone === "HIGHGROUND") {
+    g.fillStyle = "#262f42";
+    g.fillRect(0, 0, 100, 100);
+    g.fillStyle = "#38455e";
+    g.fillRect(10, 10, 80, 80);
+    g.fillStyle = "#475569";
+    for (let i = 10; i < 90; i += 6) {
+      g.fillRect(i, 10, 3, 80);
+    }
+  } else if (zone === "BOSS_PLAZA") {
+    g.fillStyle = "#271b38";
+    g.fillRect(0, 0, 100, 100);
+    g.strokeStyle = "#a855f7";
+    g.lineWidth = 3;
+    g.strokeRect(8, 8, 84, 84);
+    g.fillStyle = "#3b2654";
+    g.fillRect(25, 25, 50, 50);
+    g.fillStyle = "#c084fc";
+    g.fillRect(47, 47, 6, 6);
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  return tex;
+}
+
+const zoneTextures = {};
+["CITY", "CONTEST", "SCRAPYARD", "FOREST", "WETLAND", "HIGHGROUND", "BOSS_PLAZA"].forEach(z => {
+  zoneTextures[z] = makeZoneTexture(z);
+});
+
+// ============================================================================
+// 全物件 0.1m³ 體素模型生成器
+// ============================================================================
+function buildCarVoxel() {
+  // 4.4m x 2.2m x 1.7m 的精細 0.1m³ 體素汽車
+  const vb = new VoxelModelBuilder(0.1);
+  vb.fillBox(-20, -10, 3, 20, 10, 9, 0x94a3b8);  // 車身
+  vb.fillBox(-10, -8, 10, 10, 8, 16, 0xe2e8f0);  // 車頂
+  vb.fillBox(-11, -7, 10, 11, 7, 14, 0x38bdf8);  // 藍車窗
+  // 四顆輪胎
+  for (const [wx, wy] of [[-14, -10], [14, -10], [-14, 10], [14, 10]]) {
+    vb.fillBox(wx - 3, wy - 1, 0, wx + 3, wy + 1, 5, 0x0f172a);
+  }
+  // 車燈
+  vb.fillBox(20, -8, 5, 20, -5, 7, 0xfef08a);
+  vb.fillBox(20, 5, 5, 20, 8, 7, 0xfef08a);
+  vb.fillBox(-20, -8, 5, -20, -5, 7, 0xef4444);
+  vb.fillBox(-20, 5, 5, -20, 8, 7, 0xef4444);
+  return vb.buildInstancedMesh();
+}
+
+function buildHydrantVoxel() {
+  const vb = new VoxelModelBuilder(0.1);
+  vb.fillBox(-3, -3, 0, 3, 3, 12, 0xef4444);
+  vb.fillBox(-4, -4, 12, 4, 4, 14, 0xdc2626);
+  vb.fillBox(-2, -2, 15, 2, 2, 16, 0xf8fafc);
+  vb.fillBox(-6, -2, 7, 6, 2, 10, 0xf8fafc);
+  return vb.buildInstancedMesh();
+}
+
+function buildVendingMachineVoxel() {
+  const vb = new VoxelModelBuilder(0.1);
+  vb.fillBox(-12, -8, 0, 12, 8, 32, 0x0284c7);
+  vb.fillBox(-10, 8, 12, 10, 9, 28, 0x7dd3fc); // 發光大螢幕
+  vb.fillBox(-7, 9, 16, 7, 9, 25, 0xe0f2fe);  // 螢幕內容
+  vb.fillBox(-8, 8, 3, 8, 9, 8, 0x0f172a);    // 取物口
+  return vb.buildInstancedMesh();
+}
+
+function buildTreeVoxel() {
+  // 用 0.25m 步長生成茂密體素大樹（維持體素像素美感）
+  const vb = new VoxelModelBuilder(0.25);
+  vb.fillBox(-2, -2, 0, 2, 2, 14, 0x78350f); // 樹幹
+  vb.fillBox(-7, -7, 13, 7, 7, 19, 0x15803d); // 下層樹冠
+  vb.fillBox(-5, -5, 20, 5, 5, 25, 0x16a34a); // 中層樹冠
+  vb.fillBox(-3, -3, 26, 3, 3, 29, 0x22c55e); // 樹頂
+  return vb.buildInstancedMesh();
+}
+
+function buildBuildingVoxel(w, d, isHigh) {
+  // 都市大樓 / 矮路障 體素化
+  const unit = 0.5;
+  const vb = new VoxelModelBuilder(unit);
+  const gx = Math.max(2, Math.round((w / 2) / unit));
+  const gy = Math.max(2, Math.round((d / 2) / unit));
+  const gz = isHigh ? 16 : 6;
+  const wallCol = isHigh ? 0x475569 : 0x64748b;
+  vb.fillBox(-gx, -gy, 0, gx, gy, gz, wallCol);
+  if (isHigh) {
+    // 屋頂邊緣與窗戶
+    vb.fillBox(-gx, -gy, gz, gx, gy, gz, 0x334155);
+    for (let z = 3; z < gz - 1; z += 3) {
+      for (let x = -gx + 2; x <= gx - 2; x += 3) {
+        vb.set(x, gy, z, 0x38bdf8);
+        vb.set(x, -gy, z, 0x38bdf8);
+      }
+      for (let y = -gy + 2; y <= gy - 2; y += 3) {
+        vb.set(gx, y, z, 0x38bdf8);
+        vb.set(-gx, y, z, 0x38bdf8);
+      }
+    }
+  } else {
+    // 黃黑警示條紋路障
+    for (let x = -gx; x <= gx; x += 2) {
+      vb.fillBox(x, -gy, gz, x, gy, gz, 0xfacc15);
+    }
+  }
+  return vb.buildInstancedMesh();
+}
+
+const FIGHTER_COLORS = [0x38bdf8, 0xf472b6, 0xa3e635, 0xfb923c, 0xc084fc, 0xfacc15];
+
+function buildFighterVoxelModel(f, idx) {
+  // 分件關節骨架 + 0.1m³ 精細體素建模 (含手掌/戰靴/護腕/腰帶/護目鏡/武器握持與揮動關節)
+  const baseHex = FIGHTER_COLORS[idx % FIGHTER_COLORS.length];
+  const isHuman = f.form === "HUMAN";
+  const cMain = isHuman ? 0xcbd5e1 : baseHex;
+  const cDark = isHuman ? 0x475569 : 0x1e293b;
+  const cTrim = isHuman ? 0x94a3b8 : 0xe2e8f0;
+  const aids = f.armor_ids || [];
+
+  const bodyRoot = new THREE.Group();
+  const partMeshes = [];
+  const reg = (m) => { partMeshes.push(m); return m; };
+
+  // 1. 左腿 / 右腿（含大腿、護膝、戰靴）
+  const makeLeg = () => {
+    const vb = new VoxelModelBuilder(0.1);
+    if (isHuman) {
+      vb.fillBox(-1, -1, -7, 1, 1, 0, cDark);
+      vb.fillBox(-1, -1, -8, 1, 2, -7, 0x334155); // 腳掌
+    } else {
+      vb.fillBox(-2, -2, -5, 2, 2, 0, cDark);   // 大腿
+      vb.fillBox(-2, 1, -5, 2, 3, -3, cTrim);   // 護膝
+      vb.fillBox(-2, -2, -9, 2, 2, -6, cMain);  // 小腿甲
+      vb.fillBox(-2, -2, -10, 2, 3, -9, 0x0f172a); // 戰靴
+    }
+    return reg(vb.buildInstancedMesh());
+  };
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(isHuman ? -0.2 : -0.35, isHuman ? 0.8 : 1.0, 0);
+  leftLegPivot.add(makeLeg());
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(isHuman ? 0.2 : 0.35, isHuman ? 0.8 : 1.0, 0);
+  rightLegPivot.add(makeLeg());
+
+  // 2. 軀幹 + 變身器腰帶 + 肩甲 + 背部裝備
+  const torsoVb = new VoxelModelBuilder(0.1);
+  if (isHuman) {
+    torsoVb.fillBox(-3, -2, 0, 3, 2, 6, cMain);
+    torsoVb.fillBox(-3, -2, 0, 3, 3, 1, 0x334155); // 暗色腰帶
+  } else {
+    torsoVb.fillBox(-5, -3, 0, 5, 3, 2, 0x0f172a);  // 腰帶環
+    torsoVb.fillBox(-2, 2, 0, 2, 4, 2, 0xfde047);   // 發光變身器核心
+    torsoVb.fillBox(-5, -3, 3, 5, 3, 9, cMain);     // 胸甲
+    torsoVb.fillBox(-3, 3, 4, 3, 4, 8, cTrim);      // 胸口裝甲板
+    torsoVb.fillBox(-8, -3, 7, -5, 3, 10, cMain);   // 左肩甲
+    torsoVb.fillBox(5, -3, 7, 8, 3, 10, cMain);     // 右肩甲
+    if (f.power_id === "earth_dragon") {
+      torsoVb.fillBox(-10, -4, 6, -6, 4, 11, 0xd97706);
+      torsoVb.fillBox(6, -4, 6, 10, 4, 11, 0xd97706);
+    } else if (f.power_id === "absolute_iron") {
+      torsoVb.fillBox(-7, -5, 2, 7, 5, 10, 0x94a3b8);
+    }
+    if (aids.includes("reflect_cloak")) {
+      torsoVb.fillBox(-6, -5, -4, 6, -3, 9, 0xa855f7); // 立領紫色斗篷
+      torsoVb.fillBox(-6, -4, 9, 6, -3, 12, 0x7e22ce);
+    }
+  }
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, isHuman ? 0.8 : 1.0, 0);
+  torsoGroup.add(reg(torsoVb.buildInstancedMesh()));
+
+  // 天使翅膀獨立扇動樞軸
+  let wingPivot = null;
+  if (!isHuman && aids.includes("angel_wings")) {
+    const wingVb = new VoxelModelBuilder(0.1);
+    wingVb.fillBox(-16, -2, 0, -5, 0, 8, 0xf8fafc);
+    wingVb.fillBox(-18, -2, 4, -12, 0, 10, 0xe0f2fe);
+    wingVb.fillBox(5, -2, 0, 16, 0, 8, 0xf8fafc);
+    wingVb.fillBox(12, -2, 4, 18, 0, 10, 0xe0f2fe);
+    wingPivot = new THREE.Group();
+    wingPivot.position.set(0, 0.5, -0.4);
+    wingPivot.add(reg(wingVb.buildInstancedMesh()));
+    torsoGroup.add(wingPivot);
+  }
+
+  // 3. 頭部 + 頭盔 + 護目鏡 + 天線 + Power 專屬頭飾
+  const headVb = new VoxelModelBuilder(0.1);
+  if (isHuman) {
+    headVb.fillBox(-2, -2, 0, 2, 2, 4, 0xf1f5f9);
+    headVb.fillBox(-2, 1, 2, 2, 2, 3, 0x0f172a);
+  } else {
+    headVb.fillBox(-4, -4, 0, 4, 4, 7, cMain);     // 頭盔
+    headVb.fillBox(-3, 3, 3, 3, 5, 5, 0x38bdf8);   // 護目鏡
+    headVb.fillBox(-3, 3, 0, 3, 4, 2, cDark);      // 下顎護甲
+    headVb.fillBox(-5, -1, 2, -4, 1, 6, cTrim);    // 左耳麥/側天線
+    headVb.fillBox(4, -1, 2, 5, 1, 6, cTrim);      // 右耳麥/側天線
+    if (f.power_id === "fire_bird") {
+      headVb.fillBox(-1, -2, 8, 1, 3, 12, 0xf97316);
+      headVb.fillBox(-2, -5, 6, 2, -2, 10, 0xef4444);
+    } else if (f.power_id === "water_dragon") {
+      headVb.fillBox(-4, 0, 7, -3, 2, 12, 0x38bdf8);
+      headVb.fillBox(3, 0, 7, 4, 2, 12, 0x38bdf8);
+    } else if (f.power_id === "mind_read") {
+      headVb.fillBox(-6, -6, 10, 6, 6, 11, 0x22d3ee);
+      headVb.fillBox(-4, -4, 10, 4, 4, 11, 0x090d16);
+    } else if (f.power_id === "killer_rabbit") {
+      headVb.fillBox(-3, -1, 8, -2, 1, 16, 0xfda4af);
+      headVb.fillBox(2, -1, 8, 3, 1, 16, 0xfda4af);
+    }
+  }
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, isHuman ? 1.5 : 2.0, 0);
+  headPivot.add(reg(headVb.buildInstancedMesh()));
+
+  // 4. 左手與右手（含手腕、拳頭與具體武裝握持）
+  const makeArm = (isRight) => {
+    const vb = new VoxelModelBuilder(0.1);
+    if (isHuman) {
+      vb.fillBox(-1, -1, -5, 1, 1, 0, cMain);
+    } else {
+      vb.fillBox(-1, -1, -5, 1, 1, 0, cDark);  // 上臂
+      vb.fillBox(-2, -2, -7, 2, 2, -5, cMain); // 護腕
+      vb.fillBox(-1, -1, -9, 1, 1, -7, cTrim); // 拳頭
+      if (isRight) {
+        if (aids.includes("pew_bow")) {
+          vb.fillBox(0, 2, -12, 1, 4, -2, 0x38bdf8); // 弓身
+          vb.fillBox(0, 0, -10, 0, 2, -4, 0xe2e8f0); // 弓弦
+        } else if (aids.includes("flamethrower")) {
+          vb.fillBox(-1, 1, -9, 1, 10, -6, 0xf97316); // 噴火槍管
+          vb.fillBox(-2, -2, -8, 2, 1, -5, 0x475569); // 燃料罐
+        } else if (aids.includes("stun_baton")) {
+          vb.fillBox(-1, 2, -8, 1, 4, 2, 0xfacc15); // 電擊棒
+          vb.fillBox(-1, 2, 2, 1, 4, 4, 0x38bdf8);  // 電弧頂端
+        } else if (aids.includes("hypnosis_flute")) {
+          vb.fillBox(-1, 2, -8, 1, 12, -7, 0xc084fc); // 催眠長笛
+        }
+      } else if (aids.includes("immortal_rock_shield")) {
+        vb.fillBox(-3, 0, -11, -1, 5, -2, 0x64748b); // 左臂巨型巖盾
+        vb.fillBox(-4, 1, -9, -3, 4, -4, 0x94a3b8);
+      }
+    }
+    return reg(vb.buildInstancedMesh());
+  };
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(isHuman ? -0.45 : -0.75, isHuman ? 1.4 : 1.85, 0);
+  leftArmPivot.add(makeArm(false));
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(isHuman ? 0.45 : 0.75, isHuman ? 1.4 : 1.85, 0);
+  rightArmPivot.add(makeArm(true));
+
+  bodyRoot.add(leftLegPivot, rightLegPivot, torsoGroup, headPivot, leftArmPivot, rightArmPivot);
+
+  const root = new THREE.Group();
+  const shadowGeo = new THREE.CircleGeometry(1.15, 14);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadow = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45 }));
+  shadow.position.y = 0.05;
+  root.add(shadow, bodyRoot);
+
+  root.userData = {
+    bodyRoot, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot, wingPivot, shadow, partMeshes,
+    prevX: f.x, prevY: f.y, walkPhase: 0,
+    signature: `${f.form}|${f.power_id}|${aids.join(",")}|${f.special_form}`,
+  };
+  return root;
+}
+
+function buildMonsterVoxel(isBoss) {
+  const vb = new VoxelModelBuilder(isBoss ? 0.2 : 0.1);
+  const c = isBoss ? 0xa855f7 : 0xfb7185;
+  vb.fillBox(-7, -7, 0, 7, 7, 14, c);
+  vb.fillBox(-9, -4, 6, -7, 4, 12, 0x581c87);
+  vb.fillBox(7, -4, 6, 9, 4, 12, 0x581c87);
+  vb.fillBox(-5, 7, 8, -2, 8, 11, 0xfde047);
+  vb.fillBox(2, 7, 8, 5, 8, 11, 0xfde047);
+  return vb.buildInstancedMesh();
+}
+
+// ============================================================================
+// 場地與動態物件同步
+// ============================================================================
+const staticGroup = new THREE.Group();
+const dynamicGroup = new THREE.Group();
+const gridTiles = [];
+scene.add(staticGroup, dynamicGroup);
+
+const fighterMeshes = new Map();
+const obstacleMeshes = new Map();
+const monsterMeshes = new Map();
+const deviceMeshes = new Map();
+const dropMeshes = new Map();
+const projMeshes = new Map();
+const terrainMeshes = new Map();
+let staticBuilt = false;
+
+function buildStaticArena(st) {
+  staticGroup.clear();
+  gridTiles.length = 0;
+  const cell = st.cell_size || 100;
+
+  for (let r = 0; r < 5; r++) {
+    gridTiles[r] = [];
+    for (let c = 0; c < 5; c++) {
+      const zone = st.zone_layout ? st.zone_layout[r][c] : "CITY";
+      const geo = new THREE.BoxGeometry(cell - 0.6, 1.5, cell - 0.6);
+      const mat = new THREE.MeshLambertMaterial({ map: zoneTextures[zone] || zoneTextures.CITY });
+      const tile = new THREE.Mesh(geo, mat);
+      tile.position.set((c + 0.5) * cell, -0.75, (r + 0.5) * cell);
+      staticGroup.add(tile);
+      gridTiles[r][c] = tile;
+
+      // 森林區額外種植體素大樹裝飾
+      if (zone === "FOREST") {
+        for (const [ox, oz] of [[-25, -25], [26, -24], [-22, 28], [28, 22]]) {
+          const tree = buildTreeVoxel();
+          tree.position.set((c + 0.5) * cell + ox, 0, (r + 0.5) * cell + oz);
+          staticGroup.add(tree);
+        }
+      }
+    }
+  }
+
+  for (const vm of st.vending_machines) {
+    const v = buildVendingMachineVoxel();
+    v.position.set(vm.x, 0, vm.y);
+    staticGroup.add(v);
+  }
+
+  staticBuilt = true;
+}
+
+function syncScene(st) {
+  if (!staticBuilt) buildStaticArena(st);
+
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const tile = gridTiles[r][c];
+      const gState = st.grid_status[r][c];
+      if (gState === "DROPPED") {
+        tile.visible = false;
+      } else if (gState === "WARNING") {
+        tile.visible = true;
+        const blink = Math.floor(st.tick / 4) % 2 === 0;
+        tile.material.color.setHex(blink ? 0xf59e0b : 0x78350f);
+      } else {
+        tile.visible = true;
+        tile.material.color.setHex(0xffffff);
+      }
+    }
+  }
+
+  const seenObs = new Set();
+  for (const o of st.obstacles) {
+    seenObs.add(o.id);
+    if (!obstacleMeshes.has(o.id)) {
+      const b = buildBuildingVoxel(o.w, o.h, o.is_high);
+      b.position.set(o.x, 0, o.y);
+      dynamicGroup.add(b);
+      obstacleMeshes.set(o.id, b);
+    }
+  }
+  for (const [id, m] of obstacleMeshes) {
+    if (!seenObs.has(id)) { dynamicGroup.remove(m); obstacleMeshes.delete(id); }
+  }
+
+  const seenTer = new Set();
+  for (const t of st.terrains) {
+    seenTer.add(t.id);
+    const existingTer = terrainMeshes.get(t.id);
+    if (!existingTer || existingTer.userData.kind !== t.kind) {
+      if (existingTer) dynamicGroup.remove(existingTer);
+      const vb = new VoxelModelBuilder(0.5);
+      const rad = Math.min(18, Math.round(t.r / 0.5));
+      const col =
+        t.kind === "WATER" ? 0x0ea5e9 :
+        t.kind === "FIRE" ? 0xf97316 :
+        t.kind === "ICE" ? 0x67e8f9 :
+        t.kind === "POISON_CLOUD" ? 0xa855f7 :
+        0x22c55e;
+      for (let x = -rad; x <= rad; x += 2) {
+        for (let y = -rad; y <= rad; y += 2) {
+          if (x * x + y * y <= rad * rad) vb.set(x, y, 0, col);
+        }
+      }
+      const mesh = vb.buildInstancedMesh();
+      mesh.userData.kind = t.kind;
+      mesh.position.set(t.x, 0.05, t.y);
+      dynamicGroup.add(mesh);
+      terrainMeshes.set(t.id, mesh);
+    }
+  }
+  for (const [id, m] of terrainMeshes) {
+    if (!seenTer.has(id)) { dynamicGroup.remove(m); terrainMeshes.delete(id); }
+  }
+
+  for (const d of st.devices) {
+    if (!deviceMeshes.has(d.id)) {
+      let mesh;
+      if (d.kind === "CAR") mesh = buildCarVoxel();
+      else if (d.kind === "HYDRANT") mesh = buildHydrantVoxel();
+      else {
+        const vb = new VoxelModelBuilder(0.1);
+        vb.fillBox(-2, -2, 0, 2, 2, 35, 0xfacc15);
+        mesh = vb.buildInstancedMesh();
+      }
+      mesh.position.set(d.x, 0, d.y);
+      dynamicGroup.add(mesh);
+      deviceMeshes.set(d.id, mesh);
+    }
+  }
+
+  const seenMon = new Set();
+  for (const m of st.monsters) {
+    seenMon.add(m.id);
+    if (!monsterMeshes.has(m.id)) {
+      const mesh = buildMonsterVoxel(m.is_boss);
+      dynamicGroup.add(mesh);
+      monsterMeshes.set(m.id, mesh);
+    }
+    monsterMeshes.get(m.id).position.set(m.x, 0, m.y);
+  }
+  for (const [id, mesh] of monsterMeshes) {
+    if (!seenMon.has(id)) { dynamicGroup.remove(mesh); monsterMeshes.delete(id); }
+  }
+
+  const seenDrop = new Set();
+  for (const dr of st.drops) {
+    seenDrop.add(dr.id);
+    if (!dropMeshes.has(dr.id)) {
+      const vb = new VoxelModelBuilder(0.1);
+      const c = dr.kind === "POWER" ? 0xc084fc : (dr.kind === "FINAL_ENHANCER" ? 0xfacc15 : 0x38bdf8);
+      vb.fillBox(-4, -4, 0, 4, 4, 8, c);
+      const mesh = vb.buildInstancedMesh();
+      dynamicGroup.add(mesh);
+      dropMeshes.set(dr.id, mesh);
+    }
+    const dm = dropMeshes.get(dr.id);
+    dm.position.set(dr.x, 0.8 + Math.sin(st.tick * 0.2) * 0.3, dr.y);
+    dm.rotation.y += 0.08;
+  }
+  for (const [id, mesh] of dropMeshes) {
+    if (!seenDrop.has(id)) { dynamicGroup.remove(mesh); dropMeshes.delete(id); }
+  }
+
+  st.fighters.forEach((f, idx) => {
+    const existing = fighterMeshes.get(f.id);
+    if (f.form === "ELIMINATED") {
+      if (existing) existing.visible = false;
+      return;
+    }
+    const sig = `${f.form}|${f.power_id}|${(f.armor_ids || []).join(",")}|${f.special_form}`;
+    if (!existing || existing.userData.signature !== sig) {
+      if (existing) dynamicGroup.remove(existing);
+      const built = buildFighterVoxelModel(f, idx);
+      dynamicGroup.add(built);
+      fighterMeshes.set(f.id, built);
+    }
+    const mesh = fighterMeshes.get(f.id);
+    mesh.visible = true;
+    mesh.position.set(f.x, 0, f.y);
+
+    const ud = mesh.userData;
+    const { bodyRoot, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot, wingPivot, shadow, partMeshes } = ud;
+    const targetY = f.z_layer === 1 ? 4.5 : 0.0;
+    bodyRoot.position.y += (targetY - bodyRoot.position.y) * 0.35;
+    bodyRoot.scale.setScalar(f.special_form ? 1.25 : 1.0);
+    bodyRoot.rotation.y = Math.atan2(f.facing_x, f.facing_y);
+    shadow.scale.setScalar(f.z_layer === 1 ? 0.6 : 1.0);
+
+    // 偵測實際移動速度以驅動雙腿與雙臂交錯擺動動畫
+    const moved = Math.hypot(f.x - ud.prevX, f.y - ud.prevY);
+    ud.prevX = f.x; ud.prevY = f.y;
+    if (moved > 0.02) ud.walkPhase += 0.35;
+    else ud.walkPhase *= 0.8;
+    const swing = moved > 0.02 ? Math.sin(ud.walkPhase) * 0.55 : 0;
+    leftLegPivot.rotation.x = swing;
+    rightLegPivot.rotation.x = -swing;
+    leftArmPivot.rotation.x = -swing * 0.8;
+    rightArmPivot.rotation.x = swing * 0.8;
+    if (wingPivot) {
+      wingPivot.rotation.z = Math.sin(st.tick * 0.35) * (f.z_layer === 1 ? 0.25 : 0.06);
+    }
+
+    // 低血量特效：僅該角色的獨立材質紅色一閃一閃；格擋偏藍；隱身半透明
+    const lowFlash = f.low_energy_fx && Math.floor(st.tick / 3) % 2 === 0;
+    const tint = lowFlash ? 0xff3b3b : (f.defending ? 0x60a5fa : 0xffffff);
+    const alpha = f.stealthed ? 0.35 : 1.0;
+    partMeshes.forEach(pm => {
+      pm.material.color.setHex(tint);
+      pm.material.transparent = alpha < 1.0;
+      pm.material.opacity = alpha;
+    });
+  });
+
+  const seenProj = new Set();
+  for (const p of st.projectiles) {
+    seenProj.add(p.id);
+    if (!projMeshes.has(p.id)) {
+      const vb = new VoxelModelBuilder(0.1);
+      const c = p.element === "FIRE" ? 0xf97316 : (p.element === "ELECTRIC" ? 0xfacc15 : 0x38bdf8);
+      vb.fillBox(-3, -3, 0, 3, 3, 6, c);
+      const m = vb.buildInstancedMesh();
+      dynamicGroup.add(m);
+      projMeshes.set(p.id, m);
+    }
+    projMeshes.get(p.id).position.set(p.x, p.z === 1 ? 5.0 : 1.2, p.y);
+  }
+  for (const [id, mesh] of projMeshes) {
+    if (!seenProj.has(id)) { dynamicGroup.remove(mesh); projMeshes.delete(id); }
+  }
+}
+
+function renderHudOverlay() {
+  hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+  if (!state) return;
+
+  const projectToScreen = (wx, wy, wz) => {
+    const v = new THREE.Vector3(wx, wy, wz).project(camera);
+    return {
+      x: (v.x * 0.5 + 0.5) * hudCanvas.width,
+      y: (-v.y * 0.5 + 0.5) * hudCanvas.height,
+    };
+  };
+
+  for (const f of state.fighters) {
+    if (f.form === "ELIMINATED") continue;
+    const yTop = (f.z_layer === 1 ? 4.5 : 0) + (f.form === "HUMAN" ? 2.2 : 3.2);
+    const p = projectToScreen(f.x, yTop, f.y);
+    const barW = 54;
+    hudCtx.fillStyle = "rgba(7, 11, 20, 0.85)";
+    hudCtx.fillRect(p.x - barW / 2 - 1, p.y - 14, barW + 2, 7);
+    const pct = Math.max(0, Math.min(1, f.energy / f.max_energy));
+    hudCtx.fillStyle = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
+    hudCtx.fillRect(p.x - barW / 2, p.y - 13, barW * pct, 5);
+
+    const halfSlots = Math.floor(f.finisher_slots_energy / 0.5);
+    for (let i = 0; i < 4; i++) {
+      hudCtx.fillStyle = i < halfSlots ? "#f43f5e" : "#1e293b";
+      hudCtx.fillRect(p.x - barW / 2 + i * 14, p.y - 6, 11, 3);
+    }
+
+    hudCtx.fillStyle = f.is_human ? "#38bdf8" : "#f8fafc";
+    hudCtx.font = "bold 11px sans-serif";
+    hudCtx.textAlign = "center";
+    const statusStr = f.statuses.length ? ` [${f.statuses.join("/")}]` : (f.switching ? " [切換中]" : "");
+    hudCtx.fillText(f.name + statusStr, p.x, p.y - 18);
+  }
+
+  for (const m of state.monsters) {
+    const p = projectToScreen(m.x, m.is_boss ? 4.0 : 2.0, m.y);
+    const bw = m.is_boss ? 72 : 34;
+    hudCtx.fillStyle = "rgba(0,0,0,0.8)";
+    hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw, 5);
+    hudCtx.fillStyle = m.is_boss ? "#d946ef" : "#f43f5e";
+    hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw * (m.hp / m.max_hp), 5);
+    if (m.is_boss) {
+      hudCtx.fillStyle = "#f5d0fe";
+      hudCtx.font = "bold 12px sans-serif";
+      hudCtx.textAlign = "center";
+      hudCtx.fillText("中央 BOSS", p.x, p.y - 12);
+    }
+  }
+
+  if (state.vfx) {
+    for (const v of state.vfx) {
+      const alpha = v.ttl / v.max_ttl;
+      const p = projectToScreen(v.x, v.z === 1 ? 4.5 : 1.0, v.y);
+      if (v.kind === "RING") {
+        hudCtx.strokeStyle = v.color;
+        hudCtx.globalAlpha = alpha;
+        hudCtx.lineWidth = 4;
+        hudCtx.beginPath();
+        hudCtx.arc(p.x, p.y, v.r * 6, 0, Math.PI * 2);
+        hudCtx.stroke();
+        hudCtx.globalAlpha = 1.0;
+      } else if (v.kind === "SLASH") {
+        const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
+        hudCtx.strokeStyle = v.element === "FIRE" ? `rgba(249,115,22,${alpha})` : `rgba(248,250,252,${alpha})`;
+        hudCtx.lineWidth = 5;
+        hudCtx.beginPath();
+        hudCtx.moveTo(p.x, p.y);
+        hudCtx.lineTo(tp.x, tp.y);
+        hudCtx.stroke();
+      }
+    }
+  }
+}
+
+function renderMinimap() {
+  mmCtx.clearRect(0, 0, 135, 135);
+  if (!state) return;
+  const g = 27;
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const st = state.grid_status[r][c];
+      mmCtx.fillStyle = st === "DROPPED" ? "#020617" : (st === "WARNING" ? "#b45309" : "#1e293b");
+      mmCtx.fillRect(c * g + 1, r * g + 1, g - 2, g - 2);
+      if (st === "WARNING") {
+        mmCtx.fillStyle = "#fde047";
+        mmCtx.font = "bold 9px sans-serif";
+        mmCtx.fillText(Math.ceil(state.grid_countdown[r][c] / 20) + "s", c * g + 5, r * g + 17);
+      }
+    }
+  }
+  const mapSz = state.map_size || 500;
+  state.fighters.forEach((f, idx) => {
+    if (f.form === "ELIMINATED") return;
+    mmCtx.fillStyle = "#" + FIGHTER_COLORS[idx % FIGHTER_COLORS.length].toString(16).padStart(6, "0");
+    mmCtx.beginPath();
+    mmCtx.arc((f.x / mapSz) * 135, (f.y / mapSz) * 135, f.id === controlledId ? 4.5 : 3, 0, Math.PI * 2);
+    mmCtx.fill();
+  });
+}
+
+function updateSidebar() {
+  if (!state) return;
+  const mins = Math.floor(state.tick / 1200);
+  const secs = Math.floor((state.tick % 1200) / 20).toString().padStart(2, "0");
+  document.getElementById("tick-info").textContent =
+    `時間 ${mins}:${secs} (T${state.tick})` + (state.finished ? ` ｜ 勝者：${state.winner_id || "無"}` : "");
+
+  const list = document.getElementById("fighters-list");
+  list.innerHTML = "";
+  state.fighters.forEach((f) => {
+    const el = document.createElement("div");
+    el.className = "card" + (f.id === controlledId ? " human-ctrl" : "") + (f.form === "ELIMINATED" ? " eliminated" : "");
+    const pct = Math.max(0, Math.min(100, (f.energy / f.max_energy) * 100));
+    const barColor = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
+    el.innerHTML = `
+      <div class="card-head">
+        <strong>${f.name} (${f.form === "HUMAN" ? "肉身" : (f.form === "ELIMINATED" ? "淘汰" : "變身")})</strong>
+        <button onclick="takeOver('${f.id}')">${f.id === controlledId ? "手操中" : "接管"}</button>
+      </div>
+      <div>能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}</div>
+      <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
+      <div class="tags">
+        <span class="tag">Power: ${f.power} Lv.${f.power_level}${f.special_form ? " [特殊]" : ""}</span>
+        ${f.armors.map(a => `<span class="tag">Armor: ${a}</span>`).join("")}
+        ${f.finishers.map(x => `<span class="tag">Fin: ${x}</span>`).join("")}
+      </div>
+    `;
+    list.appendChild(el);
+  });
+
+  const ev = document.getElementById("events-log");
+  ev.innerHTML = state.events.slice().reverse().map(
+    e => `<div class="evt" style="color:${e.color}">[T${e.tick}] ${e.message}</div>`
+  ).join("");
+}
+
+function updateFollowBtn() {
+  document.getElementById("btn-follow").textContent = "跟隨接管: " + (followControlled ? "開" : "關");
+}
+
+async function takeOver(id) {
+  controlledId = id;
+  if (id) {
+    followControlled = true;
+    updateFollowBtn();
+  }
+  await fetch("/api/control", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ human_id: id })
+  });
+}
+
+document.getElementById("btn-release").onclick = () => takeOver(null);
+document.getElementById("btn-center").onclick = () => {
+  const half = (state && state.map_size ? state.map_size : 500) * 0.5;
+  camTarget.set(half, 0, half);
+  camViewSize = 26;
+  followControlled = false;
+  updateFollowBtn();
+  updateCamera();
+};
+document.getElementById("btn-follow").onclick = () => { followControlled = !followControlled; updateFollowBtn(); };
+document.getElementById("btn-pause").onclick = async () => {
+  await fetch("/api/control", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ paused: !state?.paused })
+  });
+};
+document.querySelectorAll(".spd").forEach(btn => {
+  btn.onclick = async () => {
+    document.querySelectorAll(".spd").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    await fetch("/api/control", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ speed: Number(btn.dataset.s) })
+    });
+  };
+});
+document.getElementById("btn-reset").onclick = async () => {
+  const mode = document.getElementById("mode-select").value;
+  controlledId = null;
+  staticBuilt = false;
+  [fighterMeshes, obstacleMeshes, monsterMeshes, deviceMeshes, dropMeshes, projMeshes, terrainMeshes].forEach(map => {
+    map.forEach(m => dynamicGroup.remove(m));
+    map.clear();
+  });
+  await fetch("/api/reset", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ schedule_mode: mode })
+  });
+};
+
+window.addEventListener("keydown", e => { keys[e.code] = true; });
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+setInterval(async () => {
+  if (controlledId) {
+    let mx = 0, my = 0;
+    if (keys["KeyW"]) my -= 1;
+    if (keys["KeyS"]) my += 1;
+    if (keys["KeyA"]) mx -= 1;
+    if (keys["KeyD"]) mx += 1;
+    let action = "NONE";
+    let interact_kind = "";
+    if (keys["Space"]) action = "ATTACK";
+    else if (keys["ShiftLeft"]) action = "DODGE";
+    else if (keys["KeyC"]) action = "DEFEND";
+    else if (keys["KeyF"]) action = "FINISHER";
+    else if (keys["KeyV"]) action = "POWER_ACTIVE";
+    else if (keys["KeyX"]) action = "ARMOR_SPECIAL";
+    else if (keys["KeyE"]) action = "Z_MOBILITY";
+    else if (keys["KeyQ"]) action = "SWITCH_ATTACK_MODE";
+    else if (keys["KeyR"]) action = "TRANSFORM";
+    else if (keys["KeyT"]) action = "ACTIVATE_SPECIAL_FORM";
+    else if (keys["KeyG"]) { action = "INTERACT"; interact_kind = "PICKUP"; }
+
+    await fetch("/api/action", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        fighter_id: controlledId,
+        move_x: mx,
+        move_y: my,
+        aim_x: mx || 1,
+        aim_y: my,
+        action,
+        interact_kind
+      })
+    });
+  }
+}, 50);
+
+async function pollState() {
+  try {
+    const res = await fetch("/api/state");
+    state = await res.json();
+    syncScene(state);
+    updateSidebar();
+    renderMinimap();
+    document.getElementById("btn-pause").textContent = state.paused ? "繼續" : "暫停";
+  } catch (e) {}
+  setTimeout(pollState, 45);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (state && followControlled && controlledId) {
+    const cf = state.fighters.find(f => f.id === controlledId);
+    if (cf && cf.form !== "ELIMINATED") {
+      camTarget.x += (cf.x - camTarget.x) * 0.2;
+      camTarget.z += (cf.y - camTarget.z) * 0.2;
+      updateCamera();
+    }
+  }
+  renderer.render(scene, camera);
+  renderHudOverlay();
+}
+
+pollState();
+animate();
+</script>
+</body>
+</html>
