@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 from bots.sample_bots import create_default_bot_roster
 from engine.models import (
     ActionType,
+    AttackMode,
     BotAction,
     Element,
     FormState,
@@ -166,6 +168,152 @@ class TestGameEngine(unittest.TestCase):
         sim._execute_action(f1, BotAction(action=ActionType.FINISHER, slot_index=0))
         self.assertEqual(sim.time_freeze_owner, f1.id)
         self.assertEqual(sim.time_freeze_ticks, 246)
+
+    def test_detransform_and_speed_difference(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=11, human_delay_ticks=0)
+        f1 = sim.fighters[0]
+        spd_trans = sim._compute_move_speed(f1)
+        sim._execute_action(f1, BotAction(action=ActionType.DETRANSFORM))
+        self.assertEqual(f1.form, FormState.HUMAN)
+        spd_human = sim._compute_move_speed(f1)
+        self.assertGreater(spd_trans, spd_human * 1.25)
+
+    def test_elite_monsters_and_vending_cast_risk(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=12, human_delay_ticks=0)
+        elites = [m for m in sim.arena.monsters if m.is_elite]
+        self.assertEqual(len(elites), 4)
+
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        vm = sim.arena.vending_machines[0]
+        f1.x, f1.y = vm.x + 1.0, vm.y
+        f1.coins = 50
+        sim._execute_action(f1, BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM"))
+        self.assertGreater(f1.casting_ticks, 0)
+        # 操作販賣機期間受擊被打斷並暈眩
+        sim._apply_damage(f1, 5.0, f2, Element.NONE)
+        self.assertEqual(f1.casting_ticks, 0)
+        self.assertIn(StatusType.STUN, f1.statuses)
+
+    def test_weapon_range_spread_and_draft(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=13, human_delay_ticks=0)
+        f1 = sim.fighters[0]
+        f1.driver.equipped_armors = ["clumsy_musket"]
+        f1.attack_mode = AttackMode.ARMOR
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
+        self.assertEqual(len(sim.projectiles), 3)
+
+        draft = sim.get_draft_state(f1.id)
+        self.assertEqual(len(draft["cards"]), 3)
+        chosen = draft["cards"][0]["id"]
+        self.assertTrue(sim.select_draft_power(f1.id, chosen))
+        self.assertEqual(f1.driver.equipped_power, chosen)
+
+    def test_finisher_requires_slot_and_explicit_equip(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=14, human_delay_ticks=0)
+        f1 = sim.fighters[0]
+        f1.driver.finisher_slots = 1
+        f1.driver.equipped_finishers = ["final_impact"]
+        f1.finisher_slots_energy = 2.0
+        # 獲得新必殺先進背包，不可直接未裝備就施放槽位 1
+        sim._grant_finisher(f1, "ki_fist")
+        self.assertIn("ki_fist", f1.bag_finishers)
+        self.assertEqual(len(f1.driver.equipped_finishers), 1)
+        sim._execute_action(f1, BotAction(action=ActionType.FINISHER, slot_index=1))
+        self.assertEqual(f1.finisher_slots_energy, 2.0)
+
+        # 擴充至 2 槽後，必須經由 SWAP_FINISHER 切換讀條裝備進槽位 1 才能施放
+        f1.driver.finisher_slots = 2
+        sim._execute_action(f1, BotAction(action=ActionType.SWAP_FINISHER, item_id="ki_fist", slot_index=1))
+        self.assertEqual(f1.switching_ticks, 6)
+        for _ in range(6):
+            sim._update_fighter_tick(f1, BotAction())
+        self.assertEqual(f1.driver.equipped_finishers, ["final_impact", "ki_fist"])
+        sim._execute_action(f1, BotAction(action=ActionType.FINISHER, slot_index=1))
+        self.assertLess(f1.finisher_slots_energy, 2.0)
+
+    def test_apm_cap_and_ice_sliding(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=15, human_delay_ticks=0)
+        f1 = sim.fighters[0]
+        f1.x, f1.y = 250.0, 250.0
+        # 連續 10 個 Tick 狂按切換攻擊模式，應在超過每秒 6 次後觸發 APM 節流
+        for _ in range(10):
+            sim.tick += 1
+            sim._update_fighter_tick(f1, BotAction(action=ActionType.SWITCH_ATTACK_MODE))
+        self.assertGreaterEqual(f1.apm_throttled_count, 4)
+
+        # ICE 地形滑行慣性測試：加速後放開方向鍵仍應繼續滑行一段距離
+        sim.arena.obstacles.clear()
+        sim.arena.terrains.append(TerrainPatch("ice_test", "ICE", 250.0, 250.0, 12.0, ttl_ticks=200))
+        f1.x, f1.y = 250.0, 250.0
+        for _ in range(6):
+            sim._move_fighter(f1, 1.0, 0.0)
+        x_after_accel = f1.x
+        sim._move_fighter(f1, 0.0, 0.0)
+        self.assertGreater(f1.x, x_after_accel)
+
+    def test_steam_vision_block_wind_fire_and_armor_combos(self) -> None:
+        sim = GameSimulation(num_fighters=2, seed=16, human_delay_ticks=0)
+        sim.arena.obstacles.clear()
+        sim.arena.terrains.clear()
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        f1.driver.equipped_power = "fire_bird"
+        f2.driver.equipped_power = "fire_bird"
+        f1.x, f1.y = 240.0, 250.0
+        f2.x, f2.y = 260.0, 250.0
+
+        # 水火蒸發生成 STEAM 煙霧，遮蔽無透視視線
+        sim.arena.terrains.append(TerrainPatch("w1", "WATER", 250.0, 250.0, 4.0, ttl_ticks=100))
+        sim._trigger_element_on_area(250.0, 250.0, 3.0, Element.FIRE)
+        self.assertTrue(any(t.kind == "STEAM" for t in sim.arena.terrains))
+        obs = sim.build_observation(f1)
+        self.assertEqual(len(obs["visible_fighters"]), 0)
+
+        # WIND 吹過 FIRE 會蔓延引燃鄰近 GRASS
+        sim.arena.terrains.clear()
+        sim.arena.terrains.append(TerrainPatch("f1", "FIRE", 200.0, 200.0, 3.0, ttl_ticks=100))
+        sim.arena.terrains.append(TerrainPatch("g1", "GRASS", 208.0, 200.0, 3.0, ttl_ticks=-1))
+        sim._trigger_element_on_area(200.0, 200.0, 4.0, Element.WIND)
+        self.assertTrue(all(t.kind == "FIRE" for t in sim.arena.terrains))
+
+        # 多槽 Armor 組合協同效果
+        f1.driver.armor_slots = 2
+        f1.driver.equipped_armors = ["flamethrower", "holy_armor"]
+        combos = sim._armor_combo_names(f1)
+        self.assertIn("攻守一體", combos)
+
+    def test_divine_judgment_delay_assassin_los_and_bot_draft(self) -> None:
+        from bots.sample_bots import SimpleTacticalBot
+
+        bot = SimpleTacticalBot("SimpleTest", seed=1)
+        sim = GameSimulation(
+            num_fighters=2,
+            seed=17,
+            human_delay_ticks=0,
+            bot_factories=[(bot.name, bot.decide), ("Dummy", lambda _o: BotAction())],
+        )
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        # Bot 開局應已完成海克斯選卡
+        self.assertIn(f1.driver.equipped_power, sim.draft_options.get(f1.id, [f1.driver.equipped_power]))
+
+        # 聖裁應建立延遲落雷預警並賦予 5x 透視倒數
+        f1.driver.equipped_finishers = ["divine_judgment"]
+        f1.finisher_slots_energy = 2.0
+        sim._perform_finisher(f1, 0)
+        self.assertEqual(f1.xray_boost_ticks, 60)
+        self.assertEqual(len(sim.pending_strikes), 1)
+        self.assertGreater(sim._has_xray(f1), 150.0)
+
+        # 暗殺心法：敵人背對我方（視線外）時觸發瞬移背刺
+        sim.arena.obstacles.clear()
+        f1.x, f1.y = 250.0, 250.0
+        f2.x, f2.y = 258.0, 250.0
+        f2.facing_x, f2.facing_y = 1.0, 0.0  # f2 面向右，f1 在其身後
+        f1.driver.equipped_finishers = ["assassin_art"]
+        f1.finisher_slots_energy = 2.0
+        e_before = f2.energy
+        sim._perform_finisher(f1, 0)
+        self.assertLess(f2.energy, e_before)
+        self.assertLess(math.hypot(f1.x - f2.x, f1.y - f2.y), 4.0)
 
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()

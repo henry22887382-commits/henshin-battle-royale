@@ -18,11 +18,15 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 class SimulationController:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.paused = False
+        self.phase = "DRAFT"  # "DRAFT" | "RUNNING"
+        self.paused = True
         self.speed_mult = 1.0
         self.schedule_mode = "COMPACT"
         self.seed = 42
+        self.draft_fighter_id = "f_1"
+        self.replay_frames: list[dict[str, Any]] = []
         self.sim = self._new_sim()
+        self.replay_frames.append(self.sim.get_render_snapshot())
 
     def _new_sim(self) -> GameSimulation:
         roster = create_default_bot_roster()
@@ -33,19 +37,32 @@ class SimulationController:
             bot_factories=roster,
         )
 
-    def reset(self, schedule_mode: str = "COMPACT", seed: int | None = None) -> None:
+    def reset(self, schedule_mode: str = "COMPACT", seed: int | None = None, enter_draft: bool = True) -> None:
         with self.lock:
             self.schedule_mode = schedule_mode
             self.seed = seed if seed is not None else self.seed + 1
             self.sim = self._new_sim()
+            self.draft_fighter_id = "f_1"
+            self.phase = "DRAFT" if enter_draft else "RUNNING"
+            self.paused = enter_draft
+            self.replay_frames = [self.sim.get_render_snapshot()]
+
+    def start_from_draft(self, take_over_id: str | None = None) -> None:
+        with self.lock:
+            self.sim.set_human_control(take_over_id)
+            self.phase = "RUNNING"
             self.paused = False
+            self.replay_frames = [self.sim.get_render_snapshot()]
 
     def step_loop(self) -> None:
         while True:
             time.sleep(1.0 / (TICK_RATE * max(0.25, self.speed_mult)))
             with self.lock:
-                if not self.paused and not self.sim.is_finished():
+                if self.phase == "RUNNING" and not self.paused and not self.sim.is_finished():
                     self.sim.step()
+                    if self.sim.tick % 5 == 0 or self.sim.is_finished():
+                        if len(self.replay_frames) < 3600:
+                            self.replay_frames.append(self.sim.get_render_snapshot())
 
 
 CTRL = SimulationController()
@@ -70,10 +87,35 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         if self.path == "/api/state":
             with CTRL.lock:
                 snap = CTRL.sim.get_render_snapshot()
+                snap["phase"] = CTRL.phase
                 snap["paused"] = CTRL.paused
                 snap["speed"] = CTRL.speed_mult
                 snap["schedule_mode"] = CTRL.schedule_mode
+                snap["replay_count"] = len(CTRL.replay_frames)
+                if CTRL.phase == "DRAFT":
+                    snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
             self._send_json(snap)
+            return
+        if self.path.startswith("/api/replay"):
+            idx = 0
+            if "index=" in self.path:
+                try:
+                    idx = int(self.path.split("index=")[1].split("&")[0])
+                except ValueError:
+                    idx = 0
+            with CTRL.lock:
+                if not CTRL.replay_frames:
+                    self._send_json({"error": "No replay"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                idx = max(0, min(len(CTRL.replay_frames) - 1, idx))
+                frame = dict(CTRL.replay_frames[idx])
+                frame["phase"] = "REPLAY"
+                frame["paused"] = True
+                frame["speed"] = CTRL.speed_mult
+                frame["schedule_mode"] = CTRL.schedule_mode
+                frame["replay_index"] = idx
+                frame["replay_count"] = len(CTRL.replay_frames)
+            self._send_json(frame)
             return
         if self.path == "/" or self.path == "/index.html":
             self.path = "/index.html"
@@ -104,7 +146,33 @@ class ArenaHandler(SimpleHTTPRequestHandler):
 
         if self.path == "/api/reset":
             mode = payload.get("schedule_mode", "COMPACT")
-            CTRL.reset(schedule_mode=mode)
+            enter_draft = bool(payload.get("enter_draft", True))
+            CTRL.reset(schedule_mode=mode, enter_draft=enter_draft)
+            self._send_json({"ok": True})
+            return
+
+        if self.path == "/api/draft/reroll":
+            fid = str(payload.get("fighter_id", CTRL.draft_fighter_id))
+            with CTRL.lock:
+                CTRL.draft_fighter_id = fid
+                draft = CTRL.sim.reroll_power_draft(fid)
+            self._send_json({"ok": True, "draft": draft})
+            return
+
+        if self.path == "/api/draft/select":
+            fid = str(payload.get("fighter_id", CTRL.draft_fighter_id))
+            pid = str(payload.get("power_id", ""))
+            take_over = bool(payload.get("take_over", True))
+            with CTRL.lock:
+                ok = CTRL.sim.select_draft_power(fid, pid)
+            if ok:
+                CTRL.start_from_draft(fid if take_over else None)
+            self._send_json({"ok": ok})
+            return
+
+        if self.path == "/api/draft/start":
+            take_over_id = payload.get("take_over_id")
+            CTRL.start_from_draft(take_over_id)
             self._send_json({"ok": True})
             return
 

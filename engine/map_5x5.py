@@ -168,6 +168,23 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                     arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + dx, cy + dy, 7.5, 7.5, is_high=False, destructible=False))
                     obs_idx += 1
 
+            # 交戰區（4 個次環核心格）額外配置區域菁英怪
+            if zone == "CONTEST":
+                ex, ey = cx - 14.0, cy - 12.0
+                arena.monsters.append(
+                    Monster(
+                        id=f"elite_{r}_{c}",
+                        is_boss=False,
+                        is_elite=True,
+                        x=ex,
+                        y=ey,
+                        hp=80.0,
+                        max_hp=80.0,
+                        atk=7.5,
+                        reward_coins=40,
+                    )
+                )
+
             # 零散小怪（代替物資箱）：每格 1-2 隻（避開掩體）
             if zone != "BOSS_PLAZA":
                 count = 2 if rng.random() < 0.55 else 1

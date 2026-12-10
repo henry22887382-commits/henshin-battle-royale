@@ -118,6 +118,96 @@
     background: #070b14;
   }
   .evt { margin-bottom: 4px; }
+  .decision-badge {
+    margin-top: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #7dd3fc;
+    font-size: 11px;
+  }
+  #replay-bar {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    background: #172033;
+    border-bottom: 1px solid #334155;
+    font-size: 12px;
+    z-index: 20;
+  }
+  #replay-bar.visible { display: flex; }
+  #replay-slider { flex: 1; accent-color: #38bdf8; }
+  #draft-modal {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 9, 17, 0.88);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+  }
+  #draft-modal.visible { display: flex; }
+  .draft-box {
+    width: 720px;
+    max-width: 94%;
+    background: #0f172a;
+    border: 1px solid #38bdf8;
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+  }
+  .draft-cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin: 14px 0;
+  }
+  .draft-card {
+    background: #131c2e;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 12px;
+    cursor: pointer;
+    transition: border-color 0.12s, transform 0.12s;
+  }
+  .draft-card:hover { border-color: #38bdf8; transform: translateY(-2px); }
+  .draft-card.tier3 { border-color: #facc15; box-shadow: 0 0 12px rgba(250,204,21,0.22); }
+  #shop-panel {
+    position: absolute;
+    left: 164px;
+    bottom: 14px;
+    width: 340px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 12px;
+    z-index: 18;
+    display: none;
+  }
+  #shop-panel.visible { display: block; }
+  #shop-panel.near-vm { border-color: #facc15; box-shadow: 0 0 14px rgba(250,204,21,0.25); }
+  .shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .risk-note { font-size: 10px; color: #fbbf24; margin-top: 4px; line-height: 1.4; }
+  #skill-bar {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 10px;
+    display: none;
+    align-items: center;
+    gap: 6px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 11px;
+    z-index: 18;
+  }
+  #skill-bar.visible { display: flex; }
 </style>
 </head>
 <body>
@@ -133,23 +223,61 @@
       <option value="COMPACT">緊湊 (12-9-5-死鬥)</option>
       <option value="STANDARD">標準 (6-6-5-4-3-2-死鬥)</option>
     </select>
-    <button id="btn-reset">重開</button>
+    <button id="btn-reset">重開(選海克斯)</button>
     <button id="btn-center">鏡頭置中</button>
     <button id="btn-follow">跟隨接管: 關</button>
     <button id="btn-release">純觀戰</button>
+    <button id="btn-shop-toggle">商店/背包(B)</button>
+    <button id="btn-replay-toggle">重播/決策</button>
+  </div>
+  <div id="replay-bar">
+    <strong style="color:#38bdf8">重播檢視</strong>
+    <button id="btn-replay-play">播放</button>
+    <button id="btn-replay-prev">-1</button>
+    <input id="replay-slider" type="range" min="0" max="0" value="0" />
+    <button id="btn-replay-next">+1</button>
+    <span id="replay-label">0 / 0</span>
+    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+      <input id="chk-show-decisions" type="checkbox" checked /> 顯示 AI 決策
+    </label>
+    <button id="btn-replay-exit" style="background:#dc2626;border-color:#f87171">返回即時</button>
   </div>
 
   <div id="viewport">
     <div id="webgl-container"></div>
     <canvas id="hud-overlay"></canvas>
+    <div id="skill-bar"></div>
+    <div id="draft-modal">
+      <div class="draft-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 style="color:#38bdf8">開局海克斯抽選 — 選擇初始 Power（能力核心）</h3>
+          <span id="draft-coins" style="color:#facc15;font-weight:bold;">金幣: 20</span>
+        </div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+          Power 決定你的數值倍率、主動技與特殊形態。花費 10 金幣可重抽（25% 機率出現高級 T3 能力）。
+        </div>
+        <div id="draft-cards" class="draft-cards"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="chk-draft-takeover" type="checkbox" checked /> 開局直接接管 1 號參賽者（取消則純觀戰）
+          </label>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-draft-reroll">🎲 重抽海克斯 (-10 金幣)</button>
+            <button id="btn-draft-spectate">跳過並純觀戰</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="shop-panel"></div>
     <div id="minimap-wrap">
       <div id="minimap-title">5×5 都市縮圈圖 (500m)</div>
       <canvas id="minimap" width="135" height="135"></canvas>
     </div>
     <div id="hud-help">
       <strong>鏡頭</strong>：滾輪縮放 ｜ 左鍵平移 ｜ 右鍵旋轉<br/>
-      <strong>手操</strong>：WASD 移動 ｜ Space 普攻 ｜ Shift 閃避 ｜ F 必殺<br/>
-      E Z軸機動 ｜ Q 切換普攻 ｜ R 變身 ｜ G 撿裝/販賣機
+      <strong>手操</strong>：WASD 移動 ｜ Space 普攻 ｜ Shift 閃避 ｜ C 格擋<br/>
+      <strong>必殺</strong>：1/2/3 直接施放對應必殺槽 ｜ F 槽1 ｜ X 武裝必殺 ｜ V Power主動<br/>
+      <strong>狀態</strong>：R 變身/主動解除 ｜ T 特殊形態 ｜ Q 切普攻 ｜ E Z軸 ｜ G 撿裝 ｜ B 販賣機/背包
     </div>
   </div>
 </div>
@@ -171,6 +299,13 @@ const mmCtx = mmCanvas.getContext("2d");
 
 let state = null;
 let controlledId = null;
+let shopOpen = false;
+let replayMode = false;
+let replayPlaying = false;
+let replayIndex = 0;
+let replayCount = 0;
+let showDecisions = true;
+let queuedAction = null;
 const keys = {};
 
 const scene = new THREE.Scene();
@@ -648,12 +783,18 @@ function buildFighterVoxelModel(f, idx) {
   return root;
 }
 
-function buildMonsterVoxel(isBoss) {
-  const vb = new VoxelModelBuilder(isBoss ? 0.2 : 0.1);
-  const c = isBoss ? 0xa855f7 : 0xfb7185;
+function buildMonsterVoxel(isBoss, isElite) {
+  const unit = isBoss ? 0.2 : (isElite ? 0.14 : 0.1);
+  const vb = new VoxelModelBuilder(unit);
+  const c = isBoss ? 0xa855f7 : (isElite ? 0xf59e0b : 0xfb7185);
+  const accent = isBoss ? 0x581c87 : (isElite ? 0x92400e : 0x881337);
   vb.fillBox(-7, -7, 0, 7, 7, 14, c);
-  vb.fillBox(-9, -4, 6, -7, 4, 12, 0x581c87);
-  vb.fillBox(7, -4, 6, 9, 4, 12, 0x581c87);
+  vb.fillBox(-9, -4, 6, -7, 4, 12, accent);
+  vb.fillBox(7, -4, 6, 9, 4, 12, accent);
+  if (isElite || isBoss) {
+    vb.fillBox(-5, -3, 14, -3, 3, 18, 0xfef08a);
+    vb.fillBox(3, -3, 14, 5, 3, 18, 0xfef08a);
+  }
   vb.fillBox(-5, 7, 8, -2, 8, 11, 0xfde047);
   vb.fillBox(2, 7, 8, 5, 8, 11, 0xfde047);
   return vb.buildInstancedMesh();
@@ -759,10 +900,17 @@ function syncScene(st) {
         t.kind === "FIRE" ? 0xf97316 :
         t.kind === "ICE" ? 0x67e8f9 :
         t.kind === "POISON_CLOUD" ? 0xa855f7 :
+        t.kind === "STEAM" ? 0xe2e8f0 :
         0x22c55e;
       for (let x = -rad; x <= rad; x += 2) {
         for (let y = -rad; y <= rad; y += 2) {
-          if (x * x + y * y <= rad * rad) vb.set(x, y, 0, col);
+          if (x * x + y * y <= rad * rad) {
+            vb.set(x, y, 0, col);
+            if (t.kind === "STEAM" && ((x + y) & 3) === 0) {
+              vb.set(x, y, 2, 0xf8fafc);
+              vb.set(x, y, 4, 0xcbd5e1);
+            }
+          }
         }
       }
       const mesh = vb.buildInstancedMesh();
@@ -796,7 +944,7 @@ function syncScene(st) {
   for (const m of st.monsters) {
     seenMon.add(m.id);
     if (!monsterMeshes.has(m.id)) {
-      const mesh = buildMonsterVoxel(m.is_boss);
+      const mesh = buildMonsterVoxel(m.is_boss, m.is_elite);
       dynamicGroup.add(mesh);
       monsterMeshes.set(m.id, mesh);
     }
@@ -858,8 +1006,31 @@ function syncScene(st) {
     const swing = moved > 0.02 ? Math.sin(ud.walkPhase) * 0.55 : 0;
     leftLegPivot.rotation.x = swing;
     rightLegPivot.rotation.x = -swing;
-    leftArmPivot.rotation.x = -swing * 0.8;
-    rightArmPivot.rotation.x = swing * 0.8;
+    // 武器差異化攻擊動作動畫（突刺/揮砍/重砸/射擊後座力）
+    if (f.attack_anim_ticks > 0) {
+      const aStyle = f.attack_anim_style || "SLASH";
+      const prog = Math.min(1, f.attack_anim_ticks / 8);
+      if (aStyle === "THRUST" || aStyle === "STAB") {
+        rightArmPivot.rotation.x = -1.45;
+        rightArmPivot.rotation.z = 0;
+        leftArmPivot.rotation.x = 0.35;
+      } else if (aStyle === "SLAM") {
+        rightArmPivot.rotation.x = -2.4 + (1 - prog) * 2.2;
+        leftArmPivot.rotation.x = -2.2 + (1 - prog) * 2.0;
+      } else if (aStyle === "WHIP" || aStyle === "SLASH") {
+        rightArmPivot.rotation.x = -1.1;
+        rightArmPivot.rotation.z = (prog - 0.5) * 2.2;
+        leftArmPivot.rotation.x = 0.2;
+      } else {
+        // SHOOT / ARROW / SPREAD / FLAME / CANNON / WAVE
+        rightArmPivot.rotation.x = -1.55 - prog * 0.25;
+        leftArmPivot.rotation.x = -1.2;
+      }
+    } else {
+      rightArmPivot.rotation.z = 0;
+      leftArmPivot.rotation.x = -swing * 0.8;
+      rightArmPivot.rotation.x = swing * 0.8;
+    }
     if (wingPivot) {
       wingPivot.rotation.z = Math.sin(st.tick * 0.35) * (f.z_layer === 1 ? 0.25 : 0.06);
     }
@@ -880,8 +1051,9 @@ function syncScene(st) {
     seenProj.add(p.id);
     if (!projMeshes.has(p.id)) {
       const vb = new VoxelModelBuilder(0.1);
-      const c = p.element === "FIRE" ? 0xf97316 : (p.element === "ELECTRIC" ? 0xfacc15 : 0x38bdf8);
-      vb.fillBox(-3, -3, 0, 3, 3, 6, c);
+      const c = p.element === "FIRE" ? 0xf97316 : (p.element === "ELECTRIC" ? 0xfacc15 : (p.style === "WAVE" ? 0xc084fc : 0x38bdf8));
+      const sz = p.style === "FLAME" || p.style === "CANNON" ? 5 : (p.style === "ARROW" ? 2 : 3);
+      vb.fillBox(-sz, -sz, 0, sz, sz, sz * 2, c);
       const m = vb.buildInstancedMesh();
       dynamicGroup.add(m);
       projMeshes.set(p.id, m);
@@ -925,22 +1097,29 @@ function renderHudOverlay() {
     hudCtx.fillStyle = f.is_human ? "#38bdf8" : "#f8fafc";
     hudCtx.font = "bold 11px sans-serif";
     hudCtx.textAlign = "center";
-    const statusStr = f.statuses.length ? ` [${f.statuses.join("/")}]` : (f.switching ? " [切換中]" : "");
+    const statusStr = f.statuses.length
+      ? ` [${f.statuses.join("/")}]`
+      : (f.casting ? " [販賣機讀條!]" : (f.switching ? " [切換中]" : ""));
     hudCtx.fillText(f.name + statusStr, p.x, p.y - 18);
+    if (replayMode && showDecisions && f.last_decision) {
+      hudCtx.fillStyle = "#7dd3fc";
+      hudCtx.font = "10px sans-serif";
+      hudCtx.fillText(`▶ ${f.last_decision}`, p.x, p.y - 31);
+    }
   }
 
   for (const m of state.monsters) {
-    const p = projectToScreen(m.x, m.is_boss ? 4.0 : 2.0, m.y);
-    const bw = m.is_boss ? 72 : 34;
+    const p = projectToScreen(m.x, m.is_boss ? 4.0 : (m.is_elite ? 3.0 : 2.0), m.y);
+    const bw = m.is_boss ? 72 : (m.is_elite ? 52 : 34);
     hudCtx.fillStyle = "rgba(0,0,0,0.8)";
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw, 5);
-    hudCtx.fillStyle = m.is_boss ? "#d946ef" : "#f43f5e";
+    hudCtx.fillStyle = m.is_boss ? "#d946ef" : (m.is_elite ? "#f59e0b" : "#f43f5e");
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw * (m.hp / m.max_hp), 5);
-    if (m.is_boss) {
-      hudCtx.fillStyle = "#f5d0fe";
-      hudCtx.font = "bold 12px sans-serif";
+    if (m.is_boss || m.is_elite) {
+      hudCtx.fillStyle = m.is_boss ? "#f5d0fe" : "#fde68a";
+      hudCtx.font = "bold 11px sans-serif";
       hudCtx.textAlign = "center";
-      hudCtx.fillText("中央 BOSS", p.x, p.y - 12);
+      hudCtx.fillText(m.is_boss ? "中央 BOSS" : "區域菁英怪", p.x, p.y - 12);
     }
   }
 
@@ -956,13 +1135,45 @@ function renderHudOverlay() {
         hudCtx.arc(p.x, p.y, v.r * 6, 0, Math.PI * 2);
         hudCtx.stroke();
         hudCtx.globalAlpha = 1.0;
-      } else if (v.kind === "SLASH") {
+      } else if (v.kind === "WARNING_RING") {
+        const progress = 1.0 - alpha;
+        hudCtx.save();
+        hudCtx.strokeStyle = v.color || "#facc15";
+        hudCtx.setLineDash([6, 4]);
+        hudCtx.lineWidth = 3;
+        hudCtx.beginPath();
+        hudCtx.arc(p.x, p.y, v.r * 6, 0, Math.PI * 2);
+        hudCtx.stroke();
+        hudCtx.setLineDash([]);
+        hudCtx.fillStyle = "rgba(250,204,21,0.22)";
+        hudCtx.beginPath();
+        hudCtx.arc(p.x, p.y, v.r * 6 * progress, 0, Math.PI * 2);
+        hudCtx.fill();
+        hudCtx.restore();
+      } else if (v.kind === "SLAM") {
         const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
-        hudCtx.strokeStyle = v.element === "FIRE" ? `rgba(249,115,22,${alpha})` : `rgba(248,250,252,${alpha})`;
+        hudCtx.strokeStyle = `rgba(251,146,60,${alpha})`;
         hudCtx.lineWidth = 5;
+        hudCtx.beginPath();
+        hudCtx.arc(tp.x, tp.y, Math.max(10, v.r * 5), 0, Math.PI * 2);
+        hudCtx.stroke();
+      } else if (v.kind === "THRUST" || v.kind === "STAB") {
+        const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
+        hudCtx.strokeStyle = v.element === "ELECTRIC" ? `rgba(250,204,21,${alpha})` : `rgba(56,189,248,${alpha})`;
+        hudCtx.lineWidth = v.kind === "THRUST" ? 6 : 3;
         hudCtx.beginPath();
         hudCtx.moveTo(p.x, p.y);
         hudCtx.lineTo(tp.x, tp.y);
+        hudCtx.stroke();
+      } else if (v.kind === "WHIP" || v.kind === "SLASH") {
+        const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
+        const mx = (p.x + tp.x) * 0.5 + (tp.y - p.y) * 0.35;
+        const my = (p.y + tp.y) * 0.5 - (tp.x - p.x) * 0.35;
+        hudCtx.strokeStyle = v.element === "FIRE" ? `rgba(249,115,22,${alpha})` : `rgba(248,250,252,${alpha})`;
+        hudCtx.lineWidth = v.kind === "WHIP" ? 4 : 6;
+        hudCtx.beginPath();
+        hudCtx.moveTo(p.x, p.y);
+        hudCtx.quadraticCurveTo(mx, my, tp.x, tp.y);
         hudCtx.stroke();
       }
     }
@@ -1014,13 +1225,14 @@ function updateSidebar() {
         <strong>${f.name} (${f.form === "HUMAN" ? "肉身" : (f.form === "ELIMINATED" ? "淘汰" : "變身")})</strong>
         <button onclick="takeOver('${f.id}')">${f.id === controlledId ? "手操中" : "接管"}</button>
       </div>
-      <div>能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}</div>
+      <div>能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 移速 ${f.move_speed}m/s ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}</div>
       <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
       <div class="tags">
         <span class="tag">Power: ${f.power} Lv.${f.power_level}${f.special_form ? " [特殊]" : ""}</span>
         ${f.armors.map(a => `<span class="tag">Armor: ${a}</span>`).join("")}
-        ${f.finishers.map(x => `<span class="tag">Fin: ${x}</span>`).join("")}
+        ${f.finishers.map((x, fi) => `<span class="tag">Fin${fi + 1}: ${x}</span>`).join("")}
       </div>
+      ${replayMode && showDecisions && f.last_decision ? `<div class="decision-badge">決策：${f.last_decision}</div>` : ""}
     `;
     list.appendChild(el);
   });
@@ -1029,7 +1241,201 @@ function updateSidebar() {
   ev.innerHTML = state.events.slice().reverse().map(
     e => `<div class="evt" style="color:${e.color}">[T${e.tick}] ${e.message}</div>`
   ).join("");
+
+  renderDraftModal();
+  renderSkillBarAndShop();
 }
+
+function renderDraftModal() {
+  const modal = document.getElementById("draft-modal");
+  if (!state || state.phase !== "DRAFT" || !state.draft || replayMode) {
+    modal.classList.remove("visible");
+    return;
+  }
+  modal.classList.add("visible");
+  const d = state.draft;
+  document.getElementById("draft-coins").textContent = `初始金幣: ${d.coins}`;
+  document.getElementById("btn-draft-reroll").disabled = d.coins < d.reroll_cost;
+  const wrap = document.getElementById("draft-cards");
+  wrap.innerHTML = d.cards.map(c => `
+    <div class="draft-card ${c.tier >= 3 ? "tier3" : ""}" onclick="selectDraftPower('${c.id}')">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong style="font-size:15px;color:${c.tier >= 3 ? "#facc15" : "#f8fafc"}">${c.name}</strong>
+        <span class="tag">T${c.tier} · ${c.theme}</span>
+      </div>
+      <div style="font-size:11px;color:#cbd5e1;line-height:1.6;">
+        攻擊倍率: ${c.atk_mult}x ｜ 防禦: ${c.def_mult}x<br/>
+        移速倍率: ${c.speed_mult}x ｜ 能耗: ${c.drain_mult}x<br/>
+        主動技: <strong style="color:#38bdf8">${c.active_name || "無"}</strong>
+      </div>
+      <div class="tags" style="margin-top:6px;">
+        ${c.grants_z_mobility ? '<span class="tag" style="color:#4ade80">Z軸機動</span>' : ""}
+        ${c.has_special_attack ? '<span class="tag" style="color:#fb923c">Power特殊普攻</span>' : ""}
+      </div>
+    </div>
+  `).join("");
+}
+
+function sendImmediateAction(payload) {
+  if (!controlledId || replayMode) return;
+  queuedAction = payload;
+}
+
+function renderSkillBarAndShop() {
+  const bar = document.getElementById("skill-bar");
+  const shop = document.getElementById("shop-panel");
+  if (!state || !controlledId || replayMode) {
+    bar.classList.remove("visible");
+    shop.classList.remove("visible");
+    return;
+  }
+  const f = state.fighters.find(x => x.id === controlledId);
+  if (!f || f.form === "ELIMINATED") {
+    bar.classList.remove("visible");
+    shop.classList.remove("visible");
+    return;
+  }
+
+  bar.classList.add("visible");
+  const finBtns = f.finishers.map((name, i) =>
+    `<button onclick="sendImmediateAction({action:'FINISHER',slot_index:${i}})">[${i + 1}] ${name}</button>`
+  ).join("");
+  const formBtn = f.form === "TRANSFORMED"
+    ? `<button onclick="sendImmediateAction({action:'DETRANSFORM'})" style="border-color:#facc15;color:#fde047">[R] 主動解除變身</button>`
+    : `<button onclick="sendImmediateAction({action:'TRANSFORM'})" ${f.energy < 60 ? "disabled" : ""} style="border-color:#38bdf8">[R] 變身 (${f.energy.toFixed(0)}/60)</button>`;
+  bar.innerHTML = `
+    <span class="tag">普攻: ${f.attack_mode}</span>
+    <span class="tag">移速: ${f.move_speed}m/s</span>
+    ${finBtns}
+    ${formBtn}
+    ${f.near_vm ? `<button onclick="shopOpen=true;renderSkillBarAndShop()" style="background:#854d0e;border-color:#facc15">🏪 販賣機可用(B)</button>` : ""}
+  `;
+
+  if (shopOpen || f.near_vm) {
+    shop.classList.add("visible");
+    shop.classList.toggle("near-vm", !!f.near_vm);
+    const vmStatus = f.near_vm
+      ? `<span style="color:#4ade80">● 已連線販賣機（可購買/抽獎）</span>`
+      : `<span style="color:#94a3b8">○ 需靠近販賣機（4.5m 內）才能抽獎/升級</span>`;
+    const nextArmorSlot = f.armors.length < f.armor_slots ? f.armors.length : 0;
+    const nextFinSlot = f.finishers.length < f.finisher_slots ? f.finishers.length : 0;
+    const bagArmors = (f.bag_armors || []).map(a =>
+      `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${nextArmorSlot}})">${f.armors.length < f.armor_slots ? `裝入槽${nextArmorSlot + 1}` : "交換槽1"}:${a.name}</button>`
+    ).join("");
+    const bagFins = (f.bag_finishers || []).map(x =>
+      `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${nextFinSlot}})">${f.finishers.length < f.finisher_slots ? `裝入槽${nextFinSlot + 1}` : "交換槽1"}:${x.name}</button>`
+    ).join("");
+    const bagPowers = (f.bag_powers || []).map(p =>
+      `<button style="border-color:#ef4444" onclick="sendImmediateAction({action:'SWAP_POWER',item_id:'${p.id}'})">換Power:${p.name}</button>`
+    ).join("");
+    shop.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>🏪 販賣機交換所 & 背包</strong>
+        <button onclick="shopOpen=false;document.getElementById('shop-panel').classList.remove('visible')">關閉</button>
+      </div>
+      <div style="margin-top:4px;font-size:11px;">${vmStatus} ｜ 金幣: <strong style="color:#facc15">${f.coins}</strong></div>
+      <div class="shop-grid">
+        <button ${!f.near_vm || f.coins < 20 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'DRAW_ITEM'})">🎲 抽獎裝備 (20金)</button>
+        <button ${!f.near_vm || (!(f.bag_armors||[]).length && !(f.bag_finishers||[]).length) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'SELL_EXTRA'})">💰 變現多餘 (+12金)</button>
+        <button ${!f.near_vm || f.coins < 30 || f.power_level >= 3 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_POWER'})">⚡ 強化Power (30金)</button>
+        <button ${!f.near_vm || f.coins < 40 || (f.armor_slots >= 3 && f.finisher_slots >= 3) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_DRIVER'})">🔧 擴充槽位 (40金)</button>
+      </div>
+      <div class="risk-note">
+        ⚠ 操作風險：使用販賣機需 0.9s 站樁讀條（期間不可移動，受擊將中斷並暈眩 1.2s）；抽獎機率 55% T1 / 33% T2 / 12% 高階。
+      </div>
+      <div style="margin-top:6px;font-size:11px;color:#93c5fd;">🎒 背包換裝（武裝 ${f.armors.length}/${f.armor_slots}｜必殺 ${f.finishers.length}/${f.finisher_slots}）</div>
+      <div class="tags" style="margin-top:4px;">
+        ${bagArmors || ""}${bagFins || ""}${bagPowers || '<span style="color:#64748b">（背包目前為空）</span>'}
+      </div>
+    `;
+  } else {
+    shop.classList.remove("visible");
+  }
+}
+
+async function selectDraftPower(powerId) {
+  const takeOverChk = document.getElementById("chk-draft-takeover").checked;
+  const fid = state?.draft?.fighter_id || "f_1";
+  await fetch("/api/draft/select", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ fighter_id: fid, power_id: powerId, take_over: takeOverChk })
+  });
+  if (takeOverChk) {
+    controlledId = fid;
+    followControlled = true;
+    updateFollowBtn();
+  }
+}
+
+document.getElementById("btn-draft-reroll").onclick = async () => {
+  const fid = state?.draft?.fighter_id || "f_1";
+  await fetch("/api/draft/reroll", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ fighter_id: fid })
+  });
+};
+document.getElementById("btn-draft-spectate").onclick = async () => {
+  controlledId = null;
+  await fetch("/api/draft/start", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ take_over_id: null })
+  });
+};
+document.getElementById("btn-shop-toggle").onclick = () => {
+  shopOpen = !shopOpen;
+  renderSkillBarAndShop();
+};
+
+async function loadReplayFrame(idx) {
+  const res = await fetch(`/api/replay?index=${idx}`);
+  if (!res.ok) return;
+  const frame = await res.json();
+  replayIndex = frame.replay_index || 0;
+  replayCount = frame.replay_count || 1;
+  state = frame;
+  const slider = document.getElementById("replay-slider");
+  slider.max = Math.max(0, replayCount - 1);
+  slider.value = replayIndex;
+  document.getElementById("replay-label").textContent = `${replayIndex + 1} / ${replayCount} (T${frame.tick})`;
+  syncScene(state);
+  updateSidebar();
+  renderMinimap();
+}
+
+document.getElementById("btn-replay-toggle").onclick = async () => {
+  replayMode = !replayMode;
+  replayPlaying = false;
+  document.getElementById("replay-bar").classList.toggle("visible", replayMode);
+  if (replayMode) {
+    const targetIdx = Math.max(0, (state?.replay_count || 1) - 1);
+    await loadReplayFrame(targetIdx);
+  }
+};
+document.getElementById("btn-replay-exit").onclick = () => {
+  replayMode = false;
+  replayPlaying = false;
+  document.getElementById("replay-bar").classList.remove("visible");
+};
+document.getElementById("btn-replay-play").onclick = () => {
+  replayPlaying = !replayPlaying;
+  document.getElementById("btn-replay-play").textContent = replayPlaying ? "暫停" : "播放";
+};
+document.getElementById("btn-replay-prev").onclick = () => loadReplayFrame(Math.max(0, replayIndex - 1));
+document.getElementById("btn-replay-next").onclick = () => loadReplayFrame(Math.min(replayCount - 1, replayIndex + 1));
+document.getElementById("replay-slider").oninput = (e) => loadReplayFrame(Number(e.target.value));
+document.getElementById("chk-show-decisions").onchange = (e) => {
+  showDecisions = e.target.checked;
+  updateSidebar();
+};
+setInterval(() => {
+  if (replayMode && replayPlaying) {
+    if (replayIndex < replayCount - 1) loadReplayFrame(replayIndex + 1);
+    else { replayPlaying = false; document.getElementById("btn-replay-play").textContent = "播放"; }
+  }
+}, 220);
 
 function updateFollowBtn() {
   document.getElementById("btn-follow").textContent = "跟隨接管: " + (followControlled ? "開" : "關");
@@ -1091,27 +1497,45 @@ document.getElementById("btn-reset").onclick = async () => {
   });
 };
 
-window.addEventListener("keydown", e => { keys[e.code] = true; });
+window.addEventListener("keydown", e => {
+  if (!keys[e.code]) {
+    if (e.code === "KeyB") { shopOpen = !shopOpen; renderSkillBarAndShop(); }
+    else if (e.code === "KeyR" && controlledId && state) {
+      const cf = state.fighters.find(f => f.id === controlledId);
+      if (cf) queuedAction = { action: cf.form === "TRANSFORMED" ? "DETRANSFORM" : "TRANSFORM" };
+    } else if (e.code === "Digit1") queuedAction = { action: "FINISHER", slot_index: 0 };
+    else if (e.code === "Digit2") queuedAction = { action: "FINISHER", slot_index: 1 };
+    else if (e.code === "Digit3") queuedAction = { action: "FINISHER", slot_index: 2 };
+    else if (e.code === "KeyQ") queuedAction = { action: "SWITCH_ATTACK_MODE" };
+  }
+  keys[e.code] = true;
+});
 window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 setInterval(async () => {
-  if (controlledId) {
+  if (controlledId && !replayMode && state && state.phase === "RUNNING") {
     let mx = 0, my = 0;
     if (keys["KeyW"]) my -= 1;
     if (keys["KeyS"]) my += 1;
     if (keys["KeyA"]) mx -= 1;
     if (keys["KeyD"]) mx += 1;
     let action = "NONE";
+    let slot_index = 0;
+    let item_id = "";
     let interact_kind = "";
-    if (keys["Space"]) action = "ATTACK";
+    if (queuedAction) {
+      action = queuedAction.action || "NONE";
+      slot_index = queuedAction.slot_index || 0;
+      item_id = queuedAction.item_id || "";
+      interact_kind = queuedAction.interact_kind || "";
+      queuedAction = null;
+    } else if (keys["Space"]) action = "ATTACK";
     else if (keys["ShiftLeft"]) action = "DODGE";
     else if (keys["KeyC"]) action = "DEFEND";
-    else if (keys["KeyF"]) action = "FINISHER";
+    else if (keys["KeyF"]) { action = "FINISHER"; slot_index = 0; }
     else if (keys["KeyV"]) action = "POWER_ACTIVE";
     else if (keys["KeyX"]) action = "ARMOR_SPECIAL";
     else if (keys["KeyE"]) action = "Z_MOBILITY";
-    else if (keys["KeyQ"]) action = "SWITCH_ATTACK_MODE";
-    else if (keys["KeyR"]) action = "TRANSFORM";
     else if (keys["KeyT"]) action = "ACTIVATE_SPECIAL_FORM";
     else if (keys["KeyG"]) { action = "INTERACT"; interact_kind = "PICKUP"; }
 
@@ -1125,6 +1549,8 @@ setInterval(async () => {
         aim_x: mx || 1,
         aim_y: my,
         action,
+        slot_index,
+        item_id,
         interact_kind
       })
     });
@@ -1132,14 +1558,17 @@ setInterval(async () => {
 }, 50);
 
 async function pollState() {
-  try {
-    const res = await fetch("/api/state");
-    state = await res.json();
-    syncScene(state);
-    updateSidebar();
-    renderMinimap();
-    document.getElementById("btn-pause").textContent = state.paused ? "繼續" : "暫停";
-  } catch (e) {}
+  if (!replayMode) {
+    try {
+      const res = await fetch("/api/state");
+      state = await res.json();
+      replayCount = state.replay_count || 0;
+      syncScene(state);
+      updateSidebar();
+      renderMinimap();
+      document.getElementById("btn-pause").textContent = state.paused ? "繼續" : "暫停";
+    } catch (e) {}
+  }
   setTimeout(pollState, 45);
 }
 

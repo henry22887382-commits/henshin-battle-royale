@@ -55,6 +55,7 @@ class ActionType(str, Enum):
     SWAP_POWER = "SWAP_POWER"
     SWITCH_ATTACK_MODE = "SWITCH_ATTACK_MODE"
     TRANSFORM = "TRANSFORM"
+    DETRANSFORM = "DETRANSFORM"
     ACTIVATE_SPECIAL_FORM = "ACTIVATE_SPECIAL_FORM"
     INTERACT = "INTERACT"
 
@@ -119,6 +120,10 @@ class ArmorDef:
     special_cooldown: int = 60
     has_armor_finisher: bool = False
     armor_finisher_cost: float = 1.0
+    attack_style: str = "SLASH"  # SLASH, THRUST, WHIP, SLAM, STAB, SHOOT, ARROW, SPREAD, FLAME, WAVE, CANNON
+    proj_speed: float = 1.6
+    proj_radius: float = 0.6
+    spread_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -204,6 +209,14 @@ class Fighter:
     pending_switch_action: dict[str, Any] | None = None
     casting_ticks: int = 0
     pending_cast_action: dict[str, Any] | None = None
+    detransform_cd: int = 0
+    attack_anim_ticks: int = 0
+    attack_anim_style: str = "SLASH"
+    attack_anim_range: float = 2.5
+    xray_boost_ticks: int = 0
+    action_timestamps: list[int] = field(default_factory=list)
+    apm_throttled_count: int = 0
+    last_decision: str = ""
 
     statuses: dict[StatusType, int] = field(default_factory=dict)
     sleep_progress: float = 0.0
@@ -274,6 +287,7 @@ class Monster:
     atk: float
     reward_coins: int
     respawn_ticks: int = 0
+    is_elite: bool = False
 
 
 @dataclass
@@ -313,6 +327,7 @@ class Projectile:
     poison_build: float = 0.0
     ttl_ticks: int = 30
     radius: float = 0.6
+    style: str = "SHOOT"
 
 
 @dataclass
@@ -325,3 +340,4 @@ class BotAction:
     slot_index: int = 0
     item_id: str = ""
     interact_kind: str = ""  # "DRAW_ITEM", "SELL_EXTRA", "UPGRADE_POWER", "UPGRADE_DRIVER", "PICKUP"
+    reason: str = ""

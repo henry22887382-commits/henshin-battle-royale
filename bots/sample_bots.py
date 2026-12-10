@@ -5,7 +5,7 @@ import random
 from typing import Any
 
 from bots.base_bot import BaseBot
-from engine.models import ActionType, BotAction, FormState
+from engine.models import ActionType, BotAction, Element, FormState
 from engine.pools import ARMOR_POOL, FINISHER_POOL, POWER_POOL
 
 
@@ -41,6 +41,26 @@ class SmartBaseBot(BaseBot):
         self.last_finisher_tick = -100
         self.last_power_active_tick = -100
         self.last_z_tick = -100
+
+    def draft_decide(self, draft_state: dict[str, Any]) -> tuple[str, str]:
+        """開局海克斯 Power 3 選 1 評估：優先選擇高階、高攻速或具 Z 軸機動的 Power。"""
+        cards = draft_state.get("cards", [])
+        if not cards:
+            return ("SELECT", draft_state.get("equipped_power", ""))
+
+        def _score(c: dict[str, Any]) -> float:
+            return (
+                c["tier"] * 2.0
+                + c["atk_mult"] * 3.0
+                + c["speed_mult"] * 2.0
+                + (1.2 if c.get("grants_z_mobility") else 0.0)
+                + (1.0 if c.get("has_special_attack") else 0.0)
+            )
+
+        best = max(cards, key=_score)
+        if _score(best) < 8.5 and draft_state.get("coins", 0) >= draft_state.get("reroll_cost", 10):
+            return ("REROLL", "")
+        return ("SELECT", best["id"])
 
     # ------------------------------------------------------------------
     # 裝備與射程評估
@@ -114,25 +134,41 @@ class SmartBaseBot(BaseBot):
             return best_bag, worst_slot
         return None
 
-    def _usable_finisher_slot(self, me: dict[str, Any], dist: float) -> int | None:
+    def _usable_finisher_slot(self, me: dict[str, Any], dist: float, target: dict[str, Any] | None = None) -> int | None:
+        """從已裝備的 Finisher 槽位（1~3 槽）中挑選最適合當前距離與目標狀態的槽位。"""
         if me["cooldowns"]["finisher"] > 0:
             return None
+        best_idx = None
+        best_val = -1
+        t_defending = bool(target and target.get("defending"))
         for idx, fid in enumerate(me["finishers"]):
             f = FINISHER_POOL.get(fid)
             if not f or me["finisher_slots_energy"] < f.slot_cost:
                 continue
+            in_range = False
             if f.freeze_time_ticks > 0 and dist <= 16.0:
-                return idx
-            if f.id == "assassin_art" and dist <= 16.0:
-                return idx
-            if f.id == "divine_judgment" and dist <= 20.0:
-                return idx
-            if f.id == "ki_fist" and dist <= 12.0:
-                return idx
-            eff_r = f.range_radius + f.dash_distance * 0.7
-            if dist <= max(4.5, eff_r):
-                return idx
-        return None
+                in_range = True
+            elif f.id == "assassin_art" and dist <= 16.0:
+                in_range = True
+            elif f.id == "divine_judgment" and dist <= 20.0:
+                in_range = True
+            elif f.id == "ki_fist" and dist <= 12.0:
+                in_range = True
+            else:
+                eff_r = f.range_radius + f.dash_distance * 0.7
+                if dist <= max(4.5, eff_r):
+                    in_range = True
+            if not in_range:
+                continue
+            val = self._finisher_score(fid)
+            if f.ignores_defense and t_defending:
+                val += 25
+            if f.freeze_time_ticks > 0:
+                val += 20
+            if val > best_val:
+                best_val = val
+                best_idx = idx
+        return best_idx
 
     def _has_usable_armor_special(self, me: dict[str, Any], dist: float) -> bool:
         if me["cooldowns"]["armor_special"] > 0:
@@ -340,8 +376,8 @@ class SmartBaseBot(BaseBot):
 
             if me["energy"] >= 60.0 and (tick - self.last_transform_tick) > 6:
                 self.last_transform_tick = tick
-                return BotAction(move_x=mx, move_y=my, action=ActionType.TRANSFORM)
-            return BotAction(move_x=mx, move_y=my)
+                return BotAction(move_x=mx, move_y=my, action=ActionType.TRANSFORM, reason="能量達標再變身")
+            return BotAction(move_x=mx, move_y=my, reason="肉身撤退回能")
 
         # 變身態但站在 WARNING / DROPPED 格：優先逃往 SAFE 格
         if escape:
@@ -352,24 +388,33 @@ class SmartBaseBot(BaseBot):
             cd = obs["grid_countdown"][r][c]
             if me["z_layer"] == 0 and me.get("has_z_mobility") and 0 < cd <= 70 and (tick - self.last_z_tick) > 10:
                 self.last_z_tick = tick
-                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY)
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY, reason="升空逃離縮圈")
             if 0 < cd <= 140 and self._can_dodge_dir(obs, mx, my):
                 self.last_dodge_tick = tick
-                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE)
-            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE, reason="閃避衝刺進安全區")
+            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="逃離縮圈預告格")
 
-        # 變身態低能量預先脫戰（避免在怪物臉上或敵人貼身時能量歸零退回肉身秒死）
+        # 正在讀條（販賣機/切換裝備）時不重複送出指令
+        if me.get("casting") or me.get("switching"):
+            return BotAction(reason="讀條中保持不動")
+
+        # 變身態低能量預先脫戰（若周遭安全且在安全格則主動解除變身快速回能）
+        if me["energy"] <= 24.0 and not obs["visible_fighters"] and not obs["visible_monsters"]:
+            if (tick - self.last_transform_tick) > 20:
+                self.last_transform_tick = tick
+                return BotAction(action=ActionType.DETRANSFORM, reason="安全區主動解除變身回能")
+
         if me["energy"] <= 16.0:
             flee = self._flee_vector(obs, include_monsters=True)
             if flee:
                 mx, my = self._steer(obs, flee[0], flee[1])
                 if me["z_layer"] == 0 and me.get("has_z_mobility") and (tick - self.last_z_tick) > 10:
                     self.last_z_tick = tick
-                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY)
+                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY, reason="低能量升空脫戰")
                 if self._can_dodge_dir(obs, mx, my):
                     self.last_dodge_tick = tick
-                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE)
-                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE, reason="低能量閃避脫戰")
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="低能量拉開撤退")
 
         return None
 
@@ -377,14 +422,20 @@ class SmartBaseBot(BaseBot):
         me = obs["self"]
         if obs["visible_fighters"] or (obs["tick"] - self.last_swapped_tick) <= 40:
             return None
+        cur_p = POWER_POOL.get(me["power"])
+        if me.get("bag_powers") and not obs["visible_monsters"] and cur_p and cur_p.tier < 3:
+            best_bp = max(me["bag_powers"], key=lambda pid: POWER_POOL[pid].tier if pid in POWER_POOL else 0)
+            if best_bp in POWER_POOL and POWER_POOL[best_bp].tier > cur_p.tier:
+                self.last_swapped_tick = obs["tick"]
+                return BotAction(action=ActionType.SWAP_POWER, item_id=best_bp, reason=f"安全區換高階Power:{best_bp}")
         swap_a = self._better_bag_armor(me)
         if swap_a:
             self.last_swapped_tick = obs["tick"]
-            return BotAction(action=ActionType.SWAP_ARMOR, item_id=swap_a[0], slot_index=swap_a[1])
+            return BotAction(action=ActionType.SWAP_ARMOR, item_id=swap_a[0], slot_index=swap_a[1], reason=f"換裝高階武裝:{swap_a[0]}")
         swap_f = self._better_bag_finisher(me)
         if swap_f:
             self.last_swapped_tick = obs["tick"]
-            return BotAction(action=ActionType.SWAP_FINISHER, item_id=swap_f[0], slot_index=swap_f[1])
+            return BotAction(action=ActionType.SWAP_FINISHER, item_id=swap_f[0], slot_index=swap_f[1], reason=f"換裝高階必殺:{swap_f[0]}")
         return None
 
     def _try_pickup_drops(self, obs: dict[str, Any], max_chase: float = 18.0) -> BotAction | None:
@@ -396,11 +447,11 @@ class SmartBaseBot(BaseBot):
         if dist <= 2.9:
             if (obs["tick"] - self.last_interact_tick) > 4:
                 self.last_interact_tick = obs["tick"]
-                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP")
-            return BotAction()
+                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP", reason=f"撿取掉落物:{d0['item_id']}")
+            return BotAction(reason="等待撿取")
         if dist <= max_chase:
             mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], d0["x"], d0["y"]))
-            return BotAction(move_x=mx, move_y=my)
+            return BotAction(move_x=mx, move_y=my, reason=f"前往撿取:{d0['item_id']}")
         return None
 
     def _engage_monster(self, obs: dict[str, Any]) -> BotAction | None:
@@ -414,11 +465,17 @@ class SmartBaseBot(BaseBot):
             self.last_mode_switch_tick = obs["tick"]
             return BotAction(action=ActionType.SWITCH_ATTACK_MODE)
 
-        # 不主動單挑中央 Boss 除非能量充裕或已有特殊形態
-        candidates = [m for m in obs["visible_monsters"] if (not m["is_boss"]) or me["energy"] >= 65.0]
+        # 優先狩獵區域菁英怪（能量充裕時，報酬高）；不單挑中央 Boss 除非能量 >= 65%
+        candidates = [
+            m for m in obs["visible_monsters"]
+            if (not m["is_boss"] or me["energy"] >= 65.0) and (not m.get("is_elite") or me["energy"] >= 45.0)
+        ]
         if not candidates:
             return None
-        m = min(candidates, key=lambda x: math.hypot(x["x"] - me["x"], x["y"] - me["y"]))
+        m = min(
+            candidates,
+            key=lambda x: (0 if x.get("is_elite") else 1, math.hypot(x["x"] - me["x"], x["y"] - me["y"])),
+        )
         dist = math.hypot(m["x"] - me["x"], m["y"] - me["y"])
         ax, ay = _move_toward(me["x"], me["y"], m["x"], m["y"])
         atk_rng = self._effective_attack_range(me)
@@ -433,8 +490,9 @@ class SmartBaseBot(BaseBot):
             mx, my = self._steer(obs, -ay * 0.5, ax * 0.5)
 
         if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-        return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+            tag = "中央Boss" if m["is_boss"] else ("區域菁英怪" if m.get("is_elite") else "野怪")
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"狩獵{tag}")
+        return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason="拉距接近野怪")
 
 
 class AggressiveHunterBot(SmartBaseBot):
@@ -455,7 +513,9 @@ class AggressiveHunterBot(SmartBaseBot):
             targets = sorted(
                 obs["visible_fighters"],
                 key=lambda t: (
-                    0 if t["form"] == "HUMAN" else (1 if t["low_energy_fx"] or "SLEEP" in t["statuses"] else 2),
+                    0 if t["form"] == "HUMAN" else (
+                        1 if (t.get("casting") or t.get("switching") or t["low_energy_fx"] or "SLEEP" in t["statuses"]) else 2
+                    ),
                     math.hypot(t["x"] - me["x"], t["y"] - me["y"]),
                 ),
             )
@@ -471,20 +531,20 @@ class AggressiveHunterBot(SmartBaseBot):
                 mx, my = self._steer(obs, ax, ay)
 
             if self._has_usable_armor_special(me, dist):
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
-            fslot = self._usable_finisher_slot(me, dist)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL, reason=f"施放武裝必殺追擊:{t['name']}")
+            fslot = self._usable_finisher_slot(me, dist, t)
             if fslot is not None and t["form"] == "TRANSFORMED" and (obs["tick"] - self.last_finisher_tick) > 6:
                 self.last_finisher_tick = obs["tick"]
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot, reason=f"施放必殺槽{fslot + 1}收割:{t['name']}")
             if 3.0 <= dist <= 12.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
                 self.last_power_active_tick = obs["tick"]
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE, reason=f"啟動Power主動技:{t['name']}")
             if dist <= 3.2 and me["energy"] <= 35.0 and self._can_dodge_dir(obs, -ax, -ay):
                 self.last_dodge_tick = obs["tick"]
-                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.DODGE)
+                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.DODGE, reason="殘血閃避拉開")
             if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"普攻追擊:{t['name']}")
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason=f"追擊敵人:{t['name']}")
 
         pick = self._try_pickup_drops(obs, max_chase=18.0)
         if pick is not None:
@@ -502,11 +562,11 @@ class AggressiveHunterBot(SmartBaseBot):
         for ad in obs["airdrops"]:
             if not ad["landed"] and math.hypot(ad["x"] - me["x"], ad["y"] - me["y"]) <= 120.0:
                 mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], ad["x"], ad["y"]))
-                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="搶奪空投物資")
 
         px, py = self._pick_patrol(obs, bias_center=True)
         mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
-        return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+        return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="向中心巡邏索敵")
 
 
 class VendingUpgraderBot(SmartBaseBot):
@@ -530,25 +590,25 @@ class VendingUpgraderBot(SmartBaseBot):
         if gear is not None:
             return gear
 
-        # 經濟運作（無近身敵人時優先去販賣機升級/擴槽/抽裝）
-        enemy_close = any(math.hypot(e["x"] - me["x"], e["y"] - me["y"]) < 14.0 for e in obs["visible_fighters"])
+        # 經濟運作（無近身敵人時優先去販賣機升級/擴槽/抽裝；注意 18 Tick 讀條風險）
+        enemy_close = any(math.hypot(e["x"] - me["x"], e["y"] - me["y"]) < 16.0 for e in obs["visible_fighters"])
         if not enemy_close and obs["visible_vending_machines"] and (me["coins"] >= 20 or len(me["bag_armors"]) >= 2):
             vm = min(obs["visible_vending_machines"], key=lambda v: math.hypot(v["x"] - me["x"], v["y"] - me["y"]))
             d = math.hypot(vm["x"] - me["x"], vm["y"] - me["y"])
-            if d <= 3.8:
-                if (obs["tick"] - self.last_interact_tick) > 5:
+            if d <= 4.0:
+                if (obs["tick"] - self.last_interact_tick) > 22:
                     self.last_interact_tick = obs["tick"]
                     if len(me["bag_armors"]) >= 2 or len(me["bag_finishers"]) >= 2:
-                        return BotAction(action=ActionType.INTERACT, interact_kind="SELL_EXTRA")
+                        return BotAction(action=ActionType.INTERACT, interact_kind="SELL_EXTRA", reason="販賣機變現多餘裝備")
                     if me["coins"] >= 30 and me["power_level"] < 3:
-                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER")
+                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER", reason="販賣機強化Power")
                     if me["coins"] >= 40 and (me["armor_slots"] < 2 or me["finisher_slots"] < 2):
-                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER")
+                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER", reason="販賣機擴充變身器槽位")
                     if me["coins"] >= 20:
-                        return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM")
-                return BotAction()
+                        return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM", reason="販賣機抽獎賭裝")
+                return BotAction(reason="販賣機操作讀條中")
             mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], vm["x"], vm["y"]))
-            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="前往販賣機投資")
 
         # 面對敵人：善用格擋、Power 主動、武器必殺與 Finisher
         if obs["visible_fighters"]:
@@ -559,19 +619,19 @@ class VendingUpgraderBot(SmartBaseBot):
             mx, my = self._steer(obs, ax, ay) if dist > atk_rng * 0.85 else self._steer(obs, -ay * 0.6, ax * 0.6)
 
             if me["energy"] <= 35.0 and dist <= 4.5 and not me["defending"]:
-                return BotAction(move_x=-ax * 0.5, move_y=-ay * 0.5, aim_x=ax, aim_y=ay, action=ActionType.DEFEND)
+                return BotAction(move_x=-ax * 0.5, move_y=-ay * 0.5, aim_x=ax, aim_y=ay, action=ActionType.DEFEND, reason="殘血格擋反制")
             if self._has_usable_armor_special(me, dist):
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
-            fslot = self._usable_finisher_slot(me, dist)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL, reason=f"武裝必殺反打:{t['name']}")
+            fslot = self._usable_finisher_slot(me, dist, t)
             if fslot is not None and (obs["tick"] - self.last_finisher_tick) > 6:
                 self.last_finisher_tick = obs["tick"]
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot, reason=f"必殺槽{fslot + 1}反擊:{t['name']}")
             if dist <= 10.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
                 self.last_power_active_tick = obs["tick"]
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE, reason=f"Power主動反制:{t['name']}")
             if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"反擊:{t['name']}")
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason=f"拉扯對峙:{t['name']}")
 
         mob = self._engage_monster(obs)
         if mob is not None:
@@ -621,28 +681,28 @@ class TacticalZBot(SmartBaseBot):
 
             if d < 5.5 and me["z_layer"] == 0 and me.get("has_z_mobility") and (obs["tick"] - self.last_z_tick) > 10:
                 self.last_z_tick = obs["tick"]
-                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.Z_MOBILITY)
+                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.Z_MOBILITY, reason="Z軸升空規避近戰")
             if d < 3.8 and self._can_dodge_dir(obs, -ax, -ay):
                 self.last_dodge_tick = obs["tick"]
                 mx, my = self._steer(obs, -ax, -ay)
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.DODGE)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.DODGE, reason="後撤閃避拉距")
             if self._has_usable_armor_special(me, d):
-                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
+                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL, reason=f"遠距武裝必殺:{t['name']}")
             fslot = self._usable_finisher_slot(me, d)
             if fslot is not None and (obs["tick"] - self.last_finisher_tick) > 6:
                 self.last_finisher_tick = obs["tick"]
-                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot, reason=f"必殺槽{fslot + 1}狙擊:{t['name']}")
             if d <= 11.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
                 self.last_power_active_tick = obs["tick"]
-                return BotAction(move_x=-ax * 0.4, move_y=-ay * 0.4, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
+                return BotAction(move_x=-ax * 0.4, move_y=-ay * 0.4, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE, reason=f"Power主動控場:{t['name']}")
             if d <= atk_rng and me["cooldowns"]["attack"] == 0:
                 if d < atk_rng * 0.65:
                     kx, ky = self._steer(obs, -ax, -ay)
                 else:
                     kx, ky = self._steer(obs, -ay * 0.7, ax * 0.7)
-                return BotAction(move_x=kx * 0.8, move_y=ky * 0.8, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
+                return BotAction(move_x=kx * 0.8, move_y=ky * 0.8, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"風箏射擊:{t['name']}")
             mx, my = self._steer(obs, ax, ay)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason=f"拉距追蹤:{t['name']}")
 
         mob = self._engage_monster(obs)
         if mob is not None:
@@ -653,13 +713,124 @@ class TacticalZBot(SmartBaseBot):
         return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
 
 
+class SimpleTacticalBot(SmartBaseBot):
+    """精簡戰術 Simple Bot：結構簡潔、100% 對齊雙向同步規則的標準示範機器人。
+
+    核心決策鏈（依優先級）：
+    1. 開局海克斯選卡（draft_decide）
+    2. 生存底線（肉身撤退再變身、縮圈逃離、安全區主動 DETRANSFORM 回能）
+    3. 遇敵作戰（優先偷襲肉身/讀條目標、火系武器敵靠汽車時主動引爆、多槽必殺擇優）
+    4. 脫戰構築（撿物、裝備空槽湊多槽 Armor 組合、安全換高階 Power）
+    5. 經濟與發育（無敵人時安全使用販賣機 18-Tick 讀條投資、狩獵菁英怪與小怪）
+    """
+
+    def _has_fire_attack(self, me: dict[str, Any]) -> bool:
+        w = self._primary_weapon(me)
+        if w and w.attack_element == Element.FIRE:
+            return True
+        p = POWER_POOL.get(me["power"])
+        return bool(p and p.special_attack_element == Element.FIRE)
+
+    def decide(self, obs: dict[str, Any]) -> BotAction:
+        me = obs["self"]
+        tick = obs["tick"]
+
+        surv = self._handle_survival_first(obs)
+        if surv is not None:
+            return surv
+
+        # 滿強化解鎖特殊形態且周遭有戰事時開啟
+        if me["special_form_unlocked"] and not me["special_form_active"] and me["energy"] >= 45.0:
+            if obs["visible_fighters"] and (tick - self.last_special_tick) > 20:
+                self.last_special_tick = tick
+                return BotAction(action=ActionType.ACTIVATE_SPECIAL_FORM, reason="開啟特殊形態決戰")
+
+        # 1. 遇敵作戰：優先打肉身與讀條中的敵人
+        if obs["visible_fighters"]:
+            t = min(
+                obs["visible_fighters"],
+                key=lambda e: (
+                    0 if e["form"] == "HUMAN" else (1 if e.get("casting") or e.get("switching") else 2),
+                    math.hypot(e["x"] - me["x"], e["y"] - me["y"]),
+                ),
+            )
+            d = math.hypot(t["x"] - me["x"], t["y"] - me["y"])
+            ax, ay = _move_toward(me["x"], me["y"], t["x"], t["y"])
+            atk_rng = self._effective_attack_range(me)
+
+            # 場地裝置連招：若敵人靠近未引爆汽車且我方有火系普攻，瞄準汽車引爆
+            if self._has_fire_attack(me) and me["cooldowns"]["attack"] == 0:
+                for dev in obs["visible_devices"]:
+                    if dev["kind"] == "CAR" and not dev["triggered"]:
+                        if math.hypot(dev["x"] - t["x"], dev["y"] - t["y"]) <= 5.5:
+                            dc = math.hypot(dev["x"] - me["x"], dev["y"] - me["y"])
+                            if dc <= atk_rng:
+                                cx, cy = _move_toward(me["x"], me["y"], dev["x"], dev["y"])
+                                return BotAction(
+                                    move_x=-cx * 0.4, move_y=-cy * 0.4, aim_x=cx, aim_y=cy,
+                                    action=ActionType.ATTACK, reason="火系引爆汽車炸敵",
+                                )
+
+            # 多槽必殺擇優施放（破防/時停優先）
+            fslot = self._usable_finisher_slot(me, d, target=t)
+            if fslot is not None and (tick - self.last_finisher_tick) > 8:
+                self.last_finisher_tick = tick
+                return BotAction(
+                    move_x=ax, move_y=ay, aim_x=ax, aim_y=ay,
+                    action=ActionType.FINISHER, slot_index=fslot,
+                    reason=f"槽{fslot + 1}必殺:{t['name']}",
+                )
+            if self._has_usable_armor_special(me, d):
+                return BotAction(move_x=ax, move_y=ay, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL, reason="武裝必殺")
+            if d <= 9.0 and me["cooldowns"]["power_active"] == 0 and (tick - self.last_power_active_tick) > 8:
+                self.last_power_active_tick = tick
+                return BotAction(move_x=ax, move_y=ay, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE, reason="Power主動技")
+            if d <= atk_rng and me["cooldowns"]["attack"] == 0:
+                mx, my = self._steer(obs, -ay * 0.6 if d < atk_rng * 0.7 else ax, ax * 0.6 if d < atk_rng * 0.7 else ay)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"射程內攻擊:{t['name']}")
+            mx, my = self._steer(obs, ax, ay)
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason=f"追擊:{t['name']}")
+
+        # 2. 脫戰撿物與換裝（空槽顯式裝備 / 湊組合 / 高階 Power）
+        pick = self._try_pickup_drops(obs, max_chase=18.0)
+        if pick is not None:
+            return pick
+        gear = self._try_upgrade_gear_out_of_combat(obs)
+        if gear is not None:
+            return gear
+
+        # 3. 安全販賣機投資（無敵人且金幣充足才冒 0.9s 讀條風險）
+        if obs["visible_vending_machines"] and me["coins"] >= 20 and me["energy"] >= 35.0:
+            vm = min(obs["visible_vending_machines"], key=lambda v: math.hypot(v["x"] - me["x"], v["y"] - me["y"]))
+            dv = math.hypot(vm["x"] - me["x"], vm["y"] - me["y"])
+            if dv <= 3.8 and (tick - self.last_interact_tick) > 22:
+                self.last_interact_tick = tick
+                if me["coins"] >= 40 and (me["armor_slots"] < 3 or me["finisher_slots"] < 3):
+                    return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER", reason="販賣機擴充槽位")
+                if me["coins"] >= 30 and me["power_level"] < 3:
+                    return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER", reason="販賣機升級Power")
+                return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM", reason="販賣機抽取道具")
+            if dv <= 24.0:
+                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], vm["x"], vm["y"]))
+                return BotAction(move_x=mx, move_y=my, reason="前往販賣機投資")
+
+        # 4. 狩獵怪物（菁英怪優先）與巡邏
+        mob = self._engage_monster(obs)
+        if mob is not None:
+            return mob
+
+        px, py = self._pick_patrol(obs, bias_center=True)
+        mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
+        return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="巡邏進圈")
+
+
 def create_default_bot_roster() -> list[tuple[str, Any]]:
     bots: list[BaseBot] = [
+        SimpleTacticalBot("精簡戰術 SimpleBot", seed=77),
         AggressiveHunterBot("激進獵殺 Bot-A", seed=11),
         VendingUpgraderBot("經濟投資 Bot-B", seed=22),
         TacticalZBot("Z軸風箏 Bot-C", seed=33),
         AggressiveHunterBot("激進獵殺 Bot-D", seed=44),
         VendingUpgraderBot("經濟投資 Bot-E", seed=55),
-        TacticalZBot("Z軸風箏 Bot-F", seed=66),
     ]
     return [(b.name, b.decide) for b in bots]
