@@ -589,12 +589,14 @@ class GameSimulation:
             if val > 0:
                 setattr(f, attr, val - 1)
 
-        # Z 軸滯空倒數
+        # Z 軸滯空倒數（落地時若重疊於矮掩體上則安全推出，避免卡死）
         if f.z_layer == ZLayer.AIR:
             if f.z_air_timer > 0:
                 f.z_air_timer -= 1
             if f.z_air_timer <= 0:
                 f.z_layer = ZLayer.GROUND
+                if self._is_blocked(f.x, f.y, ZLayer.GROUND):
+                    f.x, f.y = self._find_safe_spawn(f.x, f.y)
 
         # 2. 異常狀態更新（含聖潔盔甲自動淨化）
         self._process_statuses(f)
@@ -865,7 +867,13 @@ class GameSimulation:
         elif p.id == "earth_dragon":
             wx = max(3.0, min(MAP_SIZE - 3.0, f.x + f.facing_x * 3.5))
             wy = max(3.0, min(MAP_SIZE - 3.0, f.y + f.facing_y * 3.5))
-            self.arena.obstacles.append(Obstacle(self._next_id("obs"), wx, wy, 4.0, 2.5, is_high=False, destructible=True, hp=80.0))
+            new_obs = Obstacle(self._next_id("obs"), wx, wy, 4.0, 2.5, is_high=False, destructible=True, hp=80.0)
+            self.arena.obstacles.append(new_obs)
+            # 確保岩壁隆起不會把任何角色卡在掩體內部
+            for other in self.fighters:
+                if other.form != FormState.ELIMINATED and other.z_layer == ZLayer.GROUND:
+                    if abs(other.x - new_obs.x) <= new_obs.width * 0.5 + 0.7 and abs(other.y - new_obs.y) <= new_obs.height * 0.5 + 0.7:
+                        other.x, other.y = self._find_safe_spawn(other.x, other.y)
         elif p.id == "metal_lion":
             self._aoe_hit(f, f.x, f.y, 6.0, 12.0, Element.NONE, push_force=4.0, is_3d=False, ignores_defense=True)
             for other in self.fighters:

@@ -9,17 +9,19 @@ from engine.models import ActionType, BotAction, FormState
 from engine.pools import ARMOR_POOL, FINISHER_POOL, POWER_POOL
 
 
-def _move_toward(sx: float, sy: float, tx: float, ty: float) -> tuple[float, float]:
-    dx = tx - sx
-    dy = ty - sy
+def _norm(dx: float, dy: float) -> tuple[float, float]:
     d = math.hypot(dx, dy)
     if d < 1e-4:
         return 0.0, 0.0
     return dx / d, dy / d
 
 
+def _move_toward(sx: float, sy: float, tx: float, ty: float) -> tuple[float, float]:
+    return _norm(tx - sx, ty - sy)
+
+
 class SmartBaseBot(BaseBot):
-    """具備主動避障、地形閃避、裝備評估與防延遲連發的標準戰術 Bot 基底。"""
+    """具備完整生存優先級、主動避障、拉距打怪、延遲防抖與全技能調用的戰術 Bot 基底。"""
 
     def __init__(self, name: str, seed: int = 1) -> None:
         super().__init__(name)
@@ -29,40 +31,62 @@ class SmartBaseBot(BaseBot):
         self.stuck_ticks = 0
         self.detour_ticks = 0
         self.detour_dir: tuple[float, float] = (0.0, 0.0)
+        # 針對 3-Tick 人腦延遲的狀態切換與技能防抖計時器
         self.last_swapped_tick = -100
         self.last_mode_switch_tick = -100
         self.last_special_tick = -100
+        self.last_transform_tick = -100
+        self.last_interact_tick = -100
+        self.last_dodge_tick = -100
+        self.last_finisher_tick = -100
+        self.last_power_active_tick = -100
+        self.last_z_tick = -100
+
+    # ------------------------------------------------------------------
+    # 裝備與射程評估
+    # ------------------------------------------------------------------
+    def _primary_weapon(self, me: dict[str, Any]):
+        for aid in me["armors"]:
+            a = ARMOR_POOL.get(aid)
+            if a and a.changes_basic_attack:
+                return a
+        return None
 
     def _effective_attack_range(self, me: dict[str, Any]) -> float:
         mode = me["attack_mode"]
         if mode == "POWER":
             p = POWER_POOL.get(me["power"])
             if p and p.has_special_attack:
-                return max(2.4, p.special_attack_range * 0.85)
+                return max(2.4, p.special_attack_range * 0.88)
         if mode == "ARMOR":
-            for aid in me["armors"]:
-                a = ARMOR_POOL.get(aid)
-                if a and a.changes_basic_attack:
-                    return max(2.4, a.attack_range * 0.85)
-        return 2.4
+            w = self._primary_weapon(me)
+            if w:
+                return max(2.4, w.attack_range * 0.88)
+        p = POWER_POOL.get(me["power"])
+        bonus = p.melee_range_bonus if p else 0.0
+        return 2.4 + bonus * 0.85
 
     def _armor_score(self, armor_id: str) -> int:
         a = ARMOR_POOL.get(armor_id)
         if not a:
             return 0
+        # 催眠笛偏控場，若作為主武打怪效率低，略降分以便拿到輸出裝時優先替換
+        dmg_bonus = -5 if a.id == "hypnosis_flute" else int(a.attack_damage * 0.4)
         return (
-            a.tier * 12
+            a.tier * 14
             + (4 if a.changes_basic_attack else 0)
-            + (6 if a.has_armor_finisher else 0)
-            + (3 if a.is_3d_ranged else 0)
-            + (3 if a.projectile_immune else 0)
+            + (7 if a.has_armor_finisher else 0)
+            + (4 if a.is_3d_ranged else 0)
+            + (5 if a.projectile_immune else 0)
+            + (3 if a.grants_z_mobility else 0)
+            + dmg_bonus
         )
 
     def _finisher_score(self, fin_id: str) -> int:
         f = FINISHER_POOL.get(fin_id)
         if not f:
             return 0
-        return (20 if f.is_high_tier else 10) + int(f.damage * 0.3)
+        return (24 if f.is_high_tier else 10) + int(f.damage * 0.35)
 
     def _better_bag_armor(self, me: dict[str, Any]) -> tuple[str, int] | None:
         if not me["bag_armors"]:
@@ -73,7 +97,7 @@ class SmartBaseBot(BaseBot):
         worst_slot = min(range(len(me["armors"])), key=lambda i: self._armor_score(me["armors"][i]))
         worst_score = self._armor_score(me["armors"][worst_slot])
         best_bag = max(me["bag_armors"], key=self._armor_score)
-        if self._armor_score(best_bag) > worst_score:
+        if self._armor_score(best_bag) > worst_score + 1:
             return best_bag, worst_slot
         return None
 
@@ -86,22 +110,56 @@ class SmartBaseBot(BaseBot):
         worst_slot = min(range(len(me["finishers"])), key=lambda i: self._finisher_score(me["finishers"][i]))
         worst_score = self._finisher_score(me["finishers"][worst_slot])
         best_bag = max(me["bag_finishers"], key=self._finisher_score)
-        if self._finisher_score(best_bag) > worst_score:
+        if self._finisher_score(best_bag) > worst_score + 1:
             return best_bag, worst_slot
         return None
 
-    def _has_usable_armor_special(self, me: dict[str, Any]) -> bool:
+    def _usable_finisher_slot(self, me: dict[str, Any], dist: float) -> int | None:
+        if me["cooldowns"]["finisher"] > 0:
+            return None
+        for idx, fid in enumerate(me["finishers"]):
+            f = FINISHER_POOL.get(fid)
+            if not f or me["finisher_slots_energy"] < f.slot_cost:
+                continue
+            if f.freeze_time_ticks > 0 and dist <= 16.0:
+                return idx
+            if f.id == "assassin_art" and dist <= 16.0:
+                return idx
+            if f.id == "divine_judgment" and dist <= 20.0:
+                return idx
+            if f.id == "ki_fist" and dist <= 12.0:
+                return idx
+            eff_r = f.range_radius + f.dash_distance * 0.7
+            if dist <= max(4.5, eff_r):
+                return idx
+        return None
+
+    def _has_usable_armor_special(self, me: dict[str, Any], dist: float) -> bool:
         if me["cooldowns"]["armor_special"] > 0:
             return False
         for aid in me["armors"]:
             a = ARMOR_POOL.get(aid)
             if not a:
                 continue
-            if a.special_slot_cost > 0 and me["finisher_slots_energy"] >= a.special_slot_cost:
+            if aid == "immortal_rock_shield" and me["energy"] <= 45.0 and dist <= 6.0 and me["finisher_slots_energy"] >= 0.5:
+                return True
+            if aid == "blink_boots" and me["energy"] <= 35.0 and dist <= 5.0 and me["finisher_slots_energy"] >= 0.5:
                 return True
             if a.has_armor_finisher and me["finisher_slots_energy"] >= a.armor_finisher_cost:
-                return True
+                if aid == "triple_cannon" and dist <= 14.0:
+                    return True
+                if dist <= 5.2:
+                    return True
         return False
+
+    # ------------------------------------------------------------------
+    # 地形安全、避障與巡邏
+    # ------------------------------------------------------------------
+    def _cell_status_at(self, obs: dict[str, Any], px: float, py: float) -> str:
+        cell_size = obs["cell_size"]
+        r = max(0, min(4, int(py // cell_size)))
+        c = max(0, min(4, int(px // cell_size)))
+        return obs["grid_status"][r][c]
 
     def _safe_grid_target(self, obs: dict[str, Any]) -> tuple[float, float] | None:
         me = obs["self"]
@@ -111,20 +169,37 @@ class SmartBaseBot(BaseBot):
         grid = obs["grid_status"]
         if grid[r][c] == "SAFE":
             return None
+        # 優先往最接近自己且偏向中央 (2,2) 的 SAFE 格內緣移動，避免繞進外圈死角
         best = None
-        best_d = 1e9
+        best_score = 1e9
         for rr in range(5):
             for cc in range(5):
                 if grid[rr][cc] == "SAFE":
-                    cx = (cc + 0.5) * cell_size
-                    cy = (rr + 0.5) * cell_size
-                    d = math.hypot(cx - me["x"], cy - me["y"])
-                    if d < best_d:
-                        best_d = d
-                        best = (cx, cy)
+                    # 取該格內縮 15m 的最近點（安全又不用多跑 50m）
+                    min_x = cc * cell_size + 15.0
+                    max_x = (cc + 1) * cell_size - 15.0
+                    min_y = rr * cell_size + 15.0
+                    max_y = (rr + 1) * cell_size - 15.0
+                    tx = max(min_x, min(max_x, me["x"]))
+                    ty = max(min_y, min(max_y, me["y"]))
+                    d = math.hypot(tx - me["x"], ty - me["y"])
+                    center_bias = (abs(rr - 2) + abs(cc - 2)) * 18.0
+                    score = d + center_bias
+                    if score < best_score:
+                        best_score = score
+                        best = (tx, ty)
+        if best is None:
+            half = obs["map_size"] * 0.5
+            return (half, half)
         return best
 
     def _point_blocked(self, obs: dict[str, Any], px: float, py: float, z_layer: int) -> bool:
+        ms = obs["map_size"]
+        if px < 3.0 or px > ms - 3.0 or py < 3.0 or py > ms - 3.0:
+            return True
+        # 地面單位嚴禁踏入已崩落 (DROPPED) 宮格（呼叫端已前瞻 2.5m，無需重複疊加邊距）
+        if z_layer == 0 and self._cell_status_at(obs, px, py) == "DROPPED":
+            return True
         for o in obs.get("visible_obstacles", ()):
             if z_layer == 1 and not o["is_high"]:
                 continue
@@ -133,9 +208,18 @@ class SmartBaseBot(BaseBot):
         if z_layer == 0:
             for t in obs.get("visible_terrains", ()):
                 if t["kind"] in ("FIRE", "POISON_CLOUD"):
-                    if (px - t["x"]) ** 2 + (py - t["y"]) ** 2 <= (t["r"] + 0.5) ** 2:
+                    if (px - t["x"]) ** 2 + (py - t["y"]) ** 2 <= (t["r"] + 0.6) ** 2:
                         return True
         return False
+
+    def _can_dodge_dir(self, obs: dict[str, Any], dx: float, dy: float) -> bool:
+        me = obs["self"]
+        if me["cooldowns"]["dodge"] > 0 or (obs["tick"] - self.last_dodge_tick) <= 6:
+            return False
+        nx, ny = _norm(dx, dy)
+        if nx == 0.0 and ny == 0.0:
+            return False
+        return not self._point_blocked(obs, me["x"] + nx * 3.8, me["y"] + ny * 3.8, me["z_layer"])
 
     def _steer(self, obs: dict[str, Any], dx: float, dy: float) -> tuple[float, float]:
         me = obs["self"]
@@ -152,41 +236,142 @@ class SmartBaseBot(BaseBot):
 
         if self.stuck_ticks >= 4:
             self.stuck_ticks = 0
-            self.detour_ticks = 10
-            side = 1.0 if self.rng.random() < 0.5 else -1.0
-            self.detour_dir = (-dy * side, dx * side)
+            self.detour_ticks = 8
+            nx0, ny0 = _norm(dx, dy)
+            if nx0 == 0.0 and ny0 == 0.0:
+                nx0, ny0 = 1.0, 0.0
+            chosen = (-ny0, nx0)
+            for angle in (1.57, -1.57, 2.35, -2.35, 3.14):
+                ca, sa = math.cos(angle), math.sin(angle)
+                rx = nx0 * ca - ny0 * sa
+                ry = nx0 * sa + ny0 * ca
+                if not self._point_blocked(obs, me["x"] + rx * 2.5, me["y"] + ry * 2.5, me["z_layer"]):
+                    chosen = (rx, ry)
+                    break
+            self.detour_dir = chosen
             self.patrol_target = None
             return self.detour_dir
 
-        # 利用受限視野內的掩體與危險地形進行主動避障
-        mag = math.hypot(dx, dy)
-        if mag > 1e-4:
-            nx, ny = dx / mag, dy / mag
-            if self._point_blocked(obs, me["x"] + nx * 2.4, me["y"] + ny * 2.4, me["z_layer"]):
-                for angle in (0.65, -0.65, 1.25, -1.25, 1.8, -1.8):
+        nx, ny = _norm(dx, dy)
+        if nx != 0.0 or ny != 0.0:
+            if self._point_blocked(obs, me["x"] + nx * 2.5, me["y"] + ny * 2.5, me["z_layer"]):
+                for angle in (0.55, -0.55, 1.1, -1.1, 1.65, -1.65, 2.25, -2.25):
                     ca, sa = math.cos(angle), math.sin(angle)
                     rx = nx * ca - ny * sa
                     ry = nx * sa + ny * ca
-                    if not self._point_blocked(obs, me["x"] + rx * 2.4, me["y"] + ry * 2.4, me["z_layer"]):
+                    if not self._point_blocked(obs, me["x"] + rx * 2.5, me["y"] + ry * 2.5, me["z_layer"]):
                         return rx, ry
-        return dx, dy
+        return nx, ny
 
-    def _pick_patrol(self, obs: dict[str, Any]) -> tuple[float, float]:
+    def _flee_vector(self, obs: dict[str, Any], include_monsters: bool = True) -> tuple[float, float] | None:
+        """計算遠離附近所有敵人與怪物（以及危險火海）的合成逃生向量。"""
+        me = obs["self"]
+        fx, fy = 0.0, 0.0
+        for e in obs["visible_fighters"]:
+            dx, dy = me["x"] - e["x"], me["y"] - e["y"]
+            d = math.hypot(dx, dy)
+            if 1e-4 < d < 22.0:
+                w = (22.0 - d) / d
+                fx += dx * w
+                fy += dy * w
+        if include_monsters:
+            for m in obs["visible_monsters"]:
+                dx, dy = me["x"] - m["x"], me["y"] - m["y"]
+                d = math.hypot(dx, dy)
+                danger_r = 10.0 if m["is_boss"] else 7.5
+                if 1e-4 < d < danger_r:
+                    w = (danger_r - d) * 1.6 / d
+                    fx += dx * w
+                    fy += dy * w
+        if math.hypot(fx, fy) < 1e-3:
+            return None
+        return _norm(fx, fy)
+
+    def _pick_patrol(self, obs: dict[str, Any], bias_center: bool = True) -> tuple[float, float]:
         me = obs["self"]
         cell_size = obs["cell_size"]
-        if self.patrol_target and math.hypot(self.patrol_target[0] - me["x"], self.patrol_target[1] - me["y"]) > 10.0:
-            return self.patrol_target
+        if self.patrol_target:
+            pr = max(0, min(4, int(self.patrol_target[1] // cell_size)))
+            pc = max(0, min(4, int(self.patrol_target[0] // cell_size)))
+            if obs["grid_status"][pr][pc] == "SAFE" and math.hypot(self.patrol_target[0] - me["x"], self.patrol_target[1] - me["y"]) > 12.0:
+                return self.patrol_target
+
         safe_cells = [(r, c) for r in range(5) for c in range(5) if obs["grid_status"][r][c] == "SAFE"]
         if safe_cells:
-            rr, cc = self.rng.choice(safe_cells)
+            if bias_center:
+                # 優先往中圈與中央推進，避免 500m 大地圖各自散落不接戰
+                inner = [(r, c) for (r, c) in safe_cells if 1 <= r <= 3 and 1 <= c <= 3]
+                pool = inner if (inner and self.rng.random() < 0.78) else safe_cells
+            else:
+                pool = safe_cells
+            rr, cc = self.rng.choice(pool)
             self.patrol_target = (
-                (cc + 0.2 + self.rng.random() * 0.6) * cell_size,
-                (rr + 0.2 + self.rng.random() * 0.6) * cell_size,
+                (cc + 0.25 + self.rng.random() * 0.5) * cell_size,
+                (rr + 0.25 + self.rng.random() * 0.5) * cell_size,
             )
         else:
             half = obs["map_size"] * 0.5
             self.patrol_target = (half, half)
         return self.patrol_target
+
+    # ------------------------------------------------------------------
+    # 共通核心生存與輔助動作
+    # ------------------------------------------------------------------
+    def _handle_survival_first(self, obs: dict[str, Any]) -> BotAction | None:
+        """所有 Bot 共通的最高優先級：1. 縮圈逃生  2. 肉身保命與再變身（絕不落入下方進攻）。"""
+        me = obs["self"]
+        tick = obs["tick"]
+        escape = self._safe_grid_target(obs)
+
+        # 肉身狀態：嚴格回傳，絕不拿肉身去砍怪或對打
+        if me["form"] == FormState.HUMAN.value:
+            # 同時移動逃生
+            flee = self._flee_vector(obs, include_monsters=True)
+            if escape:
+                tx, ty = _move_toward(me["x"], me["y"], escape[0], escape[1])
+                if flee:
+                    tx, ty = _norm(tx * 1.3 + flee[0], ty * 1.3 + flee[1])
+                mx, my = self._steer(obs, tx, ty)
+            elif flee:
+                mx, my = self._steer(obs, flee[0], flee[1])
+            else:
+                px, py = self._pick_patrol(obs, bias_center=True)
+                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
+
+            if me["energy"] >= 60.0 and (tick - self.last_transform_tick) > 6:
+                self.last_transform_tick = tick
+                return BotAction(move_x=mx, move_y=my, action=ActionType.TRANSFORM)
+            return BotAction(move_x=mx, move_y=my)
+
+        # 變身態但站在 WARNING / DROPPED 格：優先逃往 SAFE 格
+        if escape:
+            tx, ty = _move_toward(me["x"], me["y"], escape[0], escape[1])
+            mx, my = self._steer(obs, tx, ty)
+            r = max(0, min(4, int(me["y"] // obs["cell_size"])))
+            c = max(0, min(4, int(me["x"] // obs["cell_size"])))
+            cd = obs["grid_countdown"][r][c]
+            if me["z_layer"] == 0 and me.get("has_z_mobility") and 0 < cd <= 70 and (tick - self.last_z_tick) > 10:
+                self.last_z_tick = tick
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY)
+            if 0 < cd <= 140 and self._can_dodge_dir(obs, mx, my):
+                self.last_dodge_tick = tick
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE)
+            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+
+        # 變身態低能量預先脫戰（避免在怪物臉上或敵人貼身時能量歸零退回肉身秒死）
+        if me["energy"] <= 16.0:
+            flee = self._flee_vector(obs, include_monsters=True)
+            if flee:
+                mx, my = self._steer(obs, flee[0], flee[1])
+                if me["z_layer"] == 0 and me.get("has_z_mobility") and (tick - self.last_z_tick) > 10:
+                    self.last_z_tick = tick
+                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.Z_MOBILITY)
+                if self._can_dodge_dir(obs, mx, my):
+                    self.last_dodge_tick = tick
+                    return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, action=ActionType.DODGE)
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+
+        return None
 
     def _try_upgrade_gear_out_of_combat(self, obs: dict[str, Any]) -> BotAction | None:
         me = obs["self"]
@@ -202,230 +387,268 @@ class SmartBaseBot(BaseBot):
             return BotAction(action=ActionType.SWAP_FINISHER, item_id=swap_f[0], slot_index=swap_f[1])
         return None
 
+    def _try_pickup_drops(self, obs: dict[str, Any], max_chase: float = 18.0) -> BotAction | None:
+        me = obs["self"]
+        if not obs["visible_drops"]:
+            return None
+        d0 = min(obs["visible_drops"], key=lambda d: math.hypot(d["x"] - me["x"], d["y"] - me["y"]))
+        dist = math.hypot(d0["x"] - me["x"], d0["y"] - me["y"])
+        if dist <= 2.9:
+            if (obs["tick"] - self.last_interact_tick) > 4:
+                self.last_interact_tick = obs["tick"]
+                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP")
+            return BotAction()
+        if dist <= max_chase:
+            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], d0["x"], d0["y"]))
+            return BotAction(move_x=mx, move_y=my)
+        return None
+
+    def _engage_monster(self, obs: dict[str, Any]) -> BotAction | None:
+        """安全拉距打怪：避免低能量送頭、避免催眠笛打怪、遠程保持距離防反傷。"""
+        me = obs["self"]
+        if not obs["visible_monsters"] or me["energy"] <= 30.0:
+            return None
+        # 若手中是催眠笛且處於 ARMOR 模式，切模式再打怪（怪物不吃睡眠）
+        w = self._primary_weapon(me)
+        if w and w.id == "hypnosis_flute" and me["attack_mode"] == "ARMOR" and (obs["tick"] - self.last_mode_switch_tick) > 10:
+            self.last_mode_switch_tick = obs["tick"]
+            return BotAction(action=ActionType.SWITCH_ATTACK_MODE)
+
+        # 不主動單挑中央 Boss 除非能量充裕或已有特殊形態
+        candidates = [m for m in obs["visible_monsters"] if (not m["is_boss"]) or me["energy"] >= 65.0]
+        if not candidates:
+            return None
+        m = min(candidates, key=lambda x: math.hypot(x["x"] - me["x"], x["y"] - me["y"]))
+        dist = math.hypot(m["x"] - me["x"], m["y"] - me["y"])
+        ax, ay = _move_toward(me["x"], me["y"], m["x"], m["y"])
+        atk_rng = self._effective_attack_range(me)
+        safe_dist = max(2.6, atk_rng * 0.72) if atk_rng >= 3.2 else 2.25
+
+        if dist < safe_dist - 0.3:
+            mx, my = self._steer(obs, -ax, -ay)
+        elif dist > atk_rng:
+            mx, my = self._steer(obs, ax, ay)
+        else:
+            # 橫向繞行避免停在怪物 2.2m 近戰圈
+            mx, my = self._steer(obs, -ay * 0.5, ax * 0.5)
+
+        if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
+        return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+
 
 class AggressiveHunterBot(SmartBaseBot):
-    """激進獵殺型：主動追擊敵人與搶空投，貼進有效射程才出招，善用 Finisher 與武器必殺收割。"""
+    """激進獵殺型：主動往中心與空投推進，優先追殺肉身／低血敵人，善用 Finisher、Power 主動與武器必殺收割。"""
 
     def decide(self, obs: dict[str, Any]) -> BotAction:
+        surv = self._handle_survival_first(obs)
+        if surv is not None:
+            return surv
+
         me = obs["self"]
-        if me["form"] == FormState.HUMAN.value:
-            if me["energy"] >= 60.0:
-                return BotAction(action=ActionType.TRANSFORM)
-            if obs["visible_fighters"]:
-                e = obs["visible_fighters"][0]
-                mx, my = self._steer(obs, *_move_toward(e["x"], e["y"], me["x"], me["y"]))
-                return BotAction(move_x=mx, move_y=my)
-            px, py = self._pick_patrol(obs)
-            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
-            return BotAction(move_x=mx, move_y=my)
-
-        escape = self._safe_grid_target(obs)
-        if escape:
-            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], escape[0], escape[1]))
-            return BotAction(move_x=mx, move_y=my)
-
-        if me["special_form_unlocked"] and not me["special_form_active"] and (obs["tick"] - self.last_special_tick) > 10:
+        if me["special_form_unlocked"] and not me["special_form_active"] and me["energy"] >= 45.0 and (obs["tick"] - self.last_special_tick) > 10:
             self.last_special_tick = obs["tick"]
             return BotAction(action=ActionType.ACTIVATE_SPECIAL_FORM)
 
-        if obs["visible_drops"]:
-            d0 = min(obs["visible_drops"], key=lambda d: math.hypot(d["x"] - me["x"], d["y"] - me["y"]))
-            dist = math.hypot(d0["x"] - me["x"], d0["y"] - me["y"])
-            if dist <= 2.8:
-                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP")
-            if dist <= 18.0:
-                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], d0["x"], d0["y"]))
-                return BotAction(move_x=mx, move_y=my)
-
-        gear_act = self._try_upgrade_gear_out_of_combat(obs)
-        if gear_act:
-            return gear_act
-
-        atk_rng = self._effective_attack_range(me)
-
+        # 戰鬥優先（若看到敵人立即接戰）
         if obs["visible_fighters"]:
             targets = sorted(
                 obs["visible_fighters"],
-                key=lambda t: (0 if t["form"] == "HUMAN" else (1 if t["low_energy_fx"] else 2), math.hypot(t["x"] - me["x"], t["y"] - me["y"])),
+                key=lambda t: (
+                    0 if t["form"] == "HUMAN" else (1 if t["low_energy_fx"] or "SLEEP" in t["statuses"] else 2),
+                    math.hypot(t["x"] - me["x"], t["y"] - me["y"]),
+                ),
             )
             t = targets[0]
             dist = math.hypot(t["x"] - me["x"], t["y"] - me["y"])
             ax, ay = _move_toward(me["x"], me["y"], t["x"], t["y"])
-            mx, my = self._steer(obs, ax, ay)
+            atk_rng = self._effective_attack_range(me)
 
-            if dist <= 5.0 and self._has_usable_armor_special(me):
+            # 貼身太近且有遠程武器時微幅拉開；否則主動逼近
+            if atk_rng >= 6.0 and dist < atk_rng * 0.55:
+                mx, my = self._steer(obs, -ax * 0.6 - ay * 0.4, -ay * 0.6 + ax * 0.4)
+            else:
+                mx, my = self._steer(obs, ax, ay)
+
+            if self._has_usable_armor_special(me, dist):
                 return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
-            if dist <= 5.0 and me["finisher_slots_energy"] >= 1.0 and me["cooldowns"]["finisher"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=0)
-            if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-            if 4.0 <= dist <= 12.0 and me["cooldowns"]["power_active"] == 0:
+            fslot = self._usable_finisher_slot(me, dist)
+            if fslot is not None and t["form"] == "TRANSFORMED" and (obs["tick"] - self.last_finisher_tick) > 6:
+                self.last_finisher_tick = obs["tick"]
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+            if 3.0 <= dist <= 12.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
+                self.last_power_active_tick = obs["tick"]
                 return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
-
-        if obs["visible_monsters"]:
-            m = min(obs["visible_monsters"], key=lambda x: math.hypot(x["x"] - me["x"], x["y"] - me["y"]))
-            dist = math.hypot(m["x"] - me["x"], m["y"] - me["y"])
-            ax, ay = _move_toward(me["x"], me["y"], m["x"], m["y"])
-            mx, my = self._steer(obs, ax, ay)
+            if dist <= 3.2 and me["energy"] <= 35.0 and self._can_dodge_dir(obs, -ax, -ay):
+                self.last_dodge_tick = obs["tick"]
+                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.DODGE)
             if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
                 return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
             return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
 
-        for ad in obs["airdrops"]:
-            if not ad["landed"] and math.hypot(ad["x"] - me["x"], ad["y"] - me["y"]) <= 95.0:
-                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], ad["x"], ad["y"]))
-                return BotAction(move_x=mx, move_y=my)
+        pick = self._try_pickup_drops(obs, max_chase=18.0)
+        if pick is not None:
+            return pick
 
-        px, py = self._pick_patrol(obs)
+        gear = self._try_upgrade_gear_out_of_combat(obs)
+        if gear is not None:
+            return gear
+
+        mob = self._engage_monster(obs)
+        if mob is not None:
+            return mob
+
+        # 爭奪空投
+        for ad in obs["airdrops"]:
+            if not ad["landed"] and math.hypot(ad["x"] - me["x"], ad["y"] - me["y"]) <= 120.0:
+                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], ad["x"], ad["y"]))
+                return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
+
+        px, py = self._pick_patrol(obs, bias_center=True)
         mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
         return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
 
 
 class VendingUpgraderBot(SmartBaseBot):
-    """經濟構築型：打怪賺金幣、去販賣機升級 Power／擴槽／抽裝，並以滿級特殊形態與格擋接戰。"""
+    """經濟構築型：安全打怪賺金幣、去販賣機升級 Power／擴槽／抽裝，並以滿級特殊形態與格擋反打。"""
 
     def decide(self, obs: dict[str, Any]) -> BotAction:
+        surv = self._handle_survival_first(obs)
+        if surv is not None:
+            return surv
+
         me = obs["self"]
-        if me["form"] == FormState.HUMAN.value:
-            if me["energy"] >= 60.0:
-                return BotAction(action=ActionType.TRANSFORM)
-            if obs["visible_fighters"]:
-                e = obs["visible_fighters"][0]
-                mx, my = self._steer(obs, *_move_toward(e["x"], e["y"], me["x"], me["y"]))
-                return BotAction(move_x=mx, move_y=my)
-
-        escape = self._safe_grid_target(obs)
-        if escape:
-            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], escape[0], escape[1]))
-            return BotAction(move_x=mx, move_y=my)
-
-        if me["special_form_unlocked"] and not me["special_form_active"] and (obs["tick"] - self.last_special_tick) > 10:
+        if me["special_form_unlocked"] and not me["special_form_active"] and me["energy"] >= 50.0 and (obs["tick"] - self.last_special_tick) > 10:
             self.last_special_tick = obs["tick"]
             return BotAction(action=ActionType.ACTIVATE_SPECIAL_FORM)
 
-        if obs["visible_drops"]:
-            d0 = min(obs["visible_drops"], key=lambda d: math.hypot(d["x"] - me["x"], d["y"] - me["y"]))
-            dist = math.hypot(d0["x"] - me["x"], d0["y"] - me["y"])
-            if dist <= 2.8:
-                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP")
-            if dist <= 22.0:
-                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], d0["x"], d0["y"]))
-                return BotAction(move_x=mx, move_y=my)
+        pick = self._try_pickup_drops(obs, max_chase=22.0)
+        if pick is not None:
+            return pick
 
-        gear_act = self._try_upgrade_gear_out_of_combat(obs)
-        if gear_act:
-            return gear_act
+        gear = self._try_upgrade_gear_out_of_combat(obs)
+        if gear is not None:
+            return gear
 
-        if obs["visible_vending_machines"] and (me["coins"] >= 20 or len(me["bag_armors"]) >= 2):
+        # 經濟運作（無近身敵人時優先去販賣機升級/擴槽/抽裝）
+        enemy_close = any(math.hypot(e["x"] - me["x"], e["y"] - me["y"]) < 14.0 for e in obs["visible_fighters"])
+        if not enemy_close and obs["visible_vending_machines"] and (me["coins"] >= 20 or len(me["bag_armors"]) >= 2):
             vm = min(obs["visible_vending_machines"], key=lambda v: math.hypot(v["x"] - me["x"], v["y"] - me["y"]))
             d = math.hypot(vm["x"] - me["x"], vm["y"] - me["y"])
             if d <= 3.8:
-                if len(me["bag_armors"]) >= 2 or len(me["bag_finishers"]) >= 2:
-                    return BotAction(action=ActionType.INTERACT, interact_kind="SELL_EXTRA")
-                if me["coins"] >= 40 and (me["armor_slots"] < 2 or me["finisher_slots"] < 2):
-                    return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER")
-                if me["coins"] >= 30 and me["power_level"] < 3:
-                    return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER")
-                if me["coins"] >= 20:
-                    return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM")
+                if (obs["tick"] - self.last_interact_tick) > 5:
+                    self.last_interact_tick = obs["tick"]
+                    if len(me["bag_armors"]) >= 2 or len(me["bag_finishers"]) >= 2:
+                        return BotAction(action=ActionType.INTERACT, interact_kind="SELL_EXTRA")
+                    if me["coins"] >= 30 and me["power_level"] < 3:
+                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER")
+                    if me["coins"] >= 40 and (me["armor_slots"] < 2 or me["finisher_slots"] < 2):
+                        return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER")
+                    if me["coins"] >= 20:
+                        return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM")
+                return BotAction()
             mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], vm["x"], vm["y"]))
-            return BotAction(move_x=mx, move_y=my)
+            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
 
-        atk_rng = self._effective_attack_range(me)
-
-        if obs["visible_monsters"]:
-            m = min(obs["visible_monsters"], key=lambda x: math.hypot(x["x"] - me["x"], x["y"] - me["y"]))
-            dist = math.hypot(m["x"] - me["x"], m["y"] - me["y"])
-            ax, ay = _move_toward(me["x"], me["y"], m["x"], m["y"])
-            mx, my = self._steer(obs, ax, ay)
-            if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
-
+        # 面對敵人：善用格擋、Power 主動、武器必殺與 Finisher
         if obs["visible_fighters"]:
-            t = obs["visible_fighters"][0]
+            t = min(obs["visible_fighters"], key=lambda e: math.hypot(e["x"] - me["x"], e["y"] - me["y"]))
             dist = math.hypot(t["x"] - me["x"], t["y"] - me["y"])
             ax, ay = _move_toward(me["x"], me["y"], t["x"], t["y"])
-            mx, my = self._steer(obs, ax, ay)
-            if me["energy"] <= 30.0 and dist <= 4.5 and not me["defending"]:
+            atk_rng = self._effective_attack_range(me)
+            mx, my = self._steer(obs, ax, ay) if dist > atk_rng * 0.85 else self._steer(obs, -ay * 0.6, ax * 0.6)
+
+            if me["energy"] <= 35.0 and dist <= 4.5 and not me["defending"]:
                 return BotAction(move_x=-ax * 0.5, move_y=-ay * 0.5, aim_x=ax, aim_y=ay, action=ActionType.DEFEND)
-            if dist <= 5.0 and me["finisher_slots_energy"] >= 1.0 and me["cooldowns"]["finisher"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=0)
+            if self._has_usable_armor_special(me, dist):
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
+            fslot = self._usable_finisher_slot(me, dist)
+            if fslot is not None and (obs["tick"] - self.last_finisher_tick) > 6:
+                self.last_finisher_tick = obs["tick"]
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+            if dist <= 10.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
+                self.last_power_active_tick = obs["tick"]
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
             if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
                 return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
             return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
 
-        px, py = self._pick_patrol(obs)
+        mob = self._engage_monster(obs)
+        if mob is not None:
+            return mob
+
+        px, py = self._pick_patrol(obs, bias_center=True)
         mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
         return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
 
 
 class TacticalZBot(SmartBaseBot):
-    """Z 軸與風箏型：主動切換遠程/Power 普攻型態，善用 Z 軸機動、閃避與主動避障拉打。"""
+    """Z 軸與風箏型：主動切換遠程/Power 普攻型態，善用 Z 軸高空機動、閃避與邊退邊打風箏。"""
 
     def decide(self, obs: dict[str, Any]) -> BotAction:
+        surv = self._handle_survival_first(obs)
+        if surv is not None:
+            return surv
+
         me = obs["self"]
-        if me["form"] == FormState.HUMAN.value:
-            if me["energy"] >= 60.0:
-                return BotAction(action=ActionType.TRANSFORM)
-            if obs["visible_fighters"]:
-                e = obs["visible_fighters"][0]
-                mx, my = self._steer(obs, *_move_toward(e["x"], e["y"], me["x"], me["y"]))
-                return BotAction(move_x=mx, move_y=my)
+        if me["special_form_unlocked"] and not me["special_form_active"] and me["energy"] >= 50.0 and (obs["tick"] - self.last_special_tick) > 10:
+            self.last_special_tick = obs["tick"]
+            return BotAction(action=ActionType.ACTIVATE_SPECIAL_FORM)
 
-        escape = self._safe_grid_target(obs)
-        if escape:
-            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], escape[0], escape[1]))
-            return BotAction(move_x=mx, move_y=my)
-
+        # 若自身 Power 有遠程特殊普攻且目前武器不是遠程，切到 POWER 模式
         p = POWER_POOL.get(me["power"])
-        if p and p.has_special_attack and p.special_attack_range >= 6.0 and me["attack_mode"] != "POWER":
+        w = self._primary_weapon(me)
+        w_rng = w.attack_range if w else 2.4
+        if p and p.has_special_attack and p.special_attack_range > w_rng + 1.0 and me["attack_mode"] != "POWER":
             if (obs["tick"] - self.last_mode_switch_tick) > 10:
                 self.last_mode_switch_tick = obs["tick"]
                 return BotAction(action=ActionType.SWITCH_ATTACK_MODE)
 
-        if obs["visible_drops"]:
-            d0 = min(obs["visible_drops"], key=lambda d: math.hypot(d["x"] - me["x"], d["y"] - me["y"]))
-            dist = math.hypot(d0["x"] - me["x"], d0["y"] - me["y"])
-            if dist <= 2.8:
-                return BotAction(action=ActionType.INTERACT, interact_kind="PICKUP")
-            if dist <= 18.0:
-                mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], d0["x"], d0["y"]))
-                return BotAction(move_x=mx, move_y=my)
+        pick = self._try_pickup_drops(obs, max_chase=18.0)
+        if pick is not None:
+            return pick
 
-        gear_act = self._try_upgrade_gear_out_of_combat(obs)
-        if gear_act:
-            return gear_act
+        gear = self._try_upgrade_gear_out_of_combat(obs)
+        if gear is not None:
+            return gear
 
         atk_rng = self._effective_attack_range(me)
 
         if obs["visible_fighters"]:
-            t = obs["visible_fighters"][0]
+            t = min(obs["visible_fighters"], key=lambda e: math.hypot(e["x"] - me["x"], e["y"] - me["y"]))
             d = math.hypot(t["x"] - me["x"], t["y"] - me["y"])
             ax, ay = _move_toward(me["x"], me["y"], t["x"], t["y"])
-            if d < 4.5 and me["z_layer"] == 0 and me.get("has_z_mobility"):
+
+            if d < 5.5 and me["z_layer"] == 0 and me.get("has_z_mobility") and (obs["tick"] - self.last_z_tick) > 10:
+                self.last_z_tick = obs["tick"]
                 return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.Z_MOBILITY)
-            if d < 3.5 and me["cooldowns"]["dodge"] == 0:
-                return BotAction(move_x=-ax, move_y=-ay, aim_x=ax, aim_y=ay, action=ActionType.DODGE)
-            if d <= 5.0 and me["finisher_slots_energy"] >= 1.0 and me["cooldowns"]["finisher"] == 0:
-                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=0)
+            if d < 3.8 and self._can_dodge_dir(obs, -ax, -ay):
+                self.last_dodge_tick = obs["tick"]
+                mx, my = self._steer(obs, -ax, -ay)
+                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.DODGE)
+            if self._has_usable_armor_special(me, d):
+                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.ARMOR_SPECIAL)
+            fslot = self._usable_finisher_slot(me, d)
+            if fslot is not None and (obs["tick"] - self.last_finisher_tick) > 6:
+                self.last_finisher_tick = obs["tick"]
+                return BotAction(move_x=0.0, move_y=0.0, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=fslot)
+            if d <= 11.0 and me["cooldowns"]["power_active"] == 0 and (obs["tick"] - self.last_power_active_tick) > 6:
+                self.last_power_active_tick = obs["tick"]
+                return BotAction(move_x=-ax * 0.4, move_y=-ay * 0.4, aim_x=ax, aim_y=ay, action=ActionType.POWER_ACTIVE)
             if d <= atk_rng and me["cooldowns"]["attack"] == 0:
-                kx, ky = self._steer(obs, -ax, -ay) if d < atk_rng * 0.6 else (0.0, 0.0)
-                return BotAction(move_x=kx * 0.6, move_y=ky * 0.6, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
+                if d < atk_rng * 0.65:
+                    kx, ky = self._steer(obs, -ax, -ay)
+                else:
+                    kx, ky = self._steer(obs, -ay * 0.7, ax * 0.7)
+                return BotAction(move_x=kx * 0.8, move_y=ky * 0.8, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
             mx, my = self._steer(obs, ax, ay)
             return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
 
-        if obs["visible_monsters"]:
-            m = min(obs["visible_monsters"], key=lambda x: math.hypot(x["x"] - me["x"], x["y"] - me["y"]))
-            dist = math.hypot(m["x"] - me["x"], m["y"] - me["y"])
-            ax, ay = _move_toward(me["x"], me["y"], m["x"], m["y"])
-            mx, my = self._steer(obs, ax, ay)
-            if dist <= atk_rng and me["cooldowns"]["attack"] == 0:
-                return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.ATTACK)
-            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+        mob = self._engage_monster(obs)
+        if mob is not None:
+            return mob
 
-        px, py = self._pick_patrol(obs)
+        px, py = self._pick_patrol(obs, bias_center=True)
         mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
         return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my)
 
