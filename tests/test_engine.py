@@ -315,6 +315,54 @@ class TestGameEngine(unittest.TestCase):
         self.assertLess(f2.energy, e_before)
         self.assertLess(math.hypot(f1.x - f2.x, f1.y - f2.y), 4.0)
 
+    def test_player_mode_render_snapshot_fog_of_war(self) -> None:
+        from bots.sample_bots import SimpleTacticalBot
+
+        b1 = SimpleTacticalBot("P1", seed=1)
+        sim = GameSimulation(
+            num_fighters=2,
+            seed=18,
+            human_delay_ticks=0,
+            bot_factories=[(b1.name, b1.decide), ("P2", lambda _o: BotAction())],
+            skip_draft_ids={"f_1"},
+        )
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        # f_1 保留給玩家選卡，不應被 Bot 預先扣光初始金幣
+        self.assertEqual(f1.coins, 20)
+
+        sim.arena.obstacles.clear()
+        sim.arena.terrains.clear()
+        f1.driver.equipped_power = "fire_bird"
+        f2.driver.equipped_power = "fire_bird"
+        f1.x, f1.y = 200.0, 250.0
+        f2.x, f2.y = 220.0, 250.0
+
+        # 無阻擋時在 36m 視野內可見
+        snap_clear = sim.get_render_snapshot(viewer_id=f1.id)
+        self.assertTrue(snap_clear["fog_of_war"]["enabled"])
+        f2_clear = next(x for x in snap_clear["fighters"] if x["id"] == f2.id)
+        self.assertTrue(f2_clear["visible"])
+
+        # 中間放置高掩體後，玩家快照應阻攔 f2 的可見性與座標
+        sim.arena.obstacles.append(Obstacle("wall_block", 210.0, 250.0, 4.0, 12.0, is_high=True))
+        snap_blocked = sim.get_render_snapshot(viewer_id=f1.id)
+        f2_blocked = next(x for x in snap_blocked["fighters"] if x["id"] == f2.id)
+        self.assertFalse(f2_blocked["visible"])
+        self.assertEqual(f2_blocked["power"], "???")
+
+        # 驗證快照深拷貝防污染與持續移動/離散指令 FIFO 不被 NONE 覆蓋
+        snap_before = sim.get_render_snapshot()
+        sim.arena.grid_status[0][0] = "DROPPED"
+        self.assertNotEqual(snap_before["grid_status"][0][0], "DROPPED")
+
+        sim.set_human_control(f1.id)
+        sim.submit_human_action(f1.id, BotAction(move_x=1.0, move_y=0.0, action=ActionType.DODGE))
+        # 後續送來的移動封包（action=NONE）不應覆蓋排隊中的 DODGE，且 NaN 應被過濾
+        sim.submit_human_action(f1.id, BotAction(move_x=float("nan"), move_y=0.0, action=ActionType.NONE))
+        self.assertEqual(len(sim.human_action_queue[f1.id]), 1)
+        self.assertEqual(sim.human_action_queue[f1.id][0].action, ActionType.DODGE)
+        self.assertEqual(sim.human_move_state[f1.id][0], 0.0)
+
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
         sim = GameSimulation(num_fighters=len(roster), schedule_mode="COMPACT", seed=99, bot_factories=roster)

@@ -196,18 +196,70 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    top: 10px;
+    bottom: 14px;
     display: none;
-    align-items: center;
+    align-items: stretch;
     gap: 6px;
-    background: rgba(15, 23, 42, 0.9);
+    background: rgba(11, 17, 32, 0.92);
     border: 1px solid #334155;
-    border-radius: 8px;
-    padding: 6px 10px;
+    border-radius: 12px;
+    padding: 7px 10px;
     font-size: 11px;
-    z-index: 18;
+    z-index: 20;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.55);
   }
   #skill-bar.visible { display: flex; }
+  .sk-btn {
+    position: relative;
+    min-width: 68px;
+    padding: 6px 8px 5px;
+    border-radius: 8px;
+    background: #131c2e;
+    border: 1px solid #475569;
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .sk-btn:hover:not(:disabled) { border-color: #38bdf8; background: #1e293b; }
+  .sk-btn.ready { border-color: #38bdf8; }
+  .sk-btn.gold { border-color: #facc15; color: #fef08a; }
+  .sk-btn.on-cd { opacity: 0.48; border-color: #334155; }
+  .sk-key {
+    font-size: 10px;
+    font-weight: 700;
+    color: #38bdf8;
+    background: #0b1120;
+    border: 1px solid #334155;
+    border-radius: 4px;
+    padding: 0 5px;
+    line-height: 1.4;
+  }
+  .sk-name { font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .sk-sub { font-size: 9px; color: #94a3b8; white-space: nowrap; }
+  #smart-prompt {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 84px;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid #facc15;
+    color: #fef08a;
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    z-index: 21;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  }
+  #smart-prompt.visible { display: flex; }
 </style>
 </head>
 <body>
@@ -246,6 +298,7 @@
   <div id="viewport">
     <div id="webgl-container"></div>
     <canvas id="hud-overlay"></canvas>
+    <div id="smart-prompt" onclick="triggerSmartInteract()"></div>
     <div id="skill-bar"></div>
     <div id="draft-modal">
       <div class="draft-box">
@@ -274,10 +327,8 @@
       <canvas id="minimap" width="135" height="135"></canvas>
     </div>
     <div id="hud-help">
-      <strong>鏡頭</strong>：滾輪縮放 ｜ 左鍵平移 ｜ 右鍵旋轉<br/>
-      <strong>手操</strong>：WASD 移動 ｜ Space 普攻 ｜ Shift 閃避 ｜ C 格擋<br/>
-      <strong>必殺</strong>：1/2/3 直接施放對應必殺槽 ｜ F 槽1 ｜ X 武裝必殺 ｜ V Power主動<br/>
-      <strong>狀態</strong>：R 變身/主動解除 ｜ T 特殊形態 ｜ Q 切普攻 ｜ E Z軸 ｜ G 撿裝 ｜ B 販賣機/背包
+      <strong>手操核心</strong>：WASD 移動 ｜ 左鍵 瞄準普攻 ｜ 右鍵 閃避 ｜ Space 升空/格擋 ｜ Shift 格擋<br/>
+      <strong>技能互動</strong>：Q Power主動 ｜ E / 1-3 必殺 ｜ R 變身/特殊/解除 ｜ F 智慧互動/裝備 ｜ C 切普攻 ｜ [ ] 轉視角（掉落物自動撿取）
     </div>
   </div>
 </div>
@@ -305,7 +356,12 @@ let replayPlaying = false;
 let replayIndex = 0;
 let replayCount = 0;
 let showDecisions = true;
-let queuedAction = null;
+const actionQueue = [];
+let actionInFlight = false;
+let pollEpoch = 0;
+let lastMatchId = -1;
+let nearVmDismissed = false;
+let wasNearVm = false;
 const keys = {};
 
 const scene = new THREE.Scene();
@@ -324,9 +380,27 @@ scene.add(dirLight);
 let camTarget = new THREE.Vector3(250, 0, 250);
 let camYaw = Math.PI * 0.25;
 let camViewSize = 26; // 近距離清晰觀看 0.1m³ 體素人物與街道
+let playerZoomOffset = 0; // 玩家模式下滾輪微調視距偏移
 let followControlled = false;
 let dragMode = null;
 let lastMouse = { x: 0, y: 0 };
+let mouseAttackHeld = false;
+let mouseWorldPos = null;
+let lastDraftKey = "";
+let lastSkillBarKey = "";
+let lastShopKey = "";
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const mouseNdc = new THREE.Vector2();
+let shakeIntensity = 0;
+
+function triggerShake(amount, wx, wy) {
+  const tx = wx ?? camTarget.x;
+  const ty = wy ?? camTarget.z;
+  const dist = Math.hypot(tx - camTarget.x, ty - camTarget.z);
+  const falloff = Math.max(0, 1 - dist / 45);
+  shakeIntensity = Math.min(2.6, Math.max(shakeIntensity, amount * falloff));
+}
 
 function updateCamera() {
   const aspect = container.clientWidth / Math.max(1, container.clientHeight);
@@ -336,14 +410,16 @@ function updateCamera() {
   camera.bottom = -camViewSize;
   camera.updateProjectionMatrix();
 
+  const sx = shakeIntensity > 0.02 ? (Math.random() - 0.5) * shakeIntensity : 0;
+  const sz = shakeIntensity > 0.02 ? (Math.random() - 0.5) * shakeIntensity : 0;
   const dist = 420;
   const pitch = 0.62;
   camera.position.set(
-    camTarget.x + Math.sin(camYaw) * Math.cos(pitch) * dist,
+    camTarget.x + sx + Math.sin(camYaw) * Math.cos(pitch) * dist,
     Math.sin(pitch) * dist,
-    camTarget.z + Math.cos(camYaw) * Math.cos(pitch) * dist
+    camTarget.z + sz + Math.cos(camYaw) * Math.cos(pitch) * dist
   );
-  camera.lookAt(camTarget);
+  camera.lookAt(camTarget.x + sx, 0, camTarget.z + sz);
 }
 
 function onResize() {
@@ -357,20 +433,61 @@ function onResize() {
 window.addEventListener("resize", onResize);
 onResize();
 
+function updateMouseWorld(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  mouseNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouseNdc, camera);
+  const hit = new THREE.Vector3();
+  if (raycaster.ray.intersectPlane(groundPlane, hit)) {
+    mouseWorldPos = { x: hit.x, y: hit.z };
+  }
+}
+
 container.addEventListener("contextmenu", e => e.preventDefault());
 container.addEventListener("wheel", e => {
   e.preventDefault();
-  const factor = e.deltaY > 0 ? 1.12 : 0.89;
-  camViewSize = Math.max(10, Math.min(260, camViewSize * factor));
-  updateCamera();
+  if (controlledId && followControlled && !replayMode) {
+    playerZoomOffset = Math.max(-8, Math.min(18, playerZoomOffset + (e.deltaY > 0 ? 2.5 : -2.5)));
+  } else {
+    const factor = e.deltaY > 0 ? 1.12 : 0.89;
+    camViewSize = Math.max(10, Math.min(260, camViewSize * factor));
+    updateCamera();
+  }
 }, { passive: false });
 
 container.addEventListener("mousedown", e => {
-  dragMode = e.button === 2 ? "rotate" : "pan";
-  lastMouse = { x: e.clientX, y: e.clientY };
+  updateMouseWorld(e.clientX, e.clientY);
+  const inPlayerMode = !!(controlledId && !replayMode && state && state.phase === "RUNNING");
+  if (inPlayerMode) {
+    if (e.button === 0) {
+      // 玩家模式左鍵：立即排入普攻（防點射吃鍵）+ 按住連發
+      mouseAttackHeld = true;
+      if (actionQueue.length === 0) actionQueue.push({ action: "ATTACK" });
+    } else if (e.button === 2) {
+      // 玩家模式右鍵：直接閃避衝刺
+      actionQueue.push({ action: "DODGE" });
+    } else if (e.button === 1) {
+      dragMode = "rotate";
+      lastMouse = { x: e.clientX, y: e.clientY };
+    }
+    return;
+  }
+  if (e.button === 2) {
+    dragMode = "rotate";
+    lastMouse = { x: e.clientX, y: e.clientY };
+  } else if (e.button === 0 || e.button === 1) {
+    dragMode = "pan";
+    lastMouse = { x: e.clientX, y: e.clientY };
+  }
 });
-window.addEventListener("mouseup", () => { dragMode = null; });
+window.addEventListener("mouseup", e => {
+  if (e.button === 0) mouseAttackHeld = false;
+  dragMode = null;
+});
 window.addEventListener("mousemove", e => {
+  updateMouseWorld(e.clientX, e.clientY);
   if (!dragMode) return;
   const dx = e.clientX - lastMouse.x;
   const dy = e.clientY - lastMouse.y;
@@ -396,6 +513,18 @@ window.addEventListener("mousemove", e => {
 // ============================================================================
 const sharedVoxelGeo = new THREE.BoxGeometry(VOXEL_UNIT, VOXEL_UNIT, VOXEL_UNIT);
 const sharedVoxelMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const voxelGeoCache = new Map([[VOXEL_UNIT, sharedVoxelGeo]]);
+const sharedShadowGeo = new THREE.CircleGeometry(1.15, 14);
+sharedShadowGeo.rotateX(-Math.PI / 2);
+
+function getCachedVoxelGeo(unit) {
+  let g = voxelGeoCache.get(unit);
+  if (!g) {
+    g = new THREE.BoxGeometry(unit, unit, unit);
+    voxelGeoCache.set(unit, g);
+  }
+  return g;
+}
 
 // 每個模型擁有獨立材質實例，避免低血量紅閃污染全場物件
 class VoxelModelBuilder {
@@ -428,7 +557,7 @@ class VoxelModelBuilder {
         !this.voxels.has(`${x},${y},${z - 1}`);
       if (exposed) visible.push({ x, y, z, col });
     }
-    const geo = this.unit === VOXEL_UNIT ? sharedVoxelGeo : new THREE.BoxGeometry(this.unit, this.unit, this.unit);
+    const geo = getCachedVoxelGeo(this.unit);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, visible.length));
     const dummy = new THREE.Object3D();
@@ -769,9 +898,7 @@ function buildFighterVoxelModel(f, idx) {
   bodyRoot.add(leftLegPivot, rightLegPivot, torsoGroup, headPivot, leftArmPivot, rightArmPivot);
 
   const root = new THREE.Group();
-  const shadowGeo = new THREE.CircleGeometry(1.15, 14);
-  shadowGeo.rotateX(-Math.PI / 2);
-  const shadow = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45 }));
+  const shadow = new THREE.Mesh(sharedShadowGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45 }));
   shadow.position.y = 0.05;
   root.add(shadow, bodyRoot);
 
@@ -815,6 +942,267 @@ const deviceMeshes = new Map();
 const dropMeshes = new Map();
 const projMeshes = new Map();
 const terrainMeshes = new Map();
+
+function disposeObj3D(obj) {
+  if (!obj) return;
+  obj.traverse(child => {
+    if (child.geometry && child.geometry !== sharedShadowGeo && !Array.from(voxelGeoCache.values()).includes(child.geometry)) {
+      child.geometry.dispose();
+    }
+    if (child.material && child.material !== sharedVoxelMat) {
+      if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+      else child.material.dispose();
+    }
+    if (child.isInstancedMesh && typeof child.dispose === "function") {
+      child.dispose();
+    }
+  });
+}
+
+// ============================================================================
+// 商業級 3D 體素粒子池（InstancedMesh 零 GC 開銷）+ 3D 光柱/衝擊波 + 浮動傷害字
+// ============================================================================
+const MAX_PARTICLES = 480;
+const pGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const particleInstMesh = new THREE.InstancedMesh(pGeo, pMat, MAX_PARTICLES);
+particleInstMesh.frustumCulled = false;
+scene.add(particleInstMesh);
+
+const particlePool = [];
+for (let i = 0; i < MAX_PARTICLES; i++) {
+  particlePool.push({ alive: false, x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, g: 0.02, life: 0, maxLife: 1, size: 1, rot: 0, color: new THREE.Color(0xffffff) });
+}
+let pCursor = 0;
+const pDummy = new THREE.Object3D();
+
+function spawnVoxelParticle(x, y, z, vx, vy, vz, colorHex, life = 24, size = 1.0, gravity = 0.018) {
+  const p = particlePool[pCursor];
+  pCursor = (pCursor + 1) % MAX_PARTICLES;
+  if (!p.alive) aliveParticleCount++;
+  p.alive = true;
+  p.x = x; p.y = y; p.z = z;
+  p.vx = vx; p.vy = vy; p.vz = vz;
+  p.g = gravity;
+  p.life = life; p.maxLife = life;
+  p.size = size;
+  p.rot = Math.random() * Math.PI * 2;
+  p.color.setHex(colorHex);
+}
+
+function spawnBurst(wx, wy, wz, count, colorHex, speed = 0.35, size = 1.2, gravity = 0.022) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = speed * (0.4 + Math.random() * 0.9);
+    spawnVoxelParticle(
+      wx + (Math.random() - 0.5) * 0.6,
+      wz + Math.random() * 1.2,
+      wy + (Math.random() - 0.5) * 0.6,
+      Math.cos(a) * sp,
+      0.16 + Math.random() * speed * 0.9,
+      Math.sin(a) * sp,
+      colorHex,
+      18 + Math.floor(Math.random() * 18),
+      size * (0.7 + Math.random() * 0.6),
+      gravity
+    );
+  }
+}
+
+function spawnPillarParticles(wx, wy, radius, colorHex, count = 26) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = radius * (0.25 + Math.random() * 0.75);
+    spawnVoxelParticle(
+      wx + Math.cos(a) * r,
+      0.3 + Math.random() * 2.0,
+      wy + Math.sin(a) * r,
+      (Math.random() - 0.5) * 0.06,
+      0.32 + Math.random() * 0.45,
+      (Math.random() - 0.5) * 0.06,
+      colorHex,
+      20 + Math.floor(Math.random() * 16),
+      1.3,
+      -0.004
+    );
+  }
+}
+
+const activeBeams = [];
+const beamGeo = new THREE.CylinderGeometry(1, 1, 28, 12, 1, true);
+function spawn3DBeam(wx, wy, radius, colorHex, ttl = 20) {
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  const mesh = new THREE.Mesh(beamGeo, mat);
+  mesh.position.set(wx, 14, wy);
+  mesh.scale.set(radius * 0.55, 1, radius * 0.55);
+  scene.add(mesh);
+  activeBeams.push({ mesh, mat, life: ttl, maxLife: ttl, baseR: radius * 0.55 });
+}
+
+const floatingTexts = [];
+let lastProcessedVfxId = 0;
+let aliveParticleCount = 0;
+
+function resetVisualEffects() {
+  lastProcessedVfxId = 0;
+  floatingTexts.length = 0;
+  shakeIntensity = 0;
+  for (let i = activeBeams.length - 1; i >= 0; i--) {
+    scene.remove(activeBeams[i].mesh);
+    activeBeams[i].mat.dispose();
+  }
+  activeBeams.length = 0;
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    particlePool[i].alive = false;
+    pDummy.position.set(0, -999, 0);
+    pDummy.scale.setScalar(0.001);
+    pDummy.updateMatrix();
+    particleInstMesh.setMatrixAt(i, pDummy.matrix);
+  }
+  aliveParticleCount = 0;
+  particleInstMesh.instanceMatrix.needsUpdate = true;
+}
+
+function elementHex(elem) {
+  if (elem === "FIRE") return 0xf97316;
+  if (elem === "ELECTRIC") return 0xfacc15;
+  if (elem === "ICE") return 0x67e8f9;
+  if (elem === "WATER") return 0x38bdf8;
+  if (elem === "WIND") return 0x4ade80;
+  return 0xf8fafc;
+}
+
+function elementCss(elem) {
+  if (elem === "FIRE") return "#fb923c";
+  if (elem === "ELECTRIC") return "#fde047";
+  if (elem === "ICE") return "#67e8f9";
+  if (elem === "WATER") return "#38bdf8";
+  if (elem === "WIND") return "#4ade80";
+  return "#ffffff";
+}
+
+function processNewVfx(vfxList) {
+  if (!vfxList || replayMode) return;
+  let maxId = lastProcessedVfxId;
+  for (const v of vfxList) {
+    if (!v.id || v.id <= lastProcessedVfxId) continue;
+    if (v.id > maxId) maxId = v.id;
+    const wz = v.z === 1 ? 4.5 : 1.1;
+    if (v.kind === "HIT_SPARK") {
+      const col = v.blocked ? 0x60a5fa : elementHex(v.element);
+      const count = v.dmg >= 18 ? 18 : 10;
+      spawnBurst(v.x, v.y, wz, count, col, v.dmg >= 18 ? 0.38 : 0.26, v.dmg >= 18 ? 1.4 : 1.0);
+      if (v.dmg >= 15) triggerShake(Math.min(1.6, v.dmg * 0.05), v.x, v.y);
+      const txt = v.tag ? `${v.tag} -${v.dmg}` : (v.blocked ? `格擋 -${v.dmg}` : `-${v.dmg}`);
+      floatingTexts.push({
+        x: v.x + (Math.random() - 0.5) * 0.8,
+        y: v.y,
+        z: wz + 1.6,
+        text: txt,
+        color: v.tag ? "#facc15" : (v.blocked ? "#60a5fa" : elementCss(v.element)),
+        big: v.dmg >= 18 || !!v.tag,
+        life: 36,
+        maxLife: 36,
+      });
+    } else if (v.kind === "TRANSFORM_BURST") {
+      const hex = v.color === "#facc15" ? 0xfacc15 : 0x38bdf8;
+      spawn3DBeam(v.x, v.y, v.r || 3.8, hex, 22);
+      spawnPillarParticles(v.x, v.y, v.r || 3.5, hex, 30);
+      spawnBurst(v.x, v.y, wz, 22, 0xffffff, 0.36, 1.3);
+      triggerShake(1.4, v.x, v.y);
+      floatingTexts.push({ x: v.x, y: v.y, z: wz + 2.4, text: v.color === "#facc15" ? "★ 特殊形態覺醒 ★" : "⚡ 變身無敵!", color: v.color || "#38bdf8", big: true, life: 42, maxLife: 42 });
+    } else if (v.kind === "REVERT_BURST") {
+      spawnBurst(v.x, v.y, 1.0, 16, 0xfacc15, 0.28, 1.1);
+    } else if (v.kind === "DASH_TRAIL") {
+      for (let i = 0; i < 10; i++) {
+        const t = i / 9;
+        spawnVoxelParticle(
+          v.x + (v.tx - v.x) * t,
+          wz + (Math.random() - 0.5) * 0.8,
+          v.y + (v.ty - v.y) * t,
+          0, 0.04, 0, 0x38bdf8, 14, 1.25, 0.0
+        );
+      }
+    } else if (v.kind === "EXPLOSION") {
+      spawnBurst(v.x, v.y, 1.0, 34, 0xf97316, 0.52, 1.8, 0.02);
+      spawnBurst(v.x, v.y, 1.4, 20, 0xfde047, 0.40, 1.5, 0.015);
+      spawnPillarParticles(v.x, v.y, 3.0, 0x334155, 16);
+      triggerShake(2.4, v.x, v.y);
+      floatingTexts.push({ x: v.x, y: v.y, z: 3.0, text: "💥 BOOM!", color: "#f97316", big: true, life: 38, maxLife: 38 });
+    } else if (v.kind === "BEAM_STRIKE") {
+      spawn3DBeam(v.x, v.y, v.r || 5.0, 0xfacc15, 24);
+      spawnBurst(v.x, v.y, 0.8, 30, 0xfde047, 0.48, 1.6);
+      spawnPillarParticles(v.x, v.y, v.r || 4.5, 0xffffff, 22);
+      triggerShake(2.2, v.x, v.y);
+    } else if (v.kind === "KO_BURST") {
+      spawn3DBeam(v.x, v.y, 3.5, 0xef4444, 24);
+      spawnBurst(v.x, v.y, 1.4, 40, 0xef4444, 0.55, 1.7);
+      spawnBurst(v.x, v.y, 1.6, 20, 0xfacc15, 0.45, 1.4);
+      triggerShake(2.2, v.x, v.y);
+      floatingTexts.push({ x: v.x, y: v.y, z: 3.5, text: "☠ ELIMINATED!", color: "#ef4444", big: true, life: 48, maxLife: 48 });
+    } else if (v.kind === "RING") {
+      const hex = v.color === "#facc15" ? 0xfacc15 : (v.color === "#38bdf8" ? 0x38bdf8 : 0xf43f5e);
+      spawnBurst(v.x, v.y, wz, 16, hex, 0.35, 1.2);
+      triggerShake(0.9, v.x, v.y);
+    }
+  }
+  lastProcessedVfxId = maxId;
+}
+
+function update3DParticlesAndBeams(dtScale) {
+  if (aliveParticleCount > 0) {
+    let anyUpdated = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = particlePool[i];
+      if (!p.alive) continue;
+      anyUpdated = true;
+      p.life -= dtScale;
+      if (p.life <= 0) {
+        p.alive = false;
+        aliveParticleCount = Math.max(0, aliveParticleCount - 1);
+        pDummy.position.set(0, -999, 0);
+        pDummy.scale.setScalar(0.001);
+        pDummy.updateMatrix();
+        particleInstMesh.setMatrixAt(i, pDummy.matrix);
+        continue;
+      }
+      p.vy -= p.g * dtScale;
+      p.x += p.vx * dtScale;
+      p.y = Math.max(0.12, p.y + p.vy * dtScale);
+      p.z += p.vz * dtScale;
+      const drag = Math.pow(0.95, dtScale);
+      p.vx *= drag;
+      p.vz *= drag;
+      p.rot += 0.14 * dtScale;
+      const sc = p.size * (p.life / p.maxLife);
+      pDummy.position.set(p.x, p.y, p.z);
+      pDummy.rotation.set(p.rot, p.rot * 0.7, 0);
+      pDummy.scale.setScalar(Math.max(0.05, sc));
+      pDummy.updateMatrix();
+      particleInstMesh.setMatrixAt(i, pDummy.matrix);
+      particleInstMesh.setColorAt(i, p.color);
+    }
+    if (anyUpdated) {
+      particleInstMesh.instanceMatrix.needsUpdate = true;
+      if (particleInstMesh.instanceColor) particleInstMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  for (let i = activeBeams.length - 1; i >= 0; i--) {
+    const b = activeBeams[i];
+    b.life -= dtScale;
+    if (b.life <= 0) {
+      scene.remove(b.mesh);
+      b.mat.dispose();
+      activeBeams.splice(i, 1);
+    } else {
+      const k = Math.max(0, b.life / b.maxLife);
+      b.mat.opacity = k * 0.65;
+      const r = b.baseR * (0.4 + 0.8 * k);
+      b.mesh.scale.set(r, 1, r);
+    }
+  }
+}
 let staticBuilt = false;
 
 function buildStaticArena(st) {
@@ -884,7 +1272,7 @@ function syncScene(st) {
     }
   }
   for (const [id, m] of obstacleMeshes) {
-    if (!seenObs.has(id)) { dynamicGroup.remove(m); obstacleMeshes.delete(id); }
+    if (!seenObs.has(id)) { dynamicGroup.remove(m); disposeObj3D(m); obstacleMeshes.delete(id); }
   }
 
   const seenTer = new Set();
@@ -892,7 +1280,7 @@ function syncScene(st) {
     seenTer.add(t.id);
     const existingTer = terrainMeshes.get(t.id);
     if (!existingTer || existingTer.userData.kind !== t.kind) {
-      if (existingTer) dynamicGroup.remove(existingTer);
+      if (existingTer) { dynamicGroup.remove(existingTer); disposeObj3D(existingTer); }
       const vb = new VoxelModelBuilder(0.5);
       const rad = Math.min(18, Math.round(t.r / 0.5));
       const col =
@@ -921,10 +1309,12 @@ function syncScene(st) {
     }
   }
   for (const [id, m] of terrainMeshes) {
-    if (!seenTer.has(id)) { dynamicGroup.remove(m); terrainMeshes.delete(id); }
+    if (!seenTer.has(id)) { dynamicGroup.remove(m); disposeObj3D(m); terrainMeshes.delete(id); }
   }
 
+  const seenDev = new Set();
   for (const d of st.devices) {
+    seenDev.add(d.id);
     if (!deviceMeshes.has(d.id)) {
       let mesh;
       if (d.kind === "CAR") mesh = buildCarVoxel();
@@ -938,6 +1328,19 @@ function syncScene(st) {
       dynamicGroup.add(mesh);
       deviceMeshes.set(d.id, mesh);
     }
+    const dm = deviceMeshes.get(d.id);
+    if (d.triggered && !dm.userData.triggeredVisual) {
+      dm.userData.triggeredVisual = true;
+      if (d.kind === "CAR") {
+        dm.material.color.setHex(0x334155);
+        dm.scale.y = 0.55;
+      } else if (d.kind === "HYDRANT") {
+        dm.material.color.setHex(0x38bdf8);
+      }
+    }
+  }
+  for (const [id, mesh] of deviceMeshes) {
+    if (!seenDev.has(id)) { dynamicGroup.remove(mesh); disposeObj3D(mesh); deviceMeshes.delete(id); }
   }
 
   const seenMon = new Set();
@@ -951,7 +1354,7 @@ function syncScene(st) {
     monsterMeshes.get(m.id).position.set(m.x, 0, m.y);
   }
   for (const [id, mesh] of monsterMeshes) {
-    if (!seenMon.has(id)) { dynamicGroup.remove(mesh); monsterMeshes.delete(id); }
+    if (!seenMon.has(id)) { dynamicGroup.remove(mesh); disposeObj3D(mesh); monsterMeshes.delete(id); }
   }
 
   const seenDrop = new Set();
@@ -970,18 +1373,18 @@ function syncScene(st) {
     dm.rotation.y += 0.08;
   }
   for (const [id, mesh] of dropMeshes) {
-    if (!seenDrop.has(id)) { dynamicGroup.remove(mesh); dropMeshes.delete(id); }
+    if (!seenDrop.has(id)) { dynamicGroup.remove(mesh); disposeObj3D(mesh); dropMeshes.delete(id); }
   }
 
   st.fighters.forEach((f, idx) => {
     const existing = fighterMeshes.get(f.id);
-    if (f.form === "ELIMINATED") {
+    if (f.form === "ELIMINATED" || f.visible === false) {
       if (existing) existing.visible = false;
       return;
     }
     const sig = `${f.form}|${f.power_id}|${(f.armor_ids || []).join(",")}|${f.special_form}`;
     if (!existing || existing.userData.signature !== sig) {
-      if (existing) dynamicGroup.remove(existing);
+      if (existing) { dynamicGroup.remove(existing); disposeObj3D(existing); }
       const built = buildFighterVoxelModel(f, idx);
       dynamicGroup.add(built);
       fighterMeshes.set(f.id, built);
@@ -1061,24 +1464,211 @@ function syncScene(st) {
     projMeshes.get(p.id).position.set(p.x, p.z === 1 ? 5.0 : 1.2, p.y);
   }
   for (const [id, mesh] of projMeshes) {
-    if (!seenProj.has(id)) { dynamicGroup.remove(mesh); projMeshes.delete(id); }
+    if (!seenProj.has(id)) { dynamicGroup.remove(mesh); disposeObj3D(mesh); projMeshes.delete(id); }
   }
+  // 飛行道具尾焰粒子與新 VFX 觸發
+  for (const p of st.projectiles) {
+    if (Math.random() < 0.7) {
+      spawnVoxelParticle(
+        p.x + (Math.random() - 0.5) * 0.3,
+        (p.z === 1 ? 5.0 : 1.2) + (Math.random() - 0.5) * 0.2,
+        p.y + (Math.random() - 0.5) * 0.3,
+        (Math.random() - 0.5) * 0.05, 0.03, (Math.random() - 0.5) * 0.05,
+        elementHex(p.element), 10, 0.75, 0.004
+      );
+    }
+  }
+  // 火海與蒸汽環境升騰體素粒子
+  if (st.terrains) {
+    for (const t of st.terrains) {
+      if ((t.kind === "FIRE" || t.kind === "STEAM") && Math.random() < 0.35) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * t.r * 0.8;
+        spawnVoxelParticle(
+          t.x + Math.cos(a) * r,
+          0.4,
+          t.y + Math.sin(a) * r,
+          (Math.random() - 0.5) * 0.03,
+          t.kind === "FIRE" ? 0.14 : 0.08,
+          (Math.random() - 0.5) * 0.03,
+          t.kind === "FIRE" ? 0xf97316 : 0xe2e8f0,
+          18, t.kind === "STEAM" ? 1.5 : 0.85, -0.002
+        );
+      }
+    }
+  }
+  processNewVfx(st.vfx);
 }
 
-function renderHudOverlay() {
+const _projVec = new THREE.Vector3();
+
+function rayAABBIntersect(ox, oy, dx, dy, minX, maxX, minY, maxY, maxT) {
+  let tmin = 0;
+  let tmax = maxT;
+  if (Math.abs(dx) < 1e-6) {
+    if (ox < minX || ox > maxX) return maxT;
+  } else {
+    let t1 = (minX - ox) / dx;
+    let t2 = (maxX - ox) / dx;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return maxT;
+  }
+  if (Math.abs(dy) < 1e-6) {
+    if (oy < minY || oy > maxY) return maxT;
+  } else {
+    let t1 = (minY - oy) / dy;
+    let t2 = (maxY - oy) / dy;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return maxT;
+  }
+  return tmin > 0 ? tmin : maxT;
+}
+
+function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r, maxT) {
+  const fx = ox - cx;
+  const fy = oy - cy;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r * r;
+  const disc = b * b - 4 * c;
+  if (disc < 0) return maxT;
+  const sq = Math.sqrt(disc);
+  const t1 = (-b - sq) * 0.5;
+  if (t1 > 0 && t1 < maxT) return t1;
+  return maxT;
+}
+
+function drawFogOfWarOverlay(projectToScreen) {
+  const fow = state && state.fog_of_war;
+  if (!fow || !fow.enabled || replayMode) return;
+  const vx = fow.x;
+  const vy = fow.y;
+  const maxR = fow.vision_radius || 36;
+  const xrayR = fow.xray_radius || 0;
+
+  // 解析式射線相交計算真實受限視野多邊形（無鋸齒、較步進法快 10x+）
+  const highObs = [];
+  for (const o of (state.obstacles || [])) {
+    if (!o.is_high) continue;
+    if (Math.hypot(o.x - vx, o.y - vy) <= maxR + Math.max(o.w, o.h)) {
+      highObs.push({ minX: o.x - o.w * 0.5, maxX: o.x + o.w * 0.5, minY: o.y - o.h * 0.5, maxY: o.y + o.h * 0.5 });
+    }
+  }
+  const steams = [];
+  for (const t of (state.terrains || [])) {
+    if (t.kind === "STEAM" && Math.hypot(t.x - vx, t.y - vy) <= maxR + t.r) {
+      steams.push(t);
+    }
+  }
+
+  const RAYS = 120;
+  const polyScreen = [];
+  for (let i = 0; i < RAYS; i++) {
+    const ang = (i / RAYS) * Math.PI * 2;
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang);
+    let dist = maxR;
+    if (xrayR < maxR) {
+      for (let j = 0; j < highObs.length; j++) {
+        const o = highObs[j];
+        const t = rayAABBIntersect(vx, vy, dx, dy, o.minX, o.maxX, o.minY, o.maxY, dist);
+        if (t > xrayR && t < dist) dist = t;
+      }
+      for (let j = 0; j < steams.length; j++) {
+        const s = steams[j];
+        const t = rayCircleIntersect(vx, vy, dx, dy, s.x, s.y, s.r, dist);
+        if (t > xrayR && t < dist) dist = t;
+      }
+    }
+    polyScreen.push(projectToScreen(vx + dx * dist, 0.2, vy + dy * dist));
+  }
+
+  // 使用 evenodd 規則：全畫面壓暗戰場迷霧，僅挖空真實可見多邊形
+  hudCtx.save();
+  hudCtx.beginPath();
+  hudCtx.rect(0, 0, hudCanvas.width, hudCanvas.height);
+  if (polyScreen.length > 2) {
+    hudCtx.moveTo(polyScreen[0].x, polyScreen[0].y);
+    for (let i = 1; i < polyScreen.length; i++) {
+      hudCtx.lineTo(polyScreen[i].x, polyScreen[i].y);
+    }
+    hudCtx.closePath();
+  }
+  hudCtx.fillStyle = "rgba(4, 8, 18, 0.68)";
+  hudCtx.fill("evenodd");
+
+  // 繪製可見視野邊界微光
+  hudCtx.beginPath();
+  if (polyScreen.length > 2) {
+    hudCtx.moveTo(polyScreen[0].x, polyScreen[0].y);
+    for (let i = 1; i < polyScreen.length; i++) {
+      hudCtx.lineTo(polyScreen[i].x, polyScreen[i].y);
+    }
+    hudCtx.closePath();
+  }
+  hudCtx.strokeStyle = xrayR > 0 ? "rgba(34, 211, 238, 0.55)" : "rgba(56, 189, 248, 0.28)";
+  hudCtx.lineWidth = xrayR > 0 ? 2 : 1.2;
+  hudCtx.stroke();
+
+  // 若具備透視，畫出透視穿透圈提示
+  if (xrayR > 0) {
+    const xp = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const r = Math.min(maxR, xrayR);
+      xp.push(projectToScreen(vx + Math.cos(a) * r, 0.3, vy + Math.sin(a) * r));
+    }
+    hudCtx.setLineDash([5, 5]);
+    hudCtx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+    hudCtx.beginPath();
+    xp.forEach((pt, idx) => idx === 0 ? hudCtx.moveTo(pt.x, pt.y) : hudCtx.lineTo(pt.x, pt.y));
+    hudCtx.closePath();
+    hudCtx.stroke();
+    hudCtx.setLineDash([]);
+  }
+
+  // 玩家滑鼠瞄準指示線與準星
+  if (mouseWorldPos && state.phase === "RUNNING") {
+    const sp = projectToScreen(vx, fow.z_layer === 1 ? 4.5 : 1.0, vy);
+    const mp = projectToScreen(mouseWorldPos.x, 0.4, mouseWorldPos.y);
+    hudCtx.strokeStyle = "rgba(56, 189, 248, 0.38)";
+    hudCtx.lineWidth = 1.5;
+    hudCtx.setLineDash([4, 4]);
+    hudCtx.beginPath();
+    hudCtx.moveTo(sp.x, sp.y);
+    hudCtx.lineTo(mp.x, mp.y);
+    hudCtx.stroke();
+    hudCtx.setLineDash([]);
+    hudCtx.strokeStyle = "#38bdf8";
+    hudCtx.lineWidth = 2;
+    hudCtx.beginPath();
+    hudCtx.arc(mp.x, mp.y, 7, 0, Math.PI * 2);
+    hudCtx.stroke();
+  }
+  hudCtx.restore();
+}
+
+function renderHudOverlay(dtScale = 1.0) {
   hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
   if (!state) return;
 
+  const pxPerMeter = hudCanvas.height / Math.max(1, camViewSize * 2);
   const projectToScreen = (wx, wy, wz) => {
-    const v = new THREE.Vector3(wx, wy, wz).project(camera);
+    _projVec.set(wx, wy, wz).project(camera);
     return {
-      x: (v.x * 0.5 + 0.5) * hudCanvas.width,
-      y: (-v.y * 0.5 + 0.5) * hudCanvas.height,
+      x: (_projVec.x * 0.5 + 0.5) * hudCanvas.width,
+      y: (-_projVec.y * 0.5 + 0.5) * hudCanvas.height,
     };
   };
 
+  // 先繪製玩家模式受限視野與掩體/煙霧阻攔陰影，再畫可見目標血條
+  drawFogOfWarOverlay(projectToScreen);
+
   for (const f of state.fighters) {
-    if (f.form === "ELIMINATED") continue;
+    if (f.form === "ELIMINATED" || f.visible === false) continue;
     const yTop = (f.z_layer === 1 ? 4.5 : 0) + (f.form === "HUMAN" ? 2.2 : 3.2);
     const p = projectToScreen(f.x, yTop, f.y);
     const barW = 54;
@@ -1132,7 +1722,7 @@ function renderHudOverlay() {
         hudCtx.globalAlpha = alpha;
         hudCtx.lineWidth = 4;
         hudCtx.beginPath();
-        hudCtx.arc(p.x, p.y, v.r * 6, 0, Math.PI * 2);
+        hudCtx.arc(p.x, p.y, v.r * pxPerMeter, 0, Math.PI * 2);
         hudCtx.stroke();
         hudCtx.globalAlpha = 1.0;
       } else if (v.kind === "WARNING_RING") {
@@ -1142,41 +1732,126 @@ function renderHudOverlay() {
         hudCtx.setLineDash([6, 4]);
         hudCtx.lineWidth = 3;
         hudCtx.beginPath();
-        hudCtx.arc(p.x, p.y, v.r * 6, 0, Math.PI * 2);
+        hudCtx.arc(p.x, p.y, v.r * pxPerMeter, 0, Math.PI * 2);
         hudCtx.stroke();
         hudCtx.setLineDash([]);
         hudCtx.fillStyle = "rgba(250,204,21,0.22)";
         hudCtx.beginPath();
-        hudCtx.arc(p.x, p.y, v.r * 6 * progress, 0, Math.PI * 2);
+        hudCtx.arc(p.x, p.y, v.r * pxPerMeter * progress, 0, Math.PI * 2);
         hudCtx.fill();
         hudCtx.restore();
       } else if (v.kind === "SLAM") {
         const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
+        hudCtx.save();
+        hudCtx.shadowColor = "#f97316";
+        hudCtx.shadowBlur = 14;
         hudCtx.strokeStyle = `rgba(251,146,60,${alpha})`;
-        hudCtx.lineWidth = 5;
+        hudCtx.lineWidth = 6;
         hudCtx.beginPath();
-        hudCtx.arc(tp.x, tp.y, Math.max(10, v.r * 5), 0, Math.PI * 2);
+        hudCtx.arc(tp.x, tp.y, Math.max(10, v.r * pxPerMeter * (1.2 - alpha * 0.3)), 0, Math.PI * 2);
         hudCtx.stroke();
+        hudCtx.restore();
       } else if (v.kind === "THRUST" || v.kind === "STAB") {
         const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
-        hudCtx.strokeStyle = v.element === "ELECTRIC" ? `rgba(250,204,21,${alpha})` : `rgba(56,189,248,${alpha})`;
-        hudCtx.lineWidth = v.kind === "THRUST" ? 6 : 3;
+        hudCtx.save();
+        const col = elementCss(v.element);
+        hudCtx.shadowColor = col;
+        hudCtx.shadowBlur = 12;
+        hudCtx.strokeStyle = col;
+        hudCtx.globalAlpha = alpha;
+        hudCtx.lineWidth = v.kind === "THRUST" ? 7 : 4;
         hudCtx.beginPath();
         hudCtx.moveTo(p.x, p.y);
         hudCtx.lineTo(tp.x, tp.y);
         hudCtx.stroke();
+        hudCtx.strokeStyle = "#ffffff";
+        hudCtx.lineWidth = 2;
+        hudCtx.stroke();
+        hudCtx.restore();
       } else if (v.kind === "WHIP" || v.kind === "SLASH") {
         const tp = projectToScreen(v.tx, v.z === 1 ? 4.5 : 1.0, v.ty);
-        const mx = (p.x + tp.x) * 0.5 + (tp.y - p.y) * 0.35;
-        const my = (p.y + tp.y) * 0.5 - (tp.x - p.x) * 0.35;
-        hudCtx.strokeStyle = v.element === "FIRE" ? `rgba(249,115,22,${alpha})` : `rgba(248,250,252,${alpha})`;
-        hudCtx.lineWidth = v.kind === "WHIP" ? 4 : 6;
+        const mx = (p.x + tp.x) * 0.5 + (tp.y - p.y) * 0.38;
+        const my = (p.y + tp.y) * 0.5 - (tp.x - p.x) * 0.38;
+        hudCtx.save();
+        const col = elementCss(v.element);
+        hudCtx.shadowColor = col;
+        hudCtx.shadowBlur = 14;
+        hudCtx.strokeStyle = col;
+        hudCtx.globalAlpha = alpha;
+        hudCtx.lineWidth = v.kind === "WHIP" ? 5 : 8;
         hudCtx.beginPath();
         hudCtx.moveTo(p.x, p.y);
         hudCtx.quadraticCurveTo(mx, my, tp.x, tp.y);
         hudCtx.stroke();
+        hudCtx.strokeStyle = "#ffffff";
+        hudCtx.lineWidth = 2.2;
+        hudCtx.stroke();
+        hudCtx.restore();
+      } else if (v.kind === "LIGHTNING_ARC") {
+        const tp = projectToScreen(v.tx, 0.8, v.ty);
+        hudCtx.save();
+        hudCtx.shadowColor = "#facc15";
+        hudCtx.shadowBlur = 16;
+        hudCtx.strokeStyle = `rgba(250,204,21,${alpha})`;
+        hudCtx.lineWidth = 4;
+        hudCtx.beginPath();
+        hudCtx.moveTo(p.x, p.y);
+        for (let s = 1; s < 5; s++) {
+          const t = s / 5;
+          hudCtx.lineTo(
+            p.x + (tp.x - p.x) * t + (Math.random() - 0.5) * 18,
+            p.y + (tp.y - p.y) * t + (Math.random() - 0.5) * 18
+          );
+        }
+        hudCtx.lineTo(tp.x, tp.y);
+        hudCtx.stroke();
+        hudCtx.strokeStyle = `rgba(255,255,255,${alpha})`;
+        hudCtx.lineWidth = 1.5;
+        hudCtx.stroke();
+        hudCtx.restore();
       }
     }
+  }
+
+  // 浮動傷害數字與暴擊彈字（dtScale 幀率無關）
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const ft = floatingTexts[i];
+    ft.life -= dtScale;
+    ft.z += 0.06 * dtScale;
+    if (ft.life <= 0) {
+      floatingTexts.splice(i, 1);
+      continue;
+    }
+    const alpha = Math.min(1, ft.life / (ft.maxLife * 0.45));
+    const sp = projectToScreen(ft.x, ft.z, ft.y);
+    hudCtx.save();
+    hudCtx.globalAlpha = alpha;
+    hudCtx.font = ft.big ? "900 15px sans-serif" : "bold 12px sans-serif";
+    hudCtx.textAlign = "center";
+    hudCtx.lineWidth = 3;
+    hudCtx.strokeStyle = "rgba(2, 6, 23, 0.9)";
+    hudCtx.strokeText(ft.text, sp.x, sp.y);
+    hudCtx.fillStyle = ft.color;
+    hudCtx.fillText(ft.text, sp.x, sp.y);
+    hudCtx.restore();
+  }
+
+  // 神之御數全場時停濾鏡（紫金色時空凝滯暗角）
+  if (state.time_freeze_ticks > 0) {
+    hudCtx.save();
+    const grad = hudCtx.createRadialGradient(
+      hudCanvas.width * 0.5, hudCanvas.height * 0.5, Math.min(hudCanvas.width, hudCanvas.height) * 0.25,
+      hudCanvas.width * 0.5, hudCanvas.height * 0.5, Math.max(hudCanvas.width, hudCanvas.height) * 0.7
+    );
+    grad.addColorStop(0, "rgba(168,85,247,0.02)");
+    grad.addColorStop(1, "rgba(88,28,135,0.45)");
+    hudCtx.fillStyle = grad;
+    hudCtx.fillRect(0, 0, hudCanvas.width, hudCanvas.height);
+    hudCtx.fillStyle = "#e9d5ff";
+    hudCtx.font = "900 16px sans-serif";
+    hudCtx.textAlign = "center";
+    hudCtx.fillText(`⏳ 時間暫停 ${(state.time_freeze_ticks / 20).toFixed(1)}s`, hudCanvas.width * 0.5, 28);
+    hudCtx.restore();
   }
 }
 
@@ -1197,8 +1872,18 @@ function renderMinimap() {
     }
   }
   const mapSz = state.map_size || 500;
+  if (state.fog_of_war && state.fog_of_war.enabled && !replayMode) {
+    const fow = state.fog_of_war;
+    mmCtx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+    mmCtx.fillStyle = "rgba(56, 189, 248, 0.14)";
+    mmCtx.lineWidth = 1;
+    mmCtx.beginPath();
+    mmCtx.arc((fow.x / mapSz) * 135, (fow.y / mapSz) * 135, (fow.vision_radius / mapSz) * 135, 0, Math.PI * 2);
+    mmCtx.fill();
+    mmCtx.stroke();
+  }
   state.fighters.forEach((f, idx) => {
-    if (f.form === "ELIMINATED") return;
+    if (f.form === "ELIMINATED" || f.visible === false) return;
     mmCtx.fillStyle = "#" + FIGHTER_COLORS[idx % FIGHTER_COLORS.length].toString(16).padStart(6, "0");
     mmCtx.beginPath();
     mmCtx.arc((f.x / mapSz) * 135, (f.y / mapSz) * 135, f.id === controlledId ? 4.5 : 3, 0, Math.PI * 2);
@@ -1206,41 +1891,111 @@ function renderMinimap() {
   });
 }
 
+const fighterCardEls = new Map();
+
+function focusFighter(id) {
+  if (!state) return;
+  const f = state.fighters.find(x => x.id === id);
+  if (!f || f.form === "ELIMINATED" || f.visible === false) return;
+  camTarget.set(f.x, 0, f.y);
+  updateCamera();
+}
+
 function updateSidebar() {
   if (!state) return;
   const mins = Math.floor(state.tick / 1200);
   const secs = Math.floor((state.tick % 1200) / 20).toString().padStart(2, "0");
+  const fowTag = state.fog_of_war && state.fog_of_war.enabled && !replayMode
+    ? ` ｜ 玩家視野 ${state.fog_of_war.vision_radius}m`
+    : "";
   document.getElementById("tick-info").textContent =
-    `時間 ${mins}:${secs} (T${state.tick})` + (state.finished ? ` ｜ 勝者：${state.winner_id || "無"}` : "");
+    `時間 ${mins}:${secs} (T${state.tick})${fowTag}` + (state.finished ? ` ｜ 勝者：${state.winner_id || "無"}` : "");
 
+  // 穩定就地更新參賽者卡片，避免 45ms 重建 DOM 導致點擊「接管」失靈
   const list = document.getElementById("fighters-list");
-  list.innerHTML = "";
+  const seenIds = new Set();
   state.fighters.forEach((f) => {
-    const el = document.createElement("div");
+    seenIds.add(f.id);
+    let el = fighterCardEls.get(f.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.dataset.fid = f.id;
+      el.innerHTML = `
+        <div class="card-head">
+          <strong class="f-title" style="cursor:pointer" title="點擊聚焦視角"></strong>
+          <button class="f-takeover-btn"></button>
+        </div>
+        <div class="f-stats"></div>
+        <div class="bar-bg"><div class="bar-fill"></div></div>
+        <div class="tags f-tags"></div>
+        <div class="decision-badge f-dec" style="display:none"></div>
+      `;
+      el.querySelector(".f-title").addEventListener("click", () => focusFighter(f.id));
+      el.querySelector(".f-takeover-btn").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        takeOver(f.id === controlledId ? null : f.id);
+      });
+      list.appendChild(el);
+      fighterCardEls.set(f.id, el);
+    }
+
     el.className = "card" + (f.id === controlledId ? " human-ctrl" : "") + (f.form === "ELIMINATED" ? " eliminated" : "");
-    const pct = Math.max(0, Math.min(100, (f.energy / f.max_energy) * 100));
-    const barColor = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
-    el.innerHTML = `
-      <div class="card-head">
-        <strong>${f.name} (${f.form === "HUMAN" ? "肉身" : (f.form === "ELIMINATED" ? "淘汰" : "變身")})</strong>
-        <button onclick="takeOver('${f.id}')">${f.id === controlledId ? "手操中" : "接管"}</button>
-      </div>
-      <div>能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 移速 ${f.move_speed}m/s ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}</div>
-      <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
-      <div class="tags">
-        <span class="tag">Power: ${f.power} Lv.${f.power_level}${f.special_form ? " [特殊]" : ""}</span>
-        ${f.armors.map(a => `<span class="tag">Armor: ${a}</span>`).join("")}
-        ${f.finishers.map((x, fi) => `<span class="tag">Fin${fi + 1}: ${x}</span>`).join("")}
-      </div>
-      ${replayMode && showDecisions && f.last_decision ? `<div class="decision-badge">決策：${f.last_decision}</div>` : ""}
-    `;
-    list.appendChild(el);
+    const titleEl = el.querySelector(".f-title");
+    const btnEl = el.querySelector(".f-takeover-btn");
+    const statsEl = el.querySelector(".f-stats");
+    const fillEl = el.querySelector(".bar-fill");
+    const tagsEl = el.querySelector(".f-tags");
+    const decEl = el.querySelector(".f-dec");
+
+    const hiddenByFow = f.visible === false && f.form !== "ELIMINATED";
+    titleEl.textContent = `${f.name} (${hiddenByFow ? "視野外" : (f.form === "HUMAN" ? "肉身" : (f.form === "ELIMINATED" ? "淘汰" : "變身"))})`;
+    btnEl.textContent = f.id === controlledId ? "解除接管" : "接管";
+    btnEl.disabled = f.form === "ELIMINATED";
+
+    if (hiddenByFow) {
+      statsEl.textContent = `擊殺 ${f.kills} ｜ 處於受限視野外（位置與狀態遮蔽）`;
+      fillEl.style.width = "0%";
+      tagsEl.innerHTML = `<span class="tag" style="color:#64748b">視野遮蔽</span>`;
+      decEl.style.display = "none";
+    } else {
+      const pct = Math.max(0, Math.min(100, (f.energy / f.max_energy) * 100));
+      const barColor = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
+      statsEl.textContent = `能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 移速 ${f.move_speed}m/s ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}`;
+      fillEl.style.width = `${pct}%`;
+      fillEl.style.background = barColor;
+      const combos = (f.armor_combos || []).map(c => `<span class="tag" style="color:#4ade80">組合:${c}</span>`).join("");
+      const tagsHtml =
+        `<span class="tag">Power: ${f.power} Lv.${f.power_level}${f.special_form ? " [特殊]" : ""}</span>` +
+        f.armors.map(a => `<span class="tag">Armor: ${a}</span>`).join("") +
+        combos +
+        f.finishers.map((x, fi) => `<span class="tag">Fin${fi + 1}: ${x}</span>`).join("");
+      if (tagsEl.dataset.html !== tagsHtml) {
+        tagsEl.innerHTML = tagsHtml;
+        tagsEl.dataset.html = tagsHtml;
+      }
+      if (replayMode && showDecisions && f.last_decision) {
+        decEl.style.display = "block";
+        decEl.textContent = `決策：${f.last_decision}`;
+      } else {
+        decEl.style.display = "none";
+      }
+    }
   });
+  for (const [fid, el] of fighterCardEls) {
+    if (!seenIds.has(fid)) {
+      el.remove();
+      fighterCardEls.delete(fid);
+    }
+  }
 
   const ev = document.getElementById("events-log");
-  ev.innerHTML = state.events.slice().reverse().map(
+  const evHtml = state.events.slice().reverse().map(
     e => `<div class="evt" style="color:${e.color}">[T${e.tick}] ${e.message}</div>`
   ).join("");
+  if (ev.dataset.html !== evHtml) {
+    ev.innerHTML = evHtml;
+    ev.dataset.html = evHtml;
+  }
 
   renderDraftModal();
   renderSkillBarAndShop();
@@ -1250,15 +2005,20 @@ function renderDraftModal() {
   const modal = document.getElementById("draft-modal");
   if (!state || state.phase !== "DRAFT" || !state.draft || replayMode) {
     modal.classList.remove("visible");
+    lastDraftKey = "";
     return;
   }
   modal.classList.add("visible");
   const d = state.draft;
+  const draftKey = `${d.fighter_id}|${d.coins}|${d.cards.map(c => c.id).join(",")}`;
+  if (draftKey === lastDraftKey) return; // 卡片未變動時不重建 DOM，避免吞掉點擊事件
+  lastDraftKey = draftKey;
+
   document.getElementById("draft-coins").textContent = `初始金幣: ${d.coins}`;
   document.getElementById("btn-draft-reroll").disabled = d.coins < d.reroll_cost;
   const wrap = document.getElementById("draft-cards");
   wrap.innerHTML = d.cards.map(c => `
-    <div class="draft-card ${c.tier >= 3 ? "tier3" : ""}" onclick="selectDraftPower('${c.id}')">
+    <div class="draft-card ${c.tier >= 3 ? "tier3" : ""}" data-pid="${c.id}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
         <strong style="font-size:15px;color:${c.tier >= 3 ? "#facc15" : "#f8fafc"}">${c.name}</strong>
         <span class="tag">T${c.tier} · ${c.theme}</span>
@@ -1274,82 +2034,210 @@ function renderDraftModal() {
       </div>
     </div>
   `).join("");
+  wrap.querySelectorAll(".draft-card").forEach(card => {
+    card.addEventListener("click", () => selectDraftPower(card.dataset.pid));
+  });
 }
 
 function sendImmediateAction(payload) {
   if (!controlledId || replayMode) return;
-  queuedAction = payload;
+  if (actionQueue.length < 4) actionQueue.push(payload);
+}
+
+function triggerSmartInteract() {
+  if (!controlledId || !state || replayMode) return;
+  const f = state.fighters.find(x => x.id === controlledId);
+  if (!f || f.form === "ELIMINATED") return;
+  // 1. 靠近販賣機 -> 直接開關商店面板
+  if (f.near_vm) {
+    shopOpen = !shopOpen;
+    lastShopKey = "";
+    renderSkillBarAndShop();
+    return;
+  }
+  // 2. 背包有新裝備且有空槽位 -> 一鍵裝備進空槽
+  if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) {
+    sendImmediateAction({ action: "SWAP_ARMOR", item_id: f.bag_armors[0].id, slot_index: f.armors.length });
+    return;
+  }
+  if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) {
+    sendImmediateAction({ action: "SWAP_FINISHER", item_id: f.bag_finishers[0].id, slot_index: f.finishers.length });
+    return;
+  }
+  // 3. 否則嘗試撿取附近掉落物或開關背包
+  const nearDrop = (state.drops || []).some(d => Math.hypot(d.x - f.x, d.y - f.y) <= 3.2);
+  if (nearDrop) {
+    sendImmediateAction({ action: "INTERACT", interact_kind: "PICKUP" });
+  } else {
+    shopOpen = !shopOpen;
+    lastShopKey = "";
+    renderSkillBarAndShop();
+  }
+}
+
+function triggerSmartTransform() {
+  if (!controlledId || !state || replayMode) return;
+  const f = state.fighters.find(x => x.id === controlledId);
+  if (!f || f.form === "ELIMINATED") return;
+  if (f.form === "HUMAN") {
+    if (f.energy >= 60) sendImmediateAction({ action: "TRANSFORM" });
+  } else if (f.special_form_unlocked && !f.special_form) {
+    sendImmediateAction({ action: "ACTIVATE_SPECIAL_FORM" });
+  } else {
+    sendImmediateAction({ action: "DETRANSFORM" });
+  }
+}
+
+function triggerSmartFinisher() {
+  if (!controlledId || !state || replayMode) return;
+  const f = state.fighters.find(x => x.id === controlledId);
+  if (!f || f.form !== "TRANSFORMED") return;
+  if (f.finishers.length > 0 && f.finisher_slots_energy >= 1.0) {
+    sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+  } else if (f.has_armor_special && f.finisher_slots_energy >= 0.5) {
+    sendImmediateAction({ action: "ARMOR_SPECIAL" });
+  } else if (f.finishers.length > 0) {
+    sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+  }
 }
 
 function renderSkillBarAndShop() {
   const bar = document.getElementById("skill-bar");
   const shop = document.getElementById("shop-panel");
+  const promptEl = document.getElementById("smart-prompt");
   if (!state || !controlledId || replayMode) {
     bar.classList.remove("visible");
     shop.classList.remove("visible");
+    promptEl.classList.remove("visible");
     return;
   }
   const f = state.fighters.find(x => x.id === controlledId);
   if (!f || f.form === "ELIMINATED") {
     bar.classList.remove("visible");
     shop.classList.remove("visible");
+    promptEl.classList.remove("visible");
     return;
   }
 
-  bar.classList.add("visible");
-  const finBtns = f.finishers.map((name, i) =>
-    `<button onclick="sendImmediateAction({action:'FINISHER',slot_index:${i}})">[${i + 1}] ${name}</button>`
-  ).join("");
-  const formBtn = f.form === "TRANSFORMED"
-    ? `<button onclick="sendImmediateAction({action:'DETRANSFORM'})" style="border-color:#facc15;color:#fde047">[R] 主動解除變身</button>`
-    : `<button onclick="sendImmediateAction({action:'TRANSFORM'})" ${f.energy < 60 ? "disabled" : ""} style="border-color:#38bdf8">[R] 變身 (${f.energy.toFixed(0)}/60)</button>`;
-  bar.innerHTML = `
-    <span class="tag">普攻: ${f.attack_mode}</span>
-    <span class="tag">移速: ${f.move_speed}m/s</span>
-    ${finBtns}
-    ${formBtn}
-    ${f.near_vm ? `<button onclick="shopOpen=true;renderSkillBarAndShop()" style="background:#854d0e;border-color:#facc15">🏪 販賣機可用(B)</button>` : ""}
-  `;
+  // 情境智慧提示條（一鍵按 F）
+  let promptText = "";
+  if (f.near_vm) promptText = `🏪 已連線販賣機：按 [F] 開啟商店（金幣 ${f.coins}）`;
+  else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [F] 一鍵裝入空槽`;
+  else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [F] 一鍵裝入空槽`;
+  if (promptText) {
+    promptEl.textContent = promptText;
+    promptEl.classList.add("visible");
+  } else {
+    promptEl.classList.remove("visible");
+  }
 
-  if (shopOpen || f.near_vm) {
+  bar.classList.add("visible");
+  const cd = f.cooldowns || {};
+  const cdSec = (t) => (t > 0 ? `${(t / 20).toFixed(1)}s` : "就緒");
+  const skillKey = `${f.id}|${f.attack_mode}|${f.move_speed}|${f.form}|${Math.floor(f.energy)}|${f.finisher_slots_energy.toFixed(1)}|${f.near_vm}|${f.special_form_unlocked}|${f.special_form}|${f.has_z_mobility}|${f.has_armor_special}|${f.finishers.join(",")}|${Math.ceil((cd.dodge||0)/4)}|${Math.ceil((cd.power_active||0)/4)}|${Math.ceil((cd.finisher||0)/4)}|${Math.ceil((cd.armor_special||0)/4)}`;
+  if (skillKey !== lastSkillBarKey) {
+    lastSkillBarKey = skillKey;
+    const finBtns = f.finishers.map((name, i) => {
+      const canFin = f.form === "TRANSFORMED" && f.finisher_slots_energy >= 1.0 && (cd.finisher || 0) === 0;
+      const keyLabel = i === 0 ? "E / 1" : `${i + 1}`;
+      return `<button class="sk-btn ${canFin ? "gold" : "on-cd"}" onclick="sendImmediateAction({action:'FINISHER',slot_index:${i}})">
+        <span class="sk-key">${keyLabel}</span>
+        <span class="sk-name">${name}</span>
+        <span class="sk-sub">${(cd.finisher || 0) > 0 ? cdSec(cd.finisher) : `必殺槽 ${f.finisher_slots_energy.toFixed(1)}`}</span>
+      </button>`;
+    }).join("");
+    const rTitle = f.form === "HUMAN"
+      ? `變身 (${f.energy.toFixed(0)}/60)`
+      : (f.special_form_unlocked && !f.special_form ? "開啟特殊形態" : "主動解除變身");
+    const rReady = f.form === "HUMAN" ? f.energy >= 60 : true;
+    bar.innerHTML = `
+      <button class="sk-btn ready" onclick="sendImmediateAction({action:'SWITCH_ATTACK_MODE'})" title="點擊或按 C 切換普攻模式">
+        <span class="sk-key">左鍵 / C</span>
+        <span class="sk-name">普攻·${f.attack_mode}</span>
+        <span class="sk-sub">${f.move_speed}m/s</span>
+      </button>
+      <button class="sk-btn ${(cd.dodge||0)===0 ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'DODGE'})">
+        <span class="sk-key">右鍵</span>
+        <span class="sk-name">閃避衝刺</span>
+        <span class="sk-sub">${cdSec(cd.dodge||0)}</span>
+      </button>
+      <button class="sk-btn ready" onclick="sendImmediateAction({action:'${f.has_z_mobility ? "Z_MOBILITY" : "DEFEND"}'})">
+        <span class="sk-key">Space</span>
+        <span class="sk-name">${f.has_z_mobility ? "Z軸升空" : "格擋防禦"}</span>
+        <span class="sk-sub">${f.z_layer === 1 ? "空中層" : "地面層"}</span>
+      </button>
+      <button class="sk-btn ${(cd.power_active||0)===0 && f.form==="TRANSFORMED" ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'POWER_ACTIVE'})">
+        <span class="sk-key">Q</span>
+        <span class="sk-name">${f.power_active_name || "Power主動"}</span>
+        <span class="sk-sub">${cdSec(cd.power_active||0)}</span>
+      </button>
+      ${finBtns}
+      ${f.has_armor_special ? `<button class="sk-btn ${(cd.armor_special||0)===0 && f.finisher_slots_energy>=0.5 ? "gold" : "on-cd"}" onclick="sendImmediateAction({action:'ARMOR_SPECIAL'})"><span class="sk-key">X</span><span class="sk-name">武裝必殺</span><span class="sk-sub">${cdSec(cd.armor_special||0)}</span></button>` : ""}
+      <button class="sk-btn ${rReady ? "gold" : "on-cd"}" ${rReady ? "" : "disabled"} onclick="triggerSmartTransform()">
+        <span class="sk-key">R</span>
+        <span class="sk-name">${rTitle}</span>
+        <span class="sk-sub">${f.form === "HUMAN" ? "回能中" : `能量 ${f.energy.toFixed(0)}`}</span>
+      </button>
+      <button class="sk-btn ${f.near_vm ? "gold" : ""}" onclick="triggerSmartInteract()">
+        <span class="sk-key">F / B</span>
+        <span class="sk-name">${f.near_vm ? "販賣機" : "背包"}</span>
+        <span class="sk-sub">💰 ${f.coins}</span>
+      </button>
+    `;
+  }
+
+  // 追蹤靠近販賣機狀態：允許玩家手動關閉面板，離開範圍再重設
+  if (!f.near_vm) {
+    nearVmDismissed = false;
+  } else if (!wasNearVm && f.near_vm) {
+    nearVmDismissed = false;
+  }
+  wasNearVm = !!f.near_vm;
+
+  if (shopOpen || (f.near_vm && !nearVmDismissed)) {
     shop.classList.add("visible");
     shop.classList.toggle("near-vm", !!f.near_vm);
-    const vmStatus = f.near_vm
-      ? `<span style="color:#4ade80">● 已連線販賣機（可購買/抽獎）</span>`
-      : `<span style="color:#94a3b8">○ 需靠近販賣機（4.5m 內）才能抽獎/升級</span>`;
-    const nextArmorSlot = f.armors.length < f.armor_slots ? f.armors.length : 0;
-    const nextFinSlot = f.finishers.length < f.finisher_slots ? f.finishers.length : 0;
-    const bagArmors = (f.bag_armors || []).map(a =>
-      `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${nextArmorSlot}})">${f.armors.length < f.armor_slots ? `裝入槽${nextArmorSlot + 1}` : "交換槽1"}:${a.name}</button>`
-    ).join("");
-    const bagFins = (f.bag_finishers || []).map(x =>
-      `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${nextFinSlot}})">${f.finishers.length < f.finisher_slots ? `裝入槽${nextFinSlot + 1}` : "交換槽1"}:${x.name}</button>`
-    ).join("");
-    const bagPowers = (f.bag_powers || []).map(p =>
-      `<button style="border-color:#ef4444" onclick="sendImmediateAction({action:'SWAP_POWER',item_id:'${p.id}'})">換Power:${p.name}</button>`
-    ).join("");
-    shop.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong>🏪 販賣機交換所 & 背包</strong>
-        <button onclick="shopOpen=false;document.getElementById('shop-panel').classList.remove('visible')">關閉</button>
-      </div>
-      <div style="margin-top:4px;font-size:11px;">${vmStatus} ｜ 金幣: <strong style="color:#facc15">${f.coins}</strong></div>
-      <div class="shop-grid">
-        <button ${!f.near_vm || f.coins < 20 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'DRAW_ITEM'})">🎲 抽獎裝備 (20金)</button>
-        <button ${!f.near_vm || (!(f.bag_armors||[]).length && !(f.bag_finishers||[]).length) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'SELL_EXTRA'})">💰 變現多餘 (+12金)</button>
-        <button ${!f.near_vm || f.coins < 30 || f.power_level >= 3 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_POWER'})">⚡ 強化Power (30金)</button>
-        <button ${!f.near_vm || f.coins < 40 || (f.armor_slots >= 3 && f.finisher_slots >= 3) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_DRIVER'})">🔧 擴充槽位 (40金)</button>
-      </div>
-      <div class="risk-note">
-        ⚠ 操作風險：使用販賣機需 0.9s 站樁讀條（期間不可移動，受擊將中斷並暈眩 1.2s）；抽獎機率 55% T1 / 33% T2 / 12% 高階。
-      </div>
-      <div style="margin-top:6px;font-size:11px;color:#93c5fd;">🎒 背包換裝（武裝 ${f.armors.length}/${f.armor_slots}｜必殺 ${f.finishers.length}/${f.finisher_slots}）</div>
-      <div class="tags" style="margin-top:4px;">
-        ${bagArmors || ""}${bagFins || ""}${bagPowers || '<span style="color:#64748b">（背包目前為空）</span>'}
-      </div>
-    `;
+    const shopKey = `${f.id}|${f.near_vm}|${f.coins}|${f.power_level}|${f.armors.length}/${f.armor_slots}|${f.finishers.length}/${f.finisher_slots}|${(f.bag_armors||[]).map(x=>x.id).join(",")}|${(f.bag_finishers||[]).map(x=>x.id).join(",")}|${(f.bag_powers||[]).map(x=>x.id).join(",")}`;
+    if (shopKey !== lastShopKey) {
+      lastShopKey = shopKey;
+      const vmStatus = f.near_vm
+        ? `<span style="color:#4ade80">● 已連線販賣機（可購買/抽獎）</span>`
+        : `<span style="color:#94a3b8">○ 需靠近販賣機（4.5m 內）才能抽獎/升級</span>`;
+      const nextArmorSlot = f.armors.length < f.armor_slots ? f.armors.length : 0;
+      const nextFinSlot = f.finishers.length < f.finisher_slots ? f.finishers.length : 0;
+      const bagArmors = (f.bag_armors || []).map(a =>
+        `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${nextArmorSlot}})">${f.armors.length < f.armor_slots ? `裝入槽${nextArmorSlot + 1}` : "交換槽1"}:${a.name}</button>`
+      ).join("");
+      const bagFins = (f.bag_finishers || []).map(x =>
+        `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${nextFinSlot}})">${f.finishers.length < f.finisher_slots ? `裝入槽${nextFinSlot + 1}` : "交換槽1"}:${x.name}</button>`
+      ).join("");
+      const bagPowers = (f.bag_powers || []).map(p =>
+        `<button style="border-color:#ef4444" onclick="sendImmediateAction({action:'SWAP_POWER',item_id:'${p.id}'})">換Power:${p.name}</button>`
+      ).join("");
+      shop.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>🏪 販賣機交換所 & 背包</strong>
+          <button onclick="shopOpen=false;nearVmDismissed=true;lastShopKey='';document.getElementById('shop-panel').classList.remove('visible')">關閉</button>
+        </div>
+        <div style="margin-top:4px;font-size:11px;">${vmStatus} ｜ 金幣: <strong style="color:#facc15">${f.coins}</strong></div>
+        <div class="shop-grid">
+          <button ${!f.near_vm || f.coins < 20 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'DRAW_ITEM'})">🎲 抽獎裝備 (20金)</button>
+          <button ${!f.near_vm || (!(f.bag_armors||[]).length && !(f.bag_finishers||[]).length) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'SELL_EXTRA'})">💰 變現多餘 (+12金)</button>
+          <button ${!f.near_vm || f.coins < 30 || f.power_level >= 3 ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_POWER'})">⚡ 強化Power (30金)</button>
+          <button ${!f.near_vm || f.coins < 40 || (f.armor_slots >= 3 && f.finisher_slots >= 3) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_DRIVER'})">🔧 擴充槽位 (40金)</button>
+        </div>
+        <div class="risk-note">
+          ⚠ 操作風險：使用販賣機需 0.9s 站樁讀條（期間不可移動，受擊將中斷並暈眩 1.2s）；抽獎機率 55% T1 / 33% T2 / 12% 高階。
+        </div>
+        <div style="margin-top:6px;font-size:11px;color:#93c5fd;">🎒 背包換裝（武裝 ${f.armors.length}/${f.armor_slots}｜必殺 ${f.finishers.length}/${f.finisher_slots}）</div>
+        <div class="tags" style="margin-top:4px;">
+          ${bagArmors || ""}${bagFins || ""}${bagPowers || '<span style="color:#64748b">（背包目前為空）</span>'}
+        </div>
+      `;
+    }
   } else {
     shop.classList.remove("visible");
+    lastShopKey = "";
   }
 }
 
@@ -1484,10 +2372,18 @@ document.querySelectorAll(".spd").forEach(btn => {
 });
 document.getElementById("btn-reset").onclick = async () => {
   const mode = document.getElementById("mode-select").value;
+  pollEpoch++;
   controlledId = null;
+  shopOpen = false;
+  nearVmDismissed = false;
+  actionQueue.length = 0;
   staticBuilt = false;
+  resetVisualEffects();
+  disposeObj3D(staticGroup);
+  staticGroup.clear();
+  gridTiles.length = 0;
   [fighterMeshes, obstacleMeshes, monsterMeshes, deviceMeshes, dropMeshes, projMeshes, terrainMeshes].forEach(map => {
-    map.forEach(m => dynamicGroup.remove(m));
+    map.forEach(m => { dynamicGroup.remove(m); disposeObj3D(m); });
     map.clear();
   });
   await fetch("/api/reset", {
@@ -1497,72 +2393,159 @@ document.getElementById("btn-reset").onclick = async () => {
   });
 };
 
+function clearAllInputs() {
+  for (const k in keys) keys[k] = false;
+  mouseAttackHeld = false;
+  dragMode = null;
+}
+window.addEventListener("blur", clearAllInputs);
+document.addEventListener("visibilitychange", () => { if (document.hidden) clearAllInputs(); });
+
 window.addEventListener("keydown", e => {
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  if (e.code === "Space" || e.code === "Tab") e.preventDefault();
+  if (!state || state.phase !== "RUNNING" || replayMode) return;
   if (!keys[e.code]) {
-    if (e.code === "KeyB") { shopOpen = !shopOpen; renderSkillBarAndShop(); }
-    else if (e.code === "KeyR" && controlledId && state) {
+    if (e.code === "KeyB" || e.code === "Tab") {
+      if (shopOpen) { shopOpen = false; nearVmDismissed = true; }
+      else { shopOpen = true; nearVmDismissed = false; }
+      lastShopKey = "";
+      renderSkillBarAndShop();
+    } else if (e.code === "KeyF") {
+      triggerSmartInteract();
+    } else if (e.code === "KeyR") {
+      triggerSmartTransform();
+    } else if (e.code === "KeyE") {
+      triggerSmartFinisher();
+    } else if (e.code === "KeyQ") {
+      sendImmediateAction({ action: "POWER_ACTIVE" });
+    } else if (e.code === "KeyC") {
+      sendImmediateAction({ action: "SWITCH_ATTACK_MODE" });
+    } else if (e.code === "KeyX") {
+      sendImmediateAction({ action: "ARMOR_SPECIAL" });
+    } else if (e.code === "Space" && controlledId && state) {
       const cf = state.fighters.find(f => f.id === controlledId);
-      if (cf) queuedAction = { action: cf.form === "TRANSFORMED" ? "DETRANSFORM" : "TRANSFORM" };
-    } else if (e.code === "Digit1") queuedAction = { action: "FINISHER", slot_index: 0 };
-    else if (e.code === "Digit2") queuedAction = { action: "FINISHER", slot_index: 1 };
-    else if (e.code === "Digit3") queuedAction = { action: "FINISHER", slot_index: 2 };
-    else if (e.code === "KeyQ") queuedAction = { action: "SWITCH_ATTACK_MODE" };
+      sendImmediateAction({ action: cf && cf.has_z_mobility ? "Z_MOBILITY" : "DEFEND" });
+    } else if (e.code === "Digit1") {
+      sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+    } else if (e.code === "Digit2") {
+      sendImmediateAction({ action: "FINISHER", slot_index: 1 });
+    } else if (e.code === "Digit3") {
+      sendImmediateAction({ action: "FINISHER", slot_index: 2 });
+    } else if (e.code === "BracketLeft") {
+      camYaw -= 0.35;
+      updateCamera();
+    } else if (e.code === "BracketRight") {
+      camYaw += 0.35;
+      updateCamera();
+    }
   }
   keys[e.code] = true;
 });
 window.addEventListener("keyup", e => { keys[e.code] = false; });
 
+let lastAutoPickupMs = 0;
+
 setInterval(async () => {
+  if (actionInFlight) return;
   if (controlledId && !replayMode && state && state.phase === "RUNNING") {
-    let mx = 0, my = 0;
-    if (keys["KeyW"]) my -= 1;
-    if (keys["KeyS"]) my += 1;
-    if (keys["KeyA"]) mx -= 1;
-    if (keys["KeyD"]) mx += 1;
+    // WASD 依當前 2.5D 鏡頭角度 camYaw 轉換為螢幕對齊的世界方向
+    let fwd = 0, right = 0;
+    if (keys["KeyW"]) fwd += 1;
+    if (keys["KeyS"]) fwd -= 1;
+    if (keys["KeyD"]) right += 1;
+    if (keys["KeyA"]) right -= 1;
+    const rightX = Math.cos(camYaw);
+    const rightY = -Math.sin(camYaw);
+    const fwdX = -Math.sin(camYaw);
+    const fwdY = -Math.cos(camYaw);
+    const mx = right * rightX + fwd * fwdX;
+    const my = right * rightY + fwd * fwdY;
+
+    // 瞄準方向優先使用滑鼠地面投射點，讓 2.5D 射擊與必殺精準跟隨游標
+    let aimX = mx || 1;
+    let aimY = my;
+    const cf = state.fighters.find(f => f.id === controlledId);
+    if (cf && mouseWorldPos) {
+      const dx = mouseWorldPos.x - cf.x;
+      const dy = mouseWorldPos.y - cf.y;
+      if (Math.hypot(dx, dy) > 0.2) {
+        aimX = dx;
+        aimY = dy;
+      }
+    }
+
     let action = "NONE";
     let slot_index = 0;
     let item_id = "";
     let interact_kind = "";
-    if (queuedAction) {
-      action = queuedAction.action || "NONE";
-      slot_index = queuedAction.slot_index || 0;
-      item_id = queuedAction.item_id || "";
-      interact_kind = queuedAction.interact_kind || "";
-      queuedAction = null;
-    } else if (keys["Space"]) action = "ATTACK";
-    else if (keys["ShiftLeft"]) action = "DODGE";
-    else if (keys["KeyC"]) action = "DEFEND";
-    else if (keys["KeyF"]) { action = "FINISHER"; slot_index = 0; }
-    else if (keys["KeyV"]) action = "POWER_ACTIVE";
-    else if (keys["KeyX"]) action = "ARMOR_SPECIAL";
-    else if (keys["KeyE"]) action = "Z_MOBILITY";
-    else if (keys["KeyT"]) action = "ACTIVATE_SPECIAL_FORM";
-    else if (keys["KeyG"]) { action = "INTERACT"; interact_kind = "PICKUP"; }
+    if (actionQueue.length > 0) {
+      const nextAct = actionQueue.shift();
+      action = nextAct.action || "NONE";
+      slot_index = nextAct.slot_index || 0;
+      item_id = nextAct.item_id || "";
+      interact_kind = nextAct.interact_kind || "";
+    } else if (mouseAttackHeld) {
+      action = "ATTACK";
+    } else if (keys["ShiftLeft"] || keys["ShiftRight"]) {
+      action = "DEFEND";
+    } else if (cf && !cf.casting && !cf.switching && Date.now() - lastAutoPickupMs > 400) {
+      // 玩家自動拾取附近掉落物（<= 2.6m），不需手動停下按鍵
+      const nearDrop = (state.drops || []).some(d => Math.hypot(d.x - cf.x, d.y - cf.y) <= 2.6);
+      if (nearDrop) {
+        lastAutoPickupMs = Date.now();
+        action = "INTERACT";
+        interact_kind = "PICKUP";
+      }
+    }
 
-    await fetch("/api/action", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        fighter_id: controlledId,
-        move_x: mx,
-        move_y: my,
-        aim_x: mx || 1,
-        aim_y: my,
-        action,
-        slot_index,
-        item_id,
-        interact_kind
-      })
-    });
+    actionInFlight = true;
+    try {
+      await fetch("/api/action", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          fighter_id: controlledId,
+          move_x: mx,
+          move_y: my,
+          aim_x: aimX,
+          aim_y: aimY,
+          action,
+          slot_index,
+          item_id,
+          interact_kind
+        })
+      });
+    } catch (e) {
+    } finally {
+      actionInFlight = false;
+    }
   }
-}, 50);
+}, 40);
 
 async function pollState() {
   if (!replayMode) {
+    const myEpoch = pollEpoch;
     try {
       const res = await fetch("/api/state");
-      state = await res.json();
+      const nextState = await res.json();
+      if (replayMode || myEpoch !== pollEpoch) {
+        setTimeout(pollState, 45);
+        return;
+      }
+      if (nextState.match_id !== undefined && nextState.match_id !== lastMatchId) {
+        lastMatchId = nextState.match_id;
+        resetVisualEffects();
+      }
+      state = nextState;
       replayCount = state.replay_count || 0;
+      const serverHuman = state.human_id || null;
+      if (serverHuman !== controlledId) {
+        controlledId = serverHuman;
+        followControlled = !!serverHuman;
+        updateFollowBtn();
+      }
       syncScene(state);
       updateSidebar();
       renderMinimap();
@@ -1572,18 +2555,48 @@ async function pollState() {
   setTimeout(pollState, 45);
 }
 
-function animate() {
+let lastAnimTime = performance.now();
+function animate(now = performance.now()) {
   requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastAnimTime) / 1000));
+  lastAnimTime = now;
+  const dtScale = dt * 60.0;
+
+  let needCamUpdate = false;
+  if (shakeIntensity > 0.02) {
+    shakeIntensity *= Math.pow(0.84, dtScale);
+    needCamUpdate = true;
+  } else if (shakeIntensity > 0) {
+    shakeIntensity = 0;
+    needCamUpdate = true; // 震屏歸零那幀必歸位鏡頭
+  }
+  update3DParticlesAndBeams(dtScale);
   if (state && followControlled && controlledId) {
     const cf = state.fighters.find(f => f.id === controlledId);
     if (cf && cf.form !== "ELIMINATED") {
-      camTarget.x += (cf.x - camTarget.x) * 0.2;
-      camTarget.z += (cf.y - camTarget.z) * 0.2;
-      updateCamera();
+      let lookX = 0, lookY = 0;
+      if (mouseWorldPos && !replayMode) {
+        const dx = mouseWorldPos.x - cf.x;
+        const dy = mouseWorldPos.y - cf.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1.0) {
+          const shift = Math.min(3.8, d * 0.14);
+          lookX = (dx / d) * shift;
+          lookY = (dy / d) * shift;
+        }
+      }
+      const lerpPos = 1 - Math.pow(1 - 0.18, dtScale);
+      const lerpZoom = 1 - Math.pow(1 - 0.12, dtScale);
+      camTarget.x += ((cf.x + lookX) - camTarget.x) * lerpPos;
+      camTarget.z += ((cf.y + lookY) - camTarget.z) * lerpPos;
+      const desiredView = (cf.z_layer === 1 ? 30 : 22) + playerZoomOffset;
+      camViewSize += (desiredView - camViewSize) * lerpZoom;
+      needCamUpdate = true;
     }
   }
+  if (needCamUpdate) updateCamera();
   renderer.render(scene, camera);
-  renderHudOverlay();
+  renderHudOverlay(dtScale);
 }
 
 pollState();
