@@ -113,6 +113,14 @@ ARMOR_DATA: dict[str, dict[str, Any]] = json.loads(r"""{json.dumps(a_data, ensur
 
 FINISHER_DATA: dict[str, dict[str, Any]] = json.loads(r"""{json.dumps(f_data, ensure_ascii=False, indent=2)}""")
 
+ELEMENTAL_LOOT_MAP: dict[str, list[tuple[str, str]]] = {{
+    "FIRE": [("ARMOR", "fire_armor"), ("ARMOR", "flamethrower"), ("FINISHER", "blazing_strike")],
+    "WATER": [("ARMOR", "water_armor"), ("FINISHER", "tidal_surf")],
+    "ELECTRIC": [("ARMOR", "electric_armor"), ("ARMOR", "stun_baton"), ("FINISHER", "thunder_circle")],
+    "WIND": [("ARMOR", "wind_armor"), ("FINISHER", "ki_fist")],
+    "ICE": [("ARMOR", "ice_armor"), ("FINISHER", "permafrost_spin")],
+}}
+
 
 class BaseArenaBot:
     """選手只需繼承此類別並實作 decide(obs)，可選覆寫 on_init / draft_decide。"""

@@ -351,7 +351,7 @@
     cv.width = 256; cv.height = 256;
     const g = cv.getContext("2d");
 
-    if (zone === "CITY" || zone === "CONTEST") {
+    if (zone === "CITY") {
       // 明亮微縮城市地磚 + 乾淨柏油十字路 + 斑馬線 + 黃虛線
       g.fillStyle = "#DDD2BC"; // 暖淺石材人行道
       g.fillRect(0, 0, 256, 256);
@@ -386,12 +386,22 @@
         g.fillRect(i, 76, 7, 12);
         g.fillRect(i, 168, 7, 12);
       }
-      if (zone === "CONTEST") {
-        // 爭奪區中心亮橘標線
-        g.strokeStyle = "#FB923C";
-        g.lineWidth = 4;
-        g.strokeRect(98, 98, 60, 60);
+    } else if (zone === "CONTEST") {
+      // 交戰區：深灰戰術角鬥石板 + 鮮明橘紅戰區圓環與四角警示標線
+      g.fillStyle = "#525866";
+      g.fillRect(0, 0, 256, 256);
+      g.fillStyle = "#444A57";
+      for (let x = 0; x < 256; x += 32) {
+        for (let y = 0; y < 256; y += 32) {
+          if (((x + y) / 32) % 2 === 0) g.fillRect(x, y, 32, 32);
+        }
       }
+      g.strokeStyle = "#F97316";
+      g.lineWidth = 6;
+      g.beginPath(); g.arc(128, 128, 72, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = "#FB923C";
+      g.lineWidth = 4;
+      g.strokeRect(20, 20, 216, 216);
     } else if (zone === "FOREST") {
       // 山間草甸鮮明三色草地 + 暖土小徑
       g.fillStyle = "#7AB04F";
@@ -612,18 +622,37 @@
     return mesh.clone();
   }
 
-  function buildCrateOrRockModel(obs) {
+  function buildCrateOrRockModel(obs, zone = "SCRAPYARD") {
     const isWall = obs.kind === "WALL";
+    const isStonePlatform = isWall && (zone === "HIGHGROUND" || zone === "BOSS_PLAZA");
     const u = isWall ? 0.10 : 0.05; // 可破壞掩體箱直接用真 0.05m 精雕木板凹槽與斜撐！
     const vw = Math.max(8, Math.round(obs.w / u));
     const vd = Math.max(8, Math.round(obs.d / u));
     const vh = Math.max(8, Math.round(obs.h / u));
-    const key = `obs2_${obs.kind}_${vw}_${vd}_${vh}`;
+    const key = `obs2_${obs.kind}_${isStonePlatform ? zone : "DEF"}_${vw}_${vd}_${vh}`;
     if (propTemplateCache.has(key)) return propTemplateCache.get(key).clone();
 
     const vb = new VoxelMeshBuilder(u, 0.03);
     const ox = -Math.floor(vw / 2), oz = -Math.floor(vd / 2);
-    if (isWall) {
+    if (isStonePlatform) {
+      // 高地岩台 / 神殿石柱：階梯岩壁與頂部石板紋理（不再用貨櫃充數）
+      const baseCol = zone === "BOSS_PLAZA" ? 0xD6C8AC : 0x8C9BB0;
+      const topCol = zone === "BOSS_PLAZA" ? 0xEFE6D0 : 0xCBD5E1;
+      const trimCol = zone === "BOSS_PLAZA" ? 0xF59E0B : 0x64748B;
+      for (let x = 0; x < vw; x++) {
+        for (let z = 0; z < vd; z++) {
+          const edge = (x === 0 || x === vw - 1 || z === 0 || z === vd - 1);
+          const inner = (x === 1 || x === vw - 2 || z === 1 || z === vd - 2);
+          for (let y = 0; y < vh; y++) {
+            if (y === vh - 1) {
+              vb.put(ox + x, y, oz + z, (edge || inner) ? trimCol : topCol);
+            } else if (edge || inner) {
+              vb.put(ox + x, y, oz + z, ((x + z + y) % 5 === 0) ? trimCol : baseCol);
+            }
+          }
+        }
+      }
+    } else if (isWall) {
       // 貨櫃箱：真實 1 格凹凸波浪鐵皮 + 角落防撞金屬柱
       const main = vw > vd ? 0xD97736 : 0x3B82B6;
       const dark = vw > vd ? 0xA85420 : 0x29628C;
@@ -1481,15 +1510,25 @@
   }
 
   function buildMonsterRig(m) {
-    // 分節骨骼怪物（軀幹 + 頭顱 + 左右巨臂 + 左右腿獨立 pivot，支援追擊邁步與蓄力重砸前後搖！）
+    // 分節骨骼怪物（依 BOSS / 菁英 / 元素怪 / 遠程怪 / 衝鋒怪區分體型與元素體素配色）
     const isBoss = !!m.is_boss;
     const isElite = !!m.is_elite;
-    const u = isBoss ? 0.09 : (isElite ? 0.06 : 0.045);
-    const bodyCol = isBoss ? 0x6D28D9 : (isElite ? 0xDC2626 : 0xEA580C);
-    const darkCol = isBoss ? 0x3B0764 : (isElite ? 0x7F1D1D : 0x9A3412);
-    const armorCol = isBoss ? 0x312E81 : (isElite ? 0x450A0A : 0x431407);
-    const hornCol = isBoss ? "!#FACC15" : (isElite ? 0xF8FAFC : 0xFEF08A);
-    const eyeCol = isBoss ? "!#FEF08A" : "!#FACC15";
+    const elem = m.element || "NONE";
+    const mkind = m.kind || "NORMAL";
+    const u = isBoss ? 0.09 : (isElite ? 0.062 : (mkind === "CHARGER" ? 0.052 : 0.045));
+    const elemThemes = {
+      FIRE:     { body: 0xDC2626, dark: 0x7F1D1D, armor: 0x450A0A, horn: "!#FB923C", eye: "!#FEF08A" },
+      WATER:    { body: 0x0284C7, dark: 0x075985, armor: 0x0C4A6E, horn: "!#38BDF8", eye: "!#BAE6FD" },
+      ELECTRIC: { body: 0xD97706, dark: 0x78350F, armor: 0x451A03, horn: "!#FACC15", eye: "!#FEF08A" },
+      WIND:     { body: 0x059669, dark: 0x064E3B, armor: 0x022C22, horn: "!#4ADE80", eye: "!#BBF7D0" },
+      ICE:      { body: 0x0891B2, dark: 0x164E63, armor: 0x083344, horn: "!#67E8F9", eye: "!#CFFAFE" },
+    };
+    const et = elemThemes[elem];
+    const bodyCol = isBoss ? 0x6D28D9 : (et ? et.body : (isElite ? 0xDC2626 : (mkind === "RANGED" ? 0x475569 : (mkind === "CHARGER" ? 0xB45309 : 0xEA580C))));
+    const darkCol = isBoss ? 0x3B0764 : (et ? et.dark : (isElite ? 0x7F1D1D : (mkind === "RANGED" ? 0x1E293B : 0x9A3412)));
+    const armorCol = isBoss ? 0x312E81 : (et ? et.armor : (isElite ? 0x450A0A : 0x431407));
+    const hornCol = isBoss ? "!#FACC15" : (et ? et.horn : (isElite ? 0xF8FAFC : 0xFEF08A));
+    const eyeCol = isBoss ? "!#FEF08A" : (et ? et.eye : "!#FACC15");
     const matteMat = createCharacterMaterial();
 
     const grp = new THREE.Group();
@@ -2727,8 +2766,8 @@
         for (let c = 0; c < 5; c++) {
           const zone = zones[r][c];
           const tex = getZoneTexture(zone);
-          // 加厚懸崖岩塊基座（6m 深，宮格塌陷時露出厚實地層！）
-          const geo = new THREE.BoxGeometry(cell - 0.6, 6.0, cell - 0.6);
+          // 完整 100m 地塊無縫密合，加厚懸崖岩塊基座（6m 深，宮格塌陷時露出厚實地層！）
+          const geo = new THREE.BoxGeometry(cell, 6.0, cell);
           const sideMat = new THREE.MeshStandardMaterial({ color: 0x7A7294, roughness: 0.92 });
           const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.02 });
           const tile = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
@@ -2736,6 +2775,38 @@
           tile.receiveShadow = true;
           this.staticGroup.add(tile);
           this.gridTiles[r][c] = { mesh: tile, topMat };
+        }
+      }
+
+      // 區域交界自然錯落過渡小物（碎石、草叢簇、木樁跨線交錯，取代生硬矩形長條）
+      const matStone = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.90 });
+      const matGrass = new THREE.MeshStandardMaterial({ color: 0x5E9B3B, roughness: 0.92 });
+      const matWood = new THREE.MeshStandardMaterial({ color: 0x9A6B3F, roughness: 0.86 });
+      const scatterSeam = (bx, bz, horizontal, zA, zB, seedBase) => {
+        const isWet = zA === "WETLAND" || zB === "WETLAND";
+        const isForest = zA === "FOREST" || zB === "FOREST";
+        const mat = isWet ? matWood : (isForest ? matGrass : matStone);
+        for (let i = 0; i < 12; i++) {
+          const t = -44 + i * 8 + (((seedBase + i * 17) % 5) - 2);
+          const off = (((seedBase + i * 29) % 7) - 3) * 0.65;
+          const sx = 1.2 + ((seedBase + i) % 3) * 0.55;
+          const sz = 1.0 + ((seedBase + i * 3) % 3) * 0.5;
+          const sy = 0.22 + ((seedBase + i * 7) % 3) * 0.12;
+          const p = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+          p.position.set(horizontal ? bx + t : bx + off, sy * 0.5, horizontal ? bz + off : bz + t);
+          p.receiveShadow = true;
+          this.staticGroup.add(p);
+        }
+      };
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 5; c++) {
+          const z = zones[r][c];
+          if (c < 4 && zones[r][c + 1] !== z) {
+            scatterSeam((c + 1) * cell, r * cell + cell / 2, false, z, zones[r][c + 1], r * 13 + c * 7);
+          }
+          if (r < 4 && zones[r + 1][c] !== z) {
+            scatterSeam(c * cell + cell / 2, (r + 1) * cell, true, z, zones[r + 1][c], r * 19 + c * 11);
+          }
         }
       }
 
@@ -2923,7 +2994,14 @@
             let m;
             if (obs.kind === "BUILDING") m = buildBuildingModel(obs.w, obs.d, obs.h, obsIdx);
             else if (obs.kind === "TREE") m = buildTreeModel(obs.h, obsIdx);
-            else m = buildCrateOrRockModel(obs);
+            else {
+              const zones = st.grid_zones || st.zone_layout;
+              const cellSz = st.cell_size || 100;
+              const zr = Math.max(0, Math.min(4, Math.floor(obs.y / cellSz)));
+              const zc = Math.max(0, Math.min(4, Math.floor(obs.x / cellSz)));
+              const obsZone = zones ? zones[zr][zc] : "SCRAPYARD";
+              m = buildCrateOrRockModel(obs, obsZone);
+            }
             m.position.set(obs.x, 0, obs.y);
             this.dynamicGroup.add(m);
             this.obstacleMeshes.set(obs.id, m);
@@ -3150,9 +3228,33 @@
         const mSwing = mMoved > 0.01 ? Math.sin(ud.stepPhase) * 0.65 : 0;
         const stomp = mMoved > 0.01 ? Math.abs(Math.sin(ud.stepPhase)) * (m.is_boss ? 0.24 : 0.14) : Math.sin(st.tick * 0.12) * 0.04;
 
-        rig.position.set(m.x, 0, m.y);
-        if (m.facing_x !== undefined && m.facing_y !== undefined) {
-          rig.rotation.y = Math.atan2(m.facing_x, m.facing_y) + Math.PI;
+        const spawnT = m.spawn_anim_ticks || 0;
+        if (spawnT > 0) {
+          const sp = 1.0 - Math.min(1.0, spawnT / 20);
+          const sc = 0.15 + 0.85 * sp;
+          rig.scale.set(sc, sc, sc);
+          rig.position.set(m.x, -1.2 * (1.0 - sp), m.y);
+          rig.rotation.y = (sp * Math.PI * 2.5);
+        } else {
+          rig.scale.set(1, 1, 1);
+          rig.position.set(m.x, 0, m.y);
+          if (m.facing_x !== undefined && m.facing_y !== undefined) {
+            rig.rotation.y = Math.atan2(m.facing_x, m.facing_y) + Math.PI;
+          }
+        }
+        const mSts = m.statuses || [];
+        if (mSts.includes("FREEZE")) {
+          ud.matteMat.emissive.setHex(0x22D3EE);
+          ud.matteMat.emissiveIntensity = 0.45;
+        } else if (mSts.includes("BURN")) {
+          ud.matteMat.emissive.setHex(0xF97316);
+          ud.matteMat.emissiveIntensity = 0.38;
+        } else if (mSts.includes("PARALYZE")) {
+          ud.matteMat.emissive.setHex(0xFACC15);
+          ud.matteMat.emissiveIntensity = 0.40;
+        } else {
+          ud.matteMat.emissive.setHex(0x000000);
+          ud.matteMat.emissiveIntensity = 0.0;
         }
         ud.bodyTilt.position.y = stomp;
         ud.leftLegPivot.rotation.x = mSwing;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import random
+import zlib
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -466,9 +467,10 @@ class GameSimulation:
 
     def _vision_radius(self, f: Fighter) -> float:
         p = POWER_POOL[f.driver.equipped_power]
-        base = AIR_VISION if f.z_layer == ZLayer.AIR else BASE_VISION
+        base = AIR_VISION if (f.z_layer == ZLayer.AIR or f.standing_elev >= 3.0) else BASE_VISION
+        high_bonus = 4.0 if f.standing_elev >= 3.5 else 0.0
         armor_vis = max((ARMOR_POOL[aid].vision_bonus for aid in f.driver.equipped_armors if aid in ARMOR_POOL), default=0.0)
-        return base + p.vision_bonus + armor_vis
+        return base + high_bonus + p.vision_bonus + armor_vis
 
     def _directional_vision(self, viewer: Fighter, dx: float, dy: float, base_vr: float) -> float:
         """身前 180° 滿視野，背後視野依朝向平滑縮小至 REAR_VISION_RATIO (55%)。"""
@@ -529,12 +531,14 @@ class GameSimulation:
                     best = obs.elev_h
         return best
 
-    def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0) -> bool:
+    def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0, mobility_kind: str = "FLY") -> bool:
         for obs in self.arena.obstacles:
             if abs(px - obs.x) <= obs.width * 0.5 + 0.7 and abs(py - obs.y) <= obs.height * 0.5 + 0.7:
-                # 跳躍/飛行（Z=AIR）可飛越並登上所有可站立的建築屋頂、高牆與掩體（樹木除外）
                 if z_layer == ZLayer.AIR:
                     if obs.kind == "TREE":
+                        return True
+                    # 普通跳躍僅能越過/登上相對高度 <= 4.2m 的平台；高樓須靠飛行或階梯分層跳躍
+                    if mobility_kind == "JUMP" and obs.elev_h > standing_elev + 4.2:
                         return True
                     continue
                 if ignore_low and not obs.is_high:
@@ -566,12 +570,12 @@ class GameSimulation:
             cand_y = max(2.0, min(MAP_SIZE - 2.0, f.y + sy))
             if slide:
                 moved_any = False
-                if not self._is_blocked(cand_x, f.y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev):
+                if not self._is_blocked(cand_x, f.y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
                     f.x = cand_x
                     moved_any = True
                 else:
                     hit_wall = True
-                if not self._is_blocked(f.x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev):
+                if not self._is_blocked(f.x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
                     f.y = cand_y
                     moved_any = True
                 else:
@@ -579,18 +583,21 @@ class GameSimulation:
                 if not moved_any:
                     break
             else:
-                if self._is_blocked(cand_x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev):
+                if self._is_blocked(cand_x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
                     hit_wall = True
                     break
                 f.x = cand_x
                 f.y = cand_y
-        # 若原本站在高處屋頂，但已走出屋頂邊緣且無滯空倒數，平滑落回地面
+        # 若原本站在高處屋頂，但已走出屋頂邊緣且無滯空倒數，進入短暫平順落體弧度
         if f.standing_elev > 0.0:
             new_elev = self._surface_elevation_at(f.x, f.y)
             if new_elev <= 0.1:
                 f.standing_elev = 0.0
                 if f.z_air_timer <= 0:
-                    f.z_layer = ZLayer.GROUND
+                    f.z_layer = ZLayer.AIR
+                    f.z_air_timer = 8
+                    f.z_air_max = 8
+                    f.z_mobility_kind = "JUMP"
             else:
                 f.standing_elev = new_elev
         return hit_wall
@@ -798,12 +805,16 @@ class GameSimulation:
             if dx * dx + dy * dy <= vis_r2:
                 visible_monsters.append({
                     "id": m.id,
+                    "kind": m.kind,
+                    "element": m.element.value,
                     "is_boss": m.is_boss,
                     "is_elite": m.is_elite,
                     "x": round(m.x, 2),
                     "y": round(m.y, 2),
                     "hp": round(m.hp, 1),
                     "max_hp": m.max_hp,
+                    "spawning": m.spawn_anim_ticks > 0,
+                    "statuses": [s.value for s in m.statuses.keys()],
                 })
 
         visible_drops = [
@@ -1222,13 +1233,19 @@ class GameSimulation:
         if atype == ActionType.DETRANSFORM:
             if f.form == FormState.TRANSFORMED and f.detransform_cd == 0:
                 f.form = FormState.HUMAN
-                f.z_layer = ZLayer.GROUND
                 f.z_air_timer = 0
                 f.driver.special_form_active = False
                 f.detransform_cd = 16
-                if self._is_blocked(f.x, f.y, ZLayer.GROUND):
-                    f.x, f.y = self._find_safe_spawn(f.x, f.y)
-                self._emit_vfx({"kind": "REVERT_BURST", "x": f.x, "y": f.y, "z": 0, "r": 2.4, "color": "#facc15", "ttl": 10, "max_ttl": 10})
+                roof_h = self._surface_elevation_at(f.x, f.y)
+                if roof_h > 0.1 and (f.standing_elev >= roof_h - 0.5 or f.z_layer == ZLayer.AIR):
+                    f.standing_elev = roof_h
+                    f.z_layer = ZLayer.AIR
+                else:
+                    f.standing_elev = 0.0
+                    f.z_layer = ZLayer.GROUND
+                    if self._is_blocked(f.x, f.y, ZLayer.GROUND):
+                        f.x, f.y = self._find_safe_spawn(f.x, f.y)
+                self._emit_vfx({"kind": "REVERT_BURST", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.4, "color": "#facc15", "ttl": 10, "max_ttl": 10})
                 self.add_event("DETRANSFORM", f"{f.name} 主動解除變身（加速回能）", f.x, f.y, "#facc15")
             return
 
@@ -1541,9 +1558,12 @@ class GameSimulation:
         if "finisher_sword" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(70 * cd_scale)
+            ox, oy = f.x, f.y
+            self._displace_fighter(f, f.facing_x * 2.8, f.facing_y * 2.8, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 8, "max_ttl": 8})
             tx, ty = f.x + f.facing_x * 3.5, f.y + f.facing_y * 3.5
-            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "r": 4.8, "element": "WIND", "label": "⚔ 必殺劍斬!", "ttl": 12, "max_ttl": 12})
-            self._aoe_hit(f, tx, ty, 4.5, 24.0, Element.WIND, push_force=3.5, is_3d=False)
+            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "r": 5.2, "element": "WIND", "label": "⚔ 必殺劍斬!", "ttl": 12, "max_ttl": 12})
+            self._aoe_hit(f, tx, ty, 5.0, 26.0, Element.WIND, push_force=4.0, is_3d=False, ignores_defense=True)
             return
         if "reaper_scythe" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
@@ -1560,12 +1580,12 @@ class GameSimulation:
         if "triple_cannon" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(95 * cd_scale)
-            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.0, "element": "FIRE", "color": "#f97316", "label": "🔥 三連齊射!", "ttl": 10, "max_ttl": 10})
-            for offset in (-0.18, 0.0, 0.18):
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.4, "element": "FIRE", "color": "#f97316", "label": "🔥 三連齊射!", "ttl": 10, "max_ttl": 10})
+            for offset in (-0.22, 0.0, 0.22):
                 ca, sa = math.cos(offset), math.sin(offset)
                 vx = f.facing_x * ca - f.facing_y * sa
                 vy = f.facing_x * sa + f.facing_y * ca
-                self._spawn_projectile(f, 18.0 * self._effective_power_mult(f), Element.FIRE, True, push=3.5, dir_override=(vx, vy))
+                self._spawn_projectile(f, 18.0 * self._effective_power_mult(f), Element.FIRE, True, push=3.5, radius=0.85, speed=2.3, max_range=24.0, style="CANNON", dir_override=(vx, vy))
             return
         if "creation_gauntlet" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
@@ -1615,6 +1635,8 @@ class GameSimulation:
         elif extra_elem == Element.NONE and armor_elems:
             extra_elem = armor_elems[self.tick % len(armor_elems)]
 
+        high_range_mult = 1.15 if f.standing_elev >= 3.5 else 1.0
+
         if mode == AttackMode.POWER:
             f.attack_cd = max(4, int(10 * cd_scale))
             dmg = p_def.special_attack_damage * p_def.atk_mult * power_mult * crit_mult
@@ -1623,11 +1645,11 @@ class GameSimulation:
                 f.attack_anim_ticks = 11
                 f.attack_anim_max = 11
                 f.attack_anim_style = "SHOOT"
-                f.attack_anim_range = p_def.special_attack_range
+                f.attack_anim_range = p_def.special_attack_range * high_range_mult
                 self._spawn_projectile(
                     f, dmg, elem, p_def.special_attack_3d,
                     push=2.0 * p_def.push_mult,
-                    max_range=p_def.special_attack_range,
+                    max_range=p_def.special_attack_range * high_range_mult,
                     speed=1.7,
                     style="SHOOT",
                 )
@@ -2358,9 +2380,14 @@ class GameSimulation:
             dy = target.y - cy
             if dx * dx + dy * dy > r2:
                 continue
-            # Z 軸高空規避平面/近身攻擊
-            if target.z_layer == ZLayer.AIR and not is_3d and (not attacker or attacker.z_layer == ZLayer.GROUND):
-                continue
+            # Z 軸高空／高地高度差：非 3D 平面攻擊不能跨層或跨 2.5m 高度差命中
+            if not is_3d:
+                if target.z_layer == ZLayer.AIR and (not attacker or attacker.z_layer == ZLayer.GROUND):
+                    continue
+                if attacker and abs(attacker.standing_elev - target.standing_elev) > 2.5:
+                    continue
+                if attacker and attacker.z_layer == ZLayer.AIR and target.z_layer == ZLayer.GROUND:
+                    continue
             if pull_z_down and target.z_layer == ZLayer.AIR:
                 target.z_layer = ZLayer.GROUND
                 target.z_air_timer = 0
@@ -2384,15 +2411,13 @@ class GameSimulation:
                 else:
                     self._apply_status(target, status, status_dur)
 
-        # 3. 命中怪物
+        # 3. 命中怪物（含元素反應、異常狀態與擊退）
         mr2 = (radius + 1.0) ** 2
         for m in self.arena.monsters:
             if m.hp <= 0:
                 continue
             if (m.x - cx) ** 2 + (m.y - cy) ** 2 <= mr2:
-                m.hp -= dmg
-                if m.hp <= 0:
-                    self._on_monster_killed(m, attacker)
+                self._damage_monster(m, dmg, attacker, element, push_force=eff_push, src_x=cx, src_y=cy)
 
     def _trigger_element_on_area(self, cx: float, cy: float, radius: float, element: Element) -> None:
         if element == Element.FIRE:
@@ -2598,7 +2623,9 @@ class GameSimulation:
             attacker.damage_dealt += final_dmg
             attacker.hits_landed += 1
 
-        # 元素附帶異常
+        # 元素附帶異常與地形反應（限由角色/怪物發動的攻擊，避免蒸發環境傷害遞迴）
+        if attacker is not None and element != Element.NONE:
+            self._trigger_element_on_area(target.x, target.y, 2.0, element)
         if element == Element.FIRE:
             self._apply_status(target, StatusType.BURN, 60)
         elif element == Element.WATER:
@@ -2609,8 +2636,9 @@ class GameSimulation:
         elif element == Element.ICE:
             self._apply_status(target, StatusType.FREEZE, 28)
 
-        # 電路被動：所有攻擊附帶微弱感電
+        # 電路被動：所有攻擊附帶微弱感電（並導通目標腳下水窪/電線）
         if attacker and attacker.driver.equipped_power == "circuit":
+            self._trigger_element_on_area(target.x, target.y, 2.0, Element.ELECTRIC)
             if StatusType.WET in target.statuses:
                 self._apply_status(target, StatusType.PARALYZE, 26, attacker=attacker)
                 self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.4, "ttl": 12, "max_ttl": 12})
@@ -2647,7 +2675,14 @@ class GameSimulation:
     def _force_revert_to_human(self, f: Fighter, reason: str) -> None:
         f.form = FormState.HUMAN
         f.energy = 0.0
-        f.z_layer = ZLayer.GROUND
+        f.z_air_timer = 0
+        roof_h = self._surface_elevation_at(f.x, f.y)
+        if roof_h > 0.1 and (f.standing_elev >= roof_h - 0.5 or f.z_layer == ZLayer.AIR):
+            f.standing_elev = roof_h
+            f.z_layer = ZLayer.AIR
+        else:
+            f.standing_elev = 0.0
+            f.z_layer = ZLayer.GROUND
         f.driver.special_form_active = False
         f.pending_finisher_id = None
         f.pending_finisher_ticks = 0
@@ -2696,11 +2731,17 @@ class GameSimulation:
                 continue
             p.ttl_ticks -= 1
             if p.ttl_ticks <= 0:
+                if p.element != Element.NONE:
+                    self._trigger_element_on_area(p.x, p.y, max(1.8, p.radius + 1.0), p.element)
                 continue
             p.x += p.vx
             p.y += p.vy
             if not (0.0 <= p.x <= MAP_SIZE and 0.0 <= p.y <= MAP_SIZE):
                 continue
+
+            # 飛行道具沿途與地形／場地裝置元素互動（如噴火槍點燃草地、火球引爆汽車、冰彈凍水、電彈導通電線/水窪、擊破消防栓）
+            if p.element != Element.NONE or p.z_layer == ZLayer.GROUND:
+                self._trigger_element_on_area(p.x, p.y, max(1.5, p.radius + 0.7), p.element)
 
             # 掩體阻擋判定（若為可破壞掩體則扣血）
             hit_obs = False
@@ -2715,6 +2756,8 @@ class GameSimulation:
                                 self.add_event("DESTRUCT", "可破壞掩體遭擊碎！", obs.x, obs.y, "#cbd5e1")
                         break
             if hit_obs:
+                if p.element != Element.NONE:
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
                 continue
 
             hit_target = False
@@ -2740,20 +2783,24 @@ class GameSimulation:
                     break
 
             if hit_target:
+                if p.element != Element.NONE:
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
                 continue
 
             for m in self.arena.monsters:
                 mr = p.radius + 1.2
                 if m.hp > 0 and (m.x - p.x) ** 2 + (m.y - p.y) ** 2 <= mr * mr:
-                    m.hp -= p.damage
-                    if m.hp <= 0:
-                        owner = self.fighter_by_id.get(p.owner_id)
-                        self._on_monster_killed(m, owner)
+                    owner = self.fighter_by_id.get(p.owner_id)
+                    self._damage_monster(m, p.damage, owner, p.element, push_force=p.push_force, src_x=p.x, src_y=p.y)
                     hit_target = True
                     break
 
-            if not hit_target:
-                alive_projs.append(p)
+            if hit_target:
+                if p.element != Element.NONE:
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
+                continue
+
+            alive_projs.append(p)
 
         self.projectiles = alive_projs
 
@@ -2777,12 +2824,73 @@ class GameSimulation:
                     self._displace_fighter(a, -nx * overlap, -ny * overlap, slide=True)
                     self._displace_fighter(b, nx * overlap, ny * overlap, slide=True)
 
+    def _damage_monster(
+        self,
+        m: Monster,
+        raw_dmg: float,
+        attacker: Fighter | None,
+        element: Element = Element.NONE,
+        push_force: float = 0.0,
+        src_x: float = 0.0,
+        src_y: float = 0.0,
+    ) -> None:
+        if m.hp <= 0 or m.spawn_anim_ticks > 8:
+            return
+        dmg = raw_dmg
+        if StatusType.FREEZE in m.statuses and dmg > 1.0:
+            del m.statuses[StatusType.FREEZE]
+            dmg *= 1.45
+            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "SHATTER", "x": m.x, "y": m.y, "z": 0, "r": 2.4, "ttl": 14, "max_ttl": 14})
+        if StatusType.BURN in m.statuses:
+            dmg *= 1.15
+
+        if element == Element.FIRE:
+            m.statuses[StatusType.BURN] = max(m.statuses.get(StatusType.BURN, 0), 70)
+        elif element == Element.WATER:
+            m.statuses[StatusType.WET] = max(m.statuses.get(StatusType.WET, 0), 70)
+        elif element == Element.ELECTRIC:
+            if StatusType.WET in m.statuses:
+                m.statuses[StatusType.PARALYZE] = max(m.statuses.get(StatusType.PARALYZE, 0), 32)
+                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": m.x, "y": m.y, "z": 0, "r": 2.4, "ttl": 12, "max_ttl": 12})
+            else:
+                m.statuses[StatusType.PARALYZE] = max(m.statuses.get(StatusType.PARALYZE, 0), 12)
+        elif element == Element.ICE:
+            m.statuses[StatusType.FREEZE] = max(m.statuses.get(StatusType.FREEZE, 0), 26)
+
+        if attacker is not None:
+            m.last_attacker_id = attacker.id
+            m.aggro_ticks = 100  # 受擊反擊仇恨 5 秒（防遠程無傷風箏）
+
+        eff_push = push_force * (0.25 if m.is_boss else (0.45 if m.is_elite else 0.8))
+        if abs(eff_push) > 0.25 and not (StatusType.FREEZE in m.statuses):
+            dx = m.x - src_x
+            dy = m.y - src_y
+            dist = math.hypot(dx, dy)
+            if dist > 1e-4:
+                nx = max(3.0, min(MAP_SIZE - 3.0, m.x + (dx / dist) * min(3.0, eff_push)))
+                ny = max(3.0, min(MAP_SIZE - 3.0, m.y + (dy / dist) * min(3.0, eff_push)))
+                if not self._is_blocked(nx, ny, ZLayer.GROUND):
+                    m.x, m.y = nx, ny
+
+        m.hp -= dmg
+        if m.hp <= 0:
+            self._on_monster_killed(m, attacker)
+
     def _on_monster_killed(self, m: Monster, killer: Fighter | None) -> None:
-        # 怪物只掉落資源與 Armor / Finisher（不掉落 Power）
+        # 怪物只掉落資源與 Armor / Finisher（不掉落 Power）；元素怪必有機率掉落對應元素道具
         if killer:
             killer.coins += m.reward_coins
             if killer.driver.equipped_power == "engine_core" and killer.driver.special_form_active:
                 killer.energy = min(killer.max_energy, killer.energy + 12.0)
+
+        elem_loot_map = {
+            Element.FIRE: [("ARMOR", "fire_armor"), ("ARMOR", "flamethrower"), ("FINISHER", "blazing_strike")],
+            Element.WATER: [("ARMOR", "water_armor"), ("FINISHER", "tidal_surf")],
+            Element.ELECTRIC: [("ARMOR", "electric_armor"), ("ARMOR", "stun_baton"), ("FINISHER", "thunder_circle")],
+            Element.WIND: [("ARMOR", "wind_armor"), ("FINISHER", "ki_fist")],
+            Element.ICE: [("ARMOR", "ice_armor"), ("FINISHER", "permafrost_spin")],
+        }
+
         if m.is_boss:
             high_a = self.rng.choice(HIGH_TIER_ARMORS)
             high_f = self.rng.choice(HIGH_TIER_FINISHERS)
@@ -2792,8 +2900,10 @@ class GameSimulation:
             self.add_event("BOSS_KILL", "中央 Boss 遭擊破，掉落最終強化器與高階裝備！", m.x, m.y, "#a855f7")
         elif m.is_elite:
             m.respawn_ticks = 2400 if self.schedule_mode == "STANDARD" else 1200
-            # 菁英怪 75% 掉落 1 件 T2 進階武裝或必殺（收斂裝備取得率，讓經濟與抽獎有價值）
-            if self.rng.random() < 0.75:
+            if m.element in elem_loot_map and self.rng.random() < 0.85:
+                dk, did = self.rng.choice(elem_loot_map[m.element])
+                self.loot_drops.append(LootDrop(self._next_id("drop"), dk, did, m.x, m.y))
+            elif self.rng.random() < 0.75:
                 if self.rng.random() < 0.6:
                     t2_armors = [aid for aid, a in ARMOR_POOL.items() if a.tier == 2]
                     aid = self.rng.choice(t2_armors)
@@ -2801,11 +2911,13 @@ class GameSimulation:
                 else:
                     fid = self.rng.choice(get_drawable_finishers(include_high=False))
                     self.loot_drops.append(LootDrop(self._next_id("drop"), "FINISHER", fid, m.x, m.y))
-            self.add_event("ELITE_KILL", f"區域菁英怪遭擊破！（+{m.reward_coins} 金幣）", m.x, m.y, "#f59e0b")
+            self.add_event("ELITE_KILL", f"區域元素菁英怪遭擊破！（+{m.reward_coins} 金幣）", m.x, m.y, "#f59e0b")
         else:
             m.respawn_ticks = 1800 if self.schedule_mode == "STANDARD" else 500
-            # 普通小怪以金幣資源為主，僅 20% 機率額外掉落 1 件 T1 基礎武裝/必殺
-            if self.rng.random() < 0.20:
+            if m.element in elem_loot_map and self.rng.random() < 0.50:
+                dk, did = self.rng.choice(elem_loot_map[m.element])
+                self.loot_drops.append(LootDrop(self._next_id("drop"), dk, did, m.x, m.y))
+            elif self.rng.random() < 0.25:
                 if self.rng.random() < 0.65:
                     t1_armors = [aid for aid, a in ARMOR_POOL.items() if a.tier == 1]
                     aid = self.rng.choice(t1_armors)
@@ -2814,38 +2926,90 @@ class GameSimulation:
                     fid = self.rng.choice(get_drawable_finishers(include_high=False))
                     self.loot_drops.append(LootDrop(self._next_id("drop"), "FINISHER", fid, m.x, m.y))
 
+    def _move_monster_step(self, m: Monster, dx: float, dy: float, spd: float) -> None:
+        for ang in (0.0, 0.7, -0.7):
+            ca, sa = math.cos(ang), math.sin(ang)
+            rx = dx * ca - dy * sa
+            ry = dx * sa + dy * ca
+            nx = max(3.0, min(MAP_SIZE - 3.0, m.x + rx * spd))
+            ny = max(3.0, min(MAP_SIZE - 3.0, m.y + ry * spd))
+            if not self._is_blocked(nx, ny, ZLayer.GROUND):
+                m.x, m.y = nx, ny
+                return
+
     def _update_monsters(self) -> None:
         for m in self.arena.monsters:
             if m.hp <= 0:
                 if not m.is_boss and m.respawn_ticks > 0:
                     m.respawn_ticks -= 1
+                    if m.respawn_ticks == 25:
+                        self._emit_vfx({
+                            "kind": "WARNING_RING", "x": m.home_x, "y": m.home_y, "z": 0,
+                            "r": 2.4 if m.is_elite else 1.6, "color": "#38bdf8", "ttl": 25, "max_ttl": 25,
+                        })
                     if m.respawn_ticks == 0:
                         m.hp = m.max_hp
                         m.x, m.y = m.home_x, m.home_y
+                        m.statuses.clear()
+                        m.last_attacker_id = None
+                        m.aggro_ticks = 0
+                        m.spawn_anim_ticks = 20
                         m.ai_state = "PATROL"
+                        self._emit_vfx({
+                            "kind": "TRANSFORM_BURST", "x": m.x, "y": m.y, "z": 0,
+                            "r": 3.4 if m.is_elite else 2.4, "color": "#38bdf8", "ttl": 16, "max_ttl": 16,
+                        })
                 continue
 
+            if m.spawn_anim_ticks > 0:
+                m.spawn_anim_ticks -= 1
             if m.attack_cd > 0:
                 m.attack_cd -= 1
             if m.skill_cd > 0:
                 m.skill_cd -= 1
             if m.attack_anim_ticks > 0:
                 m.attack_anim_ticks -= 1
+            if m.aggro_ticks > 0:
+                m.aggro_ticks -= 1
+
+            # 怪物元素異常結算（燃燒持續扣血、麻痺/凍結定身）
+            expired_s = []
+            for st_k, st_t in m.statuses.items():
+                if st_t <= 1:
+                    expired_s.append(st_k)
+                else:
+                    m.statuses[st_k] = st_t - 1
+            for st_k in expired_s:
+                del m.statuses[st_k]
+            if StatusType.BURN in m.statuses and self.tick % 10 == 0:
+                m.hp -= 2.2
+                if m.hp <= 0:
+                    self._on_monster_killed(m, self.fighter_by_id.get(m.last_attacker_id or ""))
+                    continue
+            if StatusType.PARALYZE in m.statuses or StatusType.FREEZE in m.statuses:
+                continue
 
             # 確保出生點座標已初始化
             if m.home_x == 0.0 and m.home_y == 0.0:
                 m.home_x, m.home_y = m.x, m.y
 
-            aggro_r = 26.0 if m.is_boss else (18.0 if m.is_elite else 12.0)
-            leash_r = 34.0 if m.is_boss else (26.0 if m.is_elite else 18.0)
-            atk_r = 4.2 if m.is_boss else (3.0 if m.is_elite else 2.4)
-            move_spd = 0.24 if m.is_boss else (0.28 if m.is_elite else 0.20)
+            aggro_r = 28.0 if m.is_boss else (20.0 if m.is_elite else 14.0)
+            leash_r = 40.0 if m.is_boss else (32.0 if m.is_elite else 24.0)
+            atk_r = 4.2 if m.is_boss else (3.0 if m.is_elite else (16.5 if m.kind == "RANGED" else 2.6))
+            move_spd = 0.26 if m.is_boss else (0.30 if m.is_elite else (0.26 if m.kind == "CHARGER" else 0.22))
 
-            # 1. 尋找警戒範圍內最近存活且非隱身的參戰者
+            # 1. 尋找目標：優先鎖定剛攻擊自己的仇恨來源（防遠程風箏），否則索敵警戒範圍內最近敵人
             target: Fighter | None = None
             best_d = aggro_r
             home_dist = math.hypot(m.x - m.home_x, m.y - m.home_y)
-            if home_dist < leash_r:
+            if m.aggro_ticks > 0 and m.last_attacker_id and home_dist < leash_r * 1.4:
+                cand = self.fighter_by_id.get(m.last_attacker_id)
+                if cand and cand.form != FormState.ELIMINATED and not self._is_stealthed(cand):
+                    cd = math.hypot(cand.x - m.x, cand.y - m.y)
+                    if cd <= leash_r * 1.5:
+                        target = cand
+                        best_d = cd
+            if target is None and home_dist < leash_r:
                 for f in self.fighters:
                     if f.form == FormState.ELIMINATED or self._is_stealthed(f):
                         continue
@@ -2860,31 +3024,63 @@ class GameSimulation:
                     m.ai_state = "RETURN"
                     dx, dy = (m.home_x - m.x) / home_dist, (m.home_y - m.y) / home_dist
                     m.facing_x, m.facing_y = dx, dy
-                    nx, ny = m.x + dx * move_spd, m.y + dy * move_spd
-                    if not self._is_blocked(nx, ny, ZLayer.GROUND):
-                        m.x, m.y = nx, ny
-                    # 脫戰緩慢回血
+                    self._move_monster_step(m, dx, dy, move_spd)
                     if self.tick % 20 == 0 and m.hp < m.max_hp:
                         m.hp = min(m.max_hp, m.hp + (4.0 if m.is_boss else 2.0))
                 else:
                     m.ai_state = "PATROL"
-                    # 溫和繞出生點巡邏
-                    ang = (self.tick * 0.02) + (hash(m.id) % 100) * 0.1
+                    seed_off = (zlib.crc32(m.id.encode()) % 100) * 0.1
+                    ang = (self.tick * 0.02) + seed_off
                     tx = m.home_x + math.cos(ang) * 5.0
                     ty = m.home_y + math.sin(ang) * 5.0
                     pd = math.hypot(tx - m.x, ty - m.y)
                     if pd > 0.4:
                         dx, dy = (tx - m.x) / pd, (ty - m.y) / pd
                         m.facing_x, m.facing_y = dx, dy
-                        nx, ny = m.x + dx * (move_spd * 0.45), m.y + dy * (move_spd * 0.45)
-                        if not self._is_blocked(nx, ny, ZLayer.GROUND):
-                            m.x, m.y = nx, ny
+                        self._move_monster_step(m, dx, dy, move_spd * 0.45)
                 continue
 
             # 有仇恨目標 → 轉向目標
             dx = (target.x - m.x) / max(1e-4, best_d)
             dy = (target.y - m.y) / max(1e-4, best_d)
             m.facing_x, m.facing_y = dx, dy
+
+            # 遠程砲手怪 / 元素怪遠距離反擊（防無傷拉打風箏）
+            if not m.is_boss and not m.is_elite and m.kind in ("RANGED", "ELEMENTAL") and m.skill_cd <= 0 and 4.5 <= best_d <= 18.0:
+                m.ai_state = "ATTACK"
+                m.skill_cd = 45 if m.kind == "RANGED" else 65
+                m.attack_anim_ticks = 12
+                m.attack_anim_max = 12
+                self.projectiles.append(
+                    Projectile(
+                        id=self._next_id("proj"),
+                        owner_id=m.id,
+                        x=m.x + dx * 1.2,
+                        y=m.y + dy * 1.2,
+                        z_layer=target.z_layer,
+                        vx=dx * 1.35,
+                        vy=dy * 1.35,
+                        is_3d=True,
+                        damage=m.atk * 0.9,
+                        element=m.element,
+                        ttl_ticks=15,
+                        radius=0.65,
+                        push_force=1.6,
+                        style="SHOOT",
+                    )
+                )
+                continue
+
+            # 衝鋒怪 / 菁英怪被風箏時發動突進貼臉
+            if not m.is_boss and (m.kind == "CHARGER" or m.is_elite) and m.skill_cd <= 0 and 5.5 <= best_d <= 14.0:
+                m.ai_state = "ATTACK"
+                m.skill_cd = 65
+                m.attack_anim_ticks = 12
+                m.attack_anim_max = 12
+                ox, oy = m.x, m.y
+                self._move_monster_step(m, dx, dy, min(5.5, best_d - 1.5))
+                self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": m.x, "ty": m.y, "z": 0, "ttl": 8, "max_ttl": 8})
+                continue
 
             # BOSS 與菁英怪專屬範圍技能（含明顯蓄力前搖 + 紅圈預警 + 高威脅爆發！）
             if m.is_boss and m.skill_cd <= 0 and best_d <= 22.0:
@@ -2956,11 +3152,7 @@ class GameSimulation:
                     self._apply_damage(target, m.atk, None, Element.NONE, push_force=3.2 if m.is_boss else 1.8, src_x=m.x, src_y=m.y)
             elif best_d > atk_r * 0.85:
                 m.ai_state = "CHASE"
-                nx, ny = m.x + dx * move_spd, m.y + dy * move_spd
-                if not self._is_blocked(nx, m.y, ZLayer.GROUND):
-                    m.x = nx
-                if not self._is_blocked(m.x, ny, ZLayer.GROUND):
-                    m.y = ny
+                self._move_monster_step(m, dx, dy, move_spd)
 
     def _handle_interact(self, f: Fighter, act: BotAction) -> None:
         kind = act.interact_kind
@@ -3228,8 +3420,9 @@ class GameSimulation:
             boss_coins = 180 if self.schedule_mode == "STANDARD" else 80
             boss_hp = 360.0 if self.schedule_mode == "STANDARD" else 180.0
             self.arena.monsters.append(
-                Monster(id="boss_center", is_boss=True, x=cx, y=cy, hp=boss_hp, max_hp=boss_hp, atk=22.0, reward_coins=boss_coins, home_x=cx, home_y=cy)
+                Monster(id="boss_center", is_boss=True, kind="BOSS", element=Element.ELECTRIC, x=cx, y=cy, hp=boss_hp, max_hp=boss_hp, atk=22.0, reward_coins=boss_coins, home_x=cx, home_y=cy, spawn_anim_ticks=24)
             )
+            self._emit_vfx({"kind": "TRANSFORM_BURST", "x": cx, "y": cy, "z": 0, "r": 5.5, "color": "#a855f7", "ttl": 20, "max_ttl": 20})
             self.add_event("BOSS_SPAWN", "中央廣場 Boss 現身！（整局僅刷一次）", cx, cy, "#a855f7")
 
         if self.tick >= self.next_airdrop_tick:
@@ -3528,10 +3721,12 @@ class GameSimulation:
             ],
             "monsters": [
                 {
-                    "id": m.id, "is_boss": m.is_boss, "is_elite": m.is_elite,
+                    "id": m.id, "kind": m.kind, "element": m.element.value, "is_boss": m.is_boss, "is_elite": m.is_elite,
                     "x": round(m.x, 2), "y": round(m.y, 2), "hp": round(m.hp, 1), "max_hp": m.max_hp,
                     "facing_x": round(m.facing_x, 2), "facing_y": round(m.facing_y, 2),
-                    "attack_anim_ticks": m.attack_anim_ticks, "attack_anim_max": m.attack_anim_max, "ai_state": m.ai_state,
+                    "attack_anim_ticks": m.attack_anim_ticks, "attack_anim_max": m.attack_anim_max,
+                    "spawn_anim_ticks": m.spawn_anim_ticks, "statuses": [s.value for s in m.statuses.keys()],
+                    "ai_state": m.ai_state,
                 }
                 for m in self.arena.monsters
                 if m.hp > 0 and (viewer is None or self._is_point_visible_to(viewer, m.x, m.y, check_los=True, vis_r=vis_r, xray_r=xray_r))

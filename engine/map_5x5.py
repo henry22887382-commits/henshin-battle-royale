@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from engine.models import Device, Monster, Obstacle, TerrainPatch, VendingMachine
+from engine.models import Device, Element, Monster, Obstacle, TerrainPatch, VendingMachine
 
 GRID_N = 5
 CELL_SIZE = 100.0
@@ -113,12 +113,14 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
             cx, cy = arena.cell_center(r, c)
 
             if zone == "FOREST":
-                # 森林區：草叢埋伏帶 + 外圍林木群 + 小徑交匯處對稱掩體箱
-                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "GRASS", cx - 22.0, cy - 18.0, 16.0))
+                # 森林區：大面積雙層草叢埋伏帶 + 林木群 + 戰術木箱
+                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "GRASS", cx - 20.0, cy - 16.0, 20.0))
                 ter_idx += 1
-                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "GRASS", cx + 20.0, cy + 16.0, 15.0))
+                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "GRASS", cx + 18.0, cy + 14.0, 19.0))
                 ter_idx += 1
-                for tx, ty in [(-28.0, 22.0), (26.0, -24.0), (-24.0, -28.0)]:
+                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "GRASS", cx + 4.0, cy - 22.0, 14.0))
+                ter_idx += 1
+                for tx, ty in [(-28.0, 22.0), (26.0, -24.0), (-24.0, -28.0), (28.0, 24.0)]:
                     arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + tx, cy + ty, 5.5, 5.5, is_high=True, destructible=False, kind="TREE", elev_h=7.5))
                     obs_idx += 1
                 for bx, by in [(-8.0, 8.0), (8.0, -8.0)]:
@@ -126,10 +128,14 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                     obs_idx += 1
 
             elif zone == "WETLAND":
-                # 濕地區：中央湖泊 + 棧道交匯處雙側對稱防禦木箱 + 消防栓
-                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "WATER", cx, cy, 22.0))
+                # 濕地區：大型湖泊 + 副水池 + 雙消防栓（電/冰元素連鎖高發區）
+                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "WATER", cx, cy, 26.0))
+                ter_idx += 1
+                arena.terrains.append(TerrainPatch(f"ter_{ter_idx}", "WATER", cx - 22.0, cy + 20.0, 14.0))
                 ter_idx += 1
                 arena.devices.append(Device(f"dev_{dev_idx}", "HYDRANT", cx - 25.0, cy + 16.0))
+                dev_idx += 1
+                arena.devices.append(Device(f"dev_{dev_idx}", "HYDRANT", cx + 22.0, cy - 18.0))
                 dev_idx += 1
                 for bx, by in [(22.0, -18.0), (-22.0, -18.0), (22.0, 18.0)]:
                     arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + bx, cy + by, 5.0, 4.0, is_high=False, destructible=True, hp=70.0, kind="CRATE", elev_h=1.8))
@@ -159,24 +165,27 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                 dev_idx += 1
 
             elif zone == "SCRAPYARD":
-                # 廢料場：平行貨櫃走廊（高 4m 可登頂）+ 轉角多台可爆汽車（壁咚與連環爆破區）
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 18.0, cy - 12.0, 14.0, 5.5, is_high=True, destructible=False, kind="WALL", elev_h=4.0))
+                # 廢料場：平行貨櫃走廊（高 3.8m 跳躍可登頂）+ 4 台可爆汽車 + 可破壞鐵箱
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 18.0, cy - 12.0, 14.0, 5.5, is_high=True, destructible=False, kind="WALL", elev_h=3.8))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 18.0, cy + 12.0, 14.0, 5.5, is_high=True, destructible=False, kind="WALL", elev_h=4.0))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 18.0, cy + 12.0, 14.0, 5.5, is_high=True, destructible=False, kind="WALL", elev_h=3.8))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 16.0, cy + 22.0, 6.0, 12.0, is_high=True, destructible=False, kind="WALL", elev_h=4.0))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 16.0, cy + 22.0, 6.0, 12.0, is_high=True, destructible=False, kind="WALL", elev_h=3.8))
                 obs_idx += 1
-                for dx, dy in [(6.0, -8.0), (-6.0, 12.0), (20.0, -20.0)]:
+                for bx, by in [(0.0, 0.0), (16.0, -16.0)]:
+                    arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + bx, cy + by, 4.5, 4.5, is_high=False, destructible=True, hp=55.0, kind="CRATE", elev_h=1.8))
+                    obs_idx += 1
+                for dx, dy in [(6.0, -8.0), (-6.0, 12.0), (20.0, -20.0), (-22.0, -24.0)]:
                     arena.devices.append(Device(f"dev_{dev_idx}", "CAR", cx + dx, cy + dy, radius=2.6))
                     dev_idx += 1
 
             elif zone == "HIGHGROUND":
-                # 高地區：中央制高台（5.2m 可跳躍/飛行登頂架槍）+ 左右階梯式副掩體
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx, cy, 12.0, 12.0, is_high=True, destructible=False, kind="WALL", elev_h=5.2))
+                # 高地區：階梯式制高台（2.0m -> 3.8m -> 5.2m，普通跳躍可兩段跳登頂，高處享額外視野與射程優勢）
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx, cy, 13.0, 13.0, is_high=True, destructible=False, kind="WALL", elev_h=5.2))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 20.0, cy - 12.0, 7.0, 12.0, is_high=True, destructible=False, kind="WALL", elev_h=3.6))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 11.5, cy, 9.0, 10.0, is_high=True, destructible=False, kind="WALL", elev_h=3.6))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 20.0, cy + 12.0, 10.0, 5.5, is_high=False, destructible=False, kind="CRATE", elev_h=2.0))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 11.5, cy, 8.0, 8.0, is_high=False, destructible=False, kind="CRATE", elev_h=2.0))
                 obs_idx += 1
 
             elif zone == "CONTEST":
@@ -195,14 +204,23 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                     arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + dx, cy + dy, 8.0, 8.0, is_high=True, destructible=False, kind="WALL", elev_h=4.5))
                     obs_idx += 1
 
-            # 交戰區（4 個次環核心格）額外配置區域菁英怪
+            # 交戰區（4 個次環核心格）額外配置區域元素菁英怪
             if zone == "CONTEST":
                 ex, ey = cx - 18.0, cy - 16.0
+                elite_elem_map = {
+                    (1, 2): Element.FIRE,
+                    (2, 1): Element.WATER,
+                    (2, 3): Element.ELECTRIC,
+                    (3, 2): Element.ICE,
+                }
+                e_elem = elite_elem_map.get((r, c), Element.FIRE)
                 arena.monsters.append(
                     Monster(
                         id=f"elite_{r}_{c}",
                         is_boss=False,
                         is_elite=True,
+                        kind="ELITE",
+                        element=e_elem,
                         x=ex,
                         y=ey,
                         hp=150.0,
@@ -214,10 +232,19 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                     )
                 )
 
-            # 零散小怪（代替物資箱）：每格 1-2 隻（避開掩體）
+            # 零散怪物（元素怪 / 遠程砲手 / 衝鋒怪 / 一般巡邏怪，依區域生態配置）
             if zone != "BOSS_PLAZA":
-                count = 2 if rng.random() < 0.55 else 1
-                for _ in range(count):
+                zone_mob_profiles = {
+                    "FOREST": [("ELEMENTAL", Element.WIND), ("CHARGER", Element.NONE)],
+                    "WETLAND": [("ELEMENTAL", Element.WATER), ("ELEMENTAL", Element.ICE)],
+                    "CITY": [("ELEMENTAL", Element.ELECTRIC), ("RANGED", Element.NONE)],
+                    "SCRAPYARD": [("ELEMENTAL", Element.FIRE), ("CHARGER", Element.NONE)],
+                    "HIGHGROUND": [("RANGED", Element.WIND), ("RANGED", Element.ELECTRIC)],
+                    "CONTEST": [("CHARGER", Element.NONE), ("ELEMENTAL", Element.FIRE)],
+                }
+                profiles = zone_mob_profiles.get(zone, [("NORMAL", Element.NONE)])
+                count = 2 if rng.random() < 0.65 else 1
+                for m_slot in range(count):
                     mx, my = cx, cy
                     for _attempt in range(12):
                         tx = max(6.0, min(MAP_SIZE - 6.0, cx + rng.uniform(-30.0, 30.0)))
@@ -228,16 +255,22 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                         ):
                             mx, my = tx, ty
                             break
+                    mkind, melem = profiles[m_slot % len(profiles)]
+                    base_hp = 72.0 if mkind == "ELEMENTAL" else (58.0 if mkind == "RANGED" else 68.0)
+                    base_atk = 10.5 if mkind in ("ELEMENTAL", "CHARGER") else 9.5
+                    coins = (20 if schedule_mode == "STANDARD" else 22) if mkind == "ELEMENTAL" else (12 if schedule_mode == "STANDARD" else 14)
                     arena.monsters.append(
                         Monster(
                             id=f"mob_{mon_idx}",
                             is_boss=False,
+                            kind=mkind,
+                            element=melem,
                             x=mx,
                             y=my,
-                            hp=55.0,
-                            max_hp=55.0,
-                            atk=9.5,
-                            reward_coins=12 if schedule_mode == "STANDARD" else 14,
+                            hp=base_hp,
+                            max_hp=base_hp,
+                            atk=base_atk,
+                            reward_coins=coins,
                             home_x=mx,
                             home_y=my,
                         )

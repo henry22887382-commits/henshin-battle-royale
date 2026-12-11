@@ -759,16 +759,22 @@ function renderHudOverlay(dtScale = 1.0) {
       }
     }
     const barW = 54;
-    hudCtx.fillStyle = "rgba(7, 11, 20, 0.85)";
-    hudCtx.fillRect(p.x - barW / 2 - 1, p.y - 14, barW + 2, 7);
+    hudCtx.fillStyle = "rgba(7, 11, 20, 0.90)";
+    hudCtx.fillRect(p.x - barW / 2 - 2, p.y - 14, barW + 4, 13);
     const pct = Math.max(0, Math.min(1, f.energy / f.max_energy));
     hudCtx.fillStyle = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
     hudCtx.fillRect(p.x - barW / 2, p.y - 13, barW * pct, 5);
 
-    const halfSlots = Math.floor(f.finisher_slots_energy / 0.5);
+    const slotEnergy = f.form === "HUMAN" ? 0 : (f.finisher_slots_energy || 0);
     for (let i = 0; i < 4; i++) {
-      hudCtx.fillStyle = i < halfSlots ? "#f43f5e" : "#1e293b";
-      hudCtx.fillRect(p.x - barW / 2 + i * 14, p.y - 6, 11, 3);
+      const segFill = Math.max(0, Math.min(1, (slotEnergy - i * 0.5) / 0.5));
+      const sx = p.x - barW / 2 + i * 14;
+      hudCtx.fillStyle = "#0f172a";
+      hudCtx.fillRect(sx, p.y - 6, 12, 4);
+      if (segFill > 0) {
+        hudCtx.fillStyle = segFill >= 1 ? "#f43f5e" : "#fbbf24";
+        hudCtx.fillRect(sx, p.y - 6, 12 * segFill, 4);
+      }
     }
 
     hudCtx.fillStyle = f.is_human ? "#38bdf8" : "#f8fafc";
@@ -787,16 +793,19 @@ function renderHudOverlay(dtScale = 1.0) {
 
   for (const m of state.monsters) {
     const p = projectToScreen(m.x, m.is_boss ? 4.0 : (m.is_elite ? 3.0 : 2.0), m.y);
+    if (!p.visible) continue;
     const bw = m.is_boss ? 72 : (m.is_elite ? 52 : 34);
     hudCtx.fillStyle = "rgba(0,0,0,0.8)";
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw, 5);
     hudCtx.fillStyle = m.is_boss ? "#d946ef" : (m.is_elite ? "#f59e0b" : "#f43f5e");
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw * (m.hp / m.max_hp), 5);
-    if (m.is_boss || m.is_elite) {
-      hudCtx.fillStyle = m.is_boss ? "#f5d0fe" : "#fde68a";
-      hudCtx.font = "bold 11px sans-serif";
+    const elemTag = { FIRE: "🔥", WATER: "💧", ELECTRIC: "⚡", WIND: "🌪", ICE: "❄" }[m.element] || "";
+    const mTitle = m.is_boss ? "中央 BOSS" : (m.is_elite ? `${elemTag}菁英` : (m.kind === "ELEMENTAL" ? `${elemTag}元素怪` : (m.kind === "RANGED" ? `${elemTag}砲手` : (m.kind === "CHARGER" ? "衝鋒怪" : ""))));
+    if (mTitle) {
+      hudCtx.fillStyle = m.is_boss ? "#f5d0fe" : (m.is_elite ? "#fde68a" : "#e2e8f0");
+      hudCtx.font = "bold 10px sans-serif";
       hudCtx.textAlign = "center";
-      hudCtx.fillText(m.is_boss ? "中央 BOSS" : "區域菁英怪", p.x, p.y - 12);
+      hudCtx.fillText(mTitle, p.x, p.y - 12);
     }
   }
 
@@ -1081,7 +1090,7 @@ function updateSidebar() {
     } else {
       const pct = Math.max(0, Math.min(100, (f.energy / f.max_energy) * 100));
       const barColor = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
-      statsEl.textContent = `能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 移速 ${f.move_speed}m/s ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}`;
+      statsEl.textContent = `能量 ${f.energy.toFixed(0)}/${f.max_energy} ｜ 移速 ${f.move_speed}m/s ｜ 必殺槽 ${f.finisher_slots_energy.toFixed(1)}/${(f.max_finisher_slots_energy || 2.0).toFixed(1)} ｜ 金幣 ${f.coins} ｜ 擊殺 ${f.kills}`;
       fillEl.style.width = `${pct}%`;
       fillEl.style.background = barColor;
       const combos = (f.armor_combos || []).map(c => `<span class="tag" style="color:#4ade80">組合:${c}</span>`).join("");
@@ -1231,7 +1240,7 @@ function getSkillHotbar(f) {
       name: stage2Ready ? `⚡${name}・二段` : name,
       cd: cd.finisher || 0,
       ready: f.form === "TRANSFORMED" && (stage2Ready || f.finisher_slots_energy >= 1.0) && (cd.finisher || 0) === 0,
-      sub: stage2Ready ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.finisher || 0) > 0 ? `${((cd.finisher || 0) / 20).toFixed(1)}s` : `槽 ${f.finisher_slots_energy.toFixed(1)}`),
+      sub: stage2Ready ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.finisher || 0) > 0 ? `${((cd.finisher || 0) / 20).toFixed(1)}s` : `槽 ${f.finisher_slots_energy.toFixed(1)}/2.0`),
     });
   });
   list.push({
@@ -1336,7 +1345,6 @@ function renderSkillBarAndShop() {
   else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [G] 開啟商店（金幣 ${f.coins}）`;
   else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [G] 一鍵裝入空槽`;
   else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [G] 一鍵裝入空槽`;
-  else if ((f.xray_radius || 0) > 0) promptText = `👁 透視能力生效中（穿牆偵測 ${f.xray_radius}m）`;
   if (promptText) {
     promptEl.textContent = promptText;
     promptEl.classList.add("visible");
@@ -1587,8 +1595,21 @@ function updateFollowBtn() {
   document.getElementById("btn-follow").textContent = "跟隨接管: " + (followControlled ? "開" : "關");
 }
 
+function updateToolbarVisibility() {
+  const isPlayer = !!(controlledId && !replayMode);
+  const specOnlyIds = ["btn-center", "btn-follow", "btn-replay-toggle", "saved-replay-select"];
+  specOnlyIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = isPlayer ? "none" : "";
+  });
+  document.querySelectorAll("#toolbar .spd").forEach(el => {
+    el.style.display = isPlayer ? "none" : "";
+  });
+}
+
 async function takeOver(id) {
   controlledId = id;
+  updateToolbarVisibility();
   if (id) {
     followControlled = true;
     updateFollowBtn();

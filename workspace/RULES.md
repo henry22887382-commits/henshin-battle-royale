@@ -47,6 +47,10 @@
     - **聖裁 (`divine_judgment`)**：第 1 段開啟 **`5×` 透視（`70 Tick`）**；在 `pending_finisher_id == "divine_judgment"` 期間再按第 2 段 `FINISHER`（可傳入目標 `(target_x, target_y)`，最遠 **`65.0m`**）精準降下高傷落雷。
     - **幻想墜擊 / 真・最終幻想墜擊**：第 1 段躍入高空（`45 Tick`）；第 2 段位移（`8.5m / 11.0m`）並於瞄準點墜地重砸。
     - **惡毒投擲 (`venom_throw`)**：支援指定 `(target_x, target_y)`（最遠 `14.0m`）拋物線投擲毒爆彈。
+- **PvE 怪物生態、元素互動與反風箏 AI**：
+  - 怪物分為 `BOSS`、`ELITE`（4 區元素菁英）、`ELEMENTAL`（火/水/電/風/冰元素怪）、`RANGED`（遠程砲手）、`CHARGER`（衝鋒怪）與 `NORMAL`；依所在區域生態配置。
+  - **元素異常與掉落**：怪物同樣承受燃燒（持續扣血＋易傷）、潮濕、感電麻痺、冰凍（碎冰 `1.45×`）與擊退；擊殺元素怪／元素菁英高機率掉落**對應元素 `Armor` 或 `Finisher`**（詳見 `arena_sdk.ELEMENTAL_LOOT_MAP`）。
+  - **防風箏反擊**：怪物受擊會觸發 5 秒追擊仇恨；`RANGED`/`ELEMENTAL` 會遠距發射元素彈道反擊，`CHARGER`/`ELITE` 會發動突進貼臉，且重生前 20 Tick 具召喚出現動畫。
 - **販賣機交換所（全圖固定 12 處，座標於 `init` 與 `known_vending_machines` 提供）**：
   - 距離 `<= 4.5m` 可執行 `INTERACT`：`DRAW_ITEM` / `UPGRADE_POWER` / `UPGRADE_DRIVER` 需 **`18 Tick (0.9s)`**、`SELL_EXTRA` 需 **`14 Tick (0.7s)`** 原地讀條；期間不可移動，受擊將中斷並陷入 `24 Tick` 暈眩。
   - 區域菁英怪掉落 **`48` 金幣**與中高階道具；T3 高階武裝與高階必殺主要靠 **空投** 與 **中央 Boss** 爭奪。
@@ -65,7 +69,8 @@
 
 ### 4.1 觀測 `obs` 與輸出 `BotAction`
 - `obs["self"]`：`id`, `x`, `y`, `vx`, `vy`, `facing_x`, `facing_y`, `z_layer`, `standing_elev`, `elev`, `form`, `energy`, `max_energy`, `finisher_slots_energy`, `max_finisher_slots_energy`, `coins`, `shop_costs`, `attack_mode`, `power`, `power_level`, `special_form_unlocked`, `special_form_active`, `armors`, `armor_combos`, `finishers`, `armor_slots`, `finisher_slots`, `bag_powers`, `bag_armors`, `bag_finishers`, `has_final_enhancer`, `has_z_mobility`, `enchant_charges`, `defending`, `stealthed`, `casting`, `casting_ticks`, `switching`, `switching_ticks`, `invuln_ticks`, `pending_finisher_id`, `pending_finisher_ticks`, `apm_remaining`, `vision_radius`, `xray_radius`, `statuses`, `cooldowns`。
-- `obs["visible_fighters"]` / `obs["visible_projectiles"]` / `obs["visible_warnings"]` / `obs["visible_monsters"]` / `obs["visible_drops"]` / `obs["visible_devices"]` / `obs["visible_obstacles"]` / `obs["visible_terrains"]` / `obs["known_vending_machines"]` / `obs["airdrops"]` / `obs["grid_status"]` / `obs["grid_countdown"]`。
+- `obs["visible_monsters"]`：`id`, `kind`, `element`, `is_boss`, `is_elite`, `x`, `y`, `hp`, `max_hp`, `spawning`, `statuses`。
+- `obs["visible_fighters"]` / `obs["visible_projectiles"]` / `obs["visible_warnings"]` / `obs["visible_drops"]` / `obs["visible_devices"]` / `obs["visible_obstacles"]` / `obs["visible_terrains"]` / `obs["known_vending_machines"]` / `obs["airdrops"]` / `obs["grid_status"]` / `obs["grid_countdown"]`。
 - `BotAction`：`move_x`, `move_y`, `aim_x`, `aim_y`, `action` (`ActionType`), `slot_index`, `item_id`, `interact_kind`, `target_x`（可選，供兩段式必殺／投擲指定落點座標）, `target_y`（可選）, `reason`。
 
 ### 4.2 效能與沙盒硬限制

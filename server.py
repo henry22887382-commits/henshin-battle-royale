@@ -216,6 +216,8 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class ArenaHandler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, directory=str(WEB_DIR), **kwargs)
 

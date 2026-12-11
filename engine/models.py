@@ -312,6 +312,12 @@ class Monster:
     attack_anim_ticks: int = 0
     attack_anim_max: int = 14
     ai_state: str = "PATROL"
+    kind: str = "NORMAL"  # "BOSS", "ELITE", "ELEMENTAL", "RANGED", "CHARGER", "NORMAL"
+    element: Element = Element.NONE
+    statuses: dict[StatusType, int] = field(default_factory=dict)
+    spawn_anim_ticks: int = 0
+    last_attacker_id: str | None = None
+    aggro_ticks: int = 0
 
 
 @dataclass

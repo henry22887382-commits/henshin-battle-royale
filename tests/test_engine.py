@@ -503,6 +503,7 @@ class TestGameEngine(unittest.TestCase):
 
         # 4. 元素盔甲不應把普攻改成發波，而是直接為普攻與武器附帶對應元素
         sim.projectiles.clear()
+        f1.z_layer = ZLayer.GROUND
         f1.x, f1.y = 50.0, 50.0
         f2.x, f2.y = 52.5, 50.0
         f1.driver.equipped_armors = ["fire_armor"]
@@ -519,6 +520,66 @@ class TestGameEngine(unittest.TestCase):
         sim._execute_action(f1, BotAction(action=ActionType.SWAP_ARMOR, slot_index=0, item_id="reinforce_armor"))
         self.assertEqual(f1.switching_ticks, 6)
         self.assertIsNotNone(f1.pending_switch_action)
+
+        # 6. 立體機動高度分級：普通跳躍(JUMP)不可穿過 11m 高樓，飛行(FLY)可飛越並登頂；高地提供額外視野與跨層近戰保護
+        bld = next(o for o in sim.arena.obstacles if o.kind == "BUILDING" and o.elev_h >= 8.0)
+        self.assertTrue(sim._is_blocked(bld.x, bld.y, ZLayer.AIR, standing_elev=0.0, mobility_kind="JUMP"))
+        self.assertFalse(sim._is_blocked(bld.x, bld.y, ZLayer.AIR, standing_elev=0.0, mobility_kind="FLY"))
+        f1.standing_elev = 5.2
+        self.assertGreater(sim._vision_radius(f1), 40.0)
+        f2.standing_elev = 0.0
+        f2.z_layer = ZLayer.GROUND
+        f1.x, f1.y = 50.0, 50.0
+        f2.x, f2.y = 51.0, 50.0
+        e2_before = f2.energy
+        sim._aoe_hit(f1, f1.x, f1.y, 4.0, 20.0, Element.NONE, is_3d=False)
+        self.assertEqual(f2.energy, e2_before)  # 5.2m 高地平面近戰不可跨層打到地面
+
+        # 7. 元素飛行道具應沿途／命中觸發地形反應（如噴火槍點燃草地、火弓引爆汽車）
+        from engine.models import TerrainPatch, Device
+        sim.arena.terrains.append(TerrainPatch("t_grass_proj", "GRASS", 56.0, 50.0, 3.0))
+        car = Device("d_car_proj", "CAR", 60.0, 50.0, radius=2.6)
+        sim.arena.devices.append(car)
+        f1.z_layer = ZLayer.GROUND
+        f1.standing_elev = 0.0
+        f1.x, f1.y = 50.0, 50.0
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+        sim._spawn_projectile(f1, 10.0, Element.FIRE, False, speed=2.0, max_range=14.0)
+        for _ in range(7):
+            sim._update_projectiles()
+        grass_patch = next(t for t in sim.arena.terrains if t.id == "t_grass_proj")
+        self.assertEqual(grass_patch.kind, "FIRE")
+        self.assertTrue(car.triggered)
+
+        # 8. 在高樓屋頂主動解除變身或能量歸零退肉身時，應穩穩留在屋頂上，不可掉下或傳送走
+        f1.x, f1.y = bld.x, bld.y
+        f1.standing_elev = bld.elev_h
+        f1.z_layer = ZLayer.AIR
+        f1.form = FormState.TRANSFORMED
+        f1.detransform_cd = 0
+        sim._execute_action(f1, BotAction(action=ActionType.DETRANSFORM))
+        self.assertEqual(f1.form, FormState.HUMAN)
+        self.assertAlmostEqual(f1.standing_elev, bld.elev_h, places=1)
+        self.assertAlmostEqual(f1.x, bld.x, places=1)
+
+        # 9. 怪物吃元素異常、具備多樣生態與元素掉落、受擊防風箏與重生動畫
+        from engine.models import Monster
+        fire_mob = Monster(id="test_fire_mob", is_boss=False, kind="ELEMENTAL", element=Element.FIRE, x=50.0, y=50.0, hp=60.0, max_hp=60.0, atk=10.0, reward_coins=20, home_x=50.0, home_y=50.0)
+        sim.arena.monsters.append(fire_mob)
+        sim._damage_monster(fire_mob, 10.0, f1, Element.ICE, push_force=2.0, src_x=48.0, src_y=50.0)
+        self.assertIn(StatusType.FREEZE, fire_mob.statuses)
+        self.assertEqual(fire_mob.last_attacker_id, f1.id)
+        self.assertGreater(fire_mob.aggro_ticks, 0)
+        # 碎冰額外 1.45× 傷害
+        hp_before_shatter = fire_mob.hp
+        sim._damage_monster(fire_mob, 10.0, f1, Element.NONE)
+        self.assertAlmostEqual(hp_before_shatter - fire_mob.hp, 14.5, places=1)
+        # 重生倒數歸零時觸發 spawn_anim_ticks
+        fire_mob.hp = 0.0
+        fire_mob.respawn_ticks = 1
+        sim._update_monsters()
+        self.assertEqual(fire_mob.hp, fire_mob.max_hp)
+        self.assertEqual(fire_mob.spawn_anim_ticks, 20)
 
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
