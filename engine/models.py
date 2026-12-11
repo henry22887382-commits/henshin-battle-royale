@@ -159,8 +159,8 @@ class Driver:
     max_power_level: int = 3
     special_form_unlocked: bool = False
     special_form_active: bool = False
-    equipped_armors: list[str] = field(default_factory=lambda: ["reinforce_armor"])
-    equipped_finishers: list[str] = field(default_factory=lambda: ["final_impact"])
+    equipped_armors: list[str] = field(default_factory=list)
+    equipped_finishers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -172,6 +172,7 @@ class Fighter:
     y: float = 60.0
     z_layer: ZLayer = ZLayer.GROUND
     z_air_timer: int = 0
+    standing_elev: float = 0.0
     facing_x: float = 1.0
     facing_y: float = 0.0
     vx: float = 0.0
@@ -211,6 +212,7 @@ class Fighter:
     pending_cast_action: dict[str, Any] | None = None
     detransform_cd: int = 0
     attack_anim_ticks: int = 0
+    attack_anim_max: int = 12
     attack_anim_style: str = "SLASH"
     attack_anim_range: float = 2.5
     xray_boost_ticks: int = 0
@@ -243,6 +245,8 @@ class Obstacle:
     is_high: bool  # True = 高掩體, False = 矮掩體
     destructible: bool = False
     hp: float = 100.0
+    kind: str = "CRATE"  # "BUILDING", "TREE", "WALL", "CRATE"
+    elev_h: float = 2.0  # 實際 3D 高度（供跳躍/飛行登頂與前端建模對齊）
 
 
 @dataclass
@@ -288,6 +292,15 @@ class Monster:
     reward_coins: int
     respawn_ticks: int = 0
     is_elite: bool = False
+    home_x: float = 0.0
+    home_y: float = 0.0
+    facing_x: float = 1.0
+    facing_y: float = 0.0
+    attack_cd: int = 0
+    skill_cd: int = 40
+    attack_anim_ticks: int = 0
+    attack_anim_max: int = 14
+    ai_state: str = "PATROL"
 
 
 @dataclass

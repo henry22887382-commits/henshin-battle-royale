@@ -363,6 +363,33 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(sim.human_action_queue[f1.id][0].action, ActionType.DODGE)
         self.assertEqual(sim.human_move_state[f1.id][0], 0.0)
 
+    def test_starter_gear_rooftop_landing_and_monster_ai(self) -> None:
+        sim = GameSimulation(num_fighters=2, schedule_mode="STANDARD", seed=42)
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        # 1. 開局不白送武裝與必殺（需靠地圖探索、打怪與經濟抽獎取得）
+        self.assertEqual(f1.driver.equipped_armors, [])
+        self.assertEqual(f1.driver.equipped_finishers, [])
+        self.assertEqual(sim.boss_spawn_tick, 8400)  # 10-15 分鐘標準節奏
+
+        # 2. 跳躍/飛行能登上建築物屋頂並在滯空結束後穩穩站立於高處
+        bld = next(o for o in sim.arena.obstacles if o.kind == "BUILDING")
+        f1.x, f1.y = bld.x, bld.y
+        f1.z_layer = ZLayer.AIR
+        f1.z_air_timer = 1
+        sim.step()
+        self.assertEqual(f1.z_layer, ZLayer.AIR)
+        self.assertGreater(f1.standing_elev, 5.0)
+
+        # 3. 區域菁英怪具備主動追擊 AI 與烈焰震地紅圈技能
+        elite = next(m for m in sim.arena.monsters if m.is_elite)
+        f2.x, f2.y = elite.x + 6.0, elite.y
+        elite.skill_cd = 0
+        init_energy = f2.energy
+        for _ in range(22):
+            sim.step()
+        self.assertIn(elite.ai_state, ("CHASE", "ATTACK"))
+        self.assertLess(f2.energy, init_energy)
+
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
         sim = GameSimulation(num_fighters=len(roster), schedule_mode="COMPACT", seed=99, bot_factories=roster)

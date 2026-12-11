@@ -592,7 +592,8 @@ class VendingUpgraderBot(SmartBaseBot):
 
         # 經濟運作（無近身敵人時優先去販賣機升級/擴槽/抽裝；注意 18 Tick 讀條風險）
         enemy_close = any(math.hypot(e["x"] - me["x"], e["y"] - me["y"]) < 16.0 for e in obs["visible_fighters"])
-        if not enemy_close and obs["visible_vending_machines"] and (me["coins"] >= 20 or len(me["bag_armors"]) >= 2):
+        costs = me.get("shop_costs", {"draw": 20, "upgrade_power": 30, "upgrade_driver": 40})
+        if not enemy_close and obs["visible_vending_machines"] and (me["coins"] >= costs["draw"] or len(me["bag_armors"]) >= 2):
             vm = min(obs["visible_vending_machines"], key=lambda v: math.hypot(v["x"] - me["x"], v["y"] - me["y"]))
             d = math.hypot(vm["x"] - me["x"], vm["y"] - me["y"])
             if d <= 4.0:
@@ -600,11 +601,11 @@ class VendingUpgraderBot(SmartBaseBot):
                     self.last_interact_tick = obs["tick"]
                     if len(me["bag_armors"]) >= 2 or len(me["bag_finishers"]) >= 2:
                         return BotAction(action=ActionType.INTERACT, interact_kind="SELL_EXTRA", reason="販賣機變現多餘裝備")
-                    if me["coins"] >= 30 and me["power_level"] < 3:
+                    if me["coins"] >= costs["upgrade_power"] and me["power_level"] < 3:
                         return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER", reason="販賣機強化Power")
-                    if me["coins"] >= 40 and (me["armor_slots"] < 2 or me["finisher_slots"] < 2):
+                    if me["coins"] >= costs["upgrade_driver"] and (me["armor_slots"] < 2 or me["finisher_slots"] < 2):
                         return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER", reason="販賣機擴充變身器槽位")
-                    if me["coins"] >= 20:
+                    if me["coins"] >= costs["draw"]:
                         return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM", reason="販賣機抽獎賭裝")
                 return BotAction(reason="販賣機操作讀條中")
             mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], vm["x"], vm["y"]))
@@ -800,14 +801,15 @@ class SimpleTacticalBot(SmartBaseBot):
             return gear
 
         # 3. 安全販賣機投資（無敵人且金幣充足才冒 0.9s 讀條風險）
-        if obs["visible_vending_machines"] and me["coins"] >= 20 and me["energy"] >= 35.0:
+        costs = me.get("shop_costs", {"draw": 20, "upgrade_power": 30, "upgrade_driver": 40})
+        if obs["visible_vending_machines"] and me["coins"] >= costs["draw"] and me["energy"] >= 35.0:
             vm = min(obs["visible_vending_machines"], key=lambda v: math.hypot(v["x"] - me["x"], v["y"] - me["y"]))
             dv = math.hypot(vm["x"] - me["x"], vm["y"] - me["y"])
             if dv <= 3.8 and (tick - self.last_interact_tick) > 22:
                 self.last_interact_tick = tick
-                if me["coins"] >= 40 and (me["armor_slots"] < 3 or me["finisher_slots"] < 3):
+                if me["coins"] >= costs["upgrade_driver"] and (me["armor_slots"] < 3 or me["finisher_slots"] < 3):
                     return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_DRIVER", reason="販賣機擴充槽位")
-                if me["coins"] >= 30 and me["power_level"] < 3:
+                if me["coins"] >= costs["upgrade_power"] and me["power_level"] < 3:
                     return BotAction(action=ActionType.INTERACT, interact_kind="UPGRADE_POWER", reason="販賣機升級Power")
                 return BotAction(action=ActionType.INTERACT, interact_kind="DRAW_ITEM", reason="販賣機抽取道具")
             if dv <= 24.0:

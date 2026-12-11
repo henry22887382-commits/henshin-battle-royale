@@ -21,7 +21,7 @@
 2. **變身器三大模組**：
    - **Power（24 種）**：開局經 3 選 1 海克斯抽卡（可實作 `draft_decide(draft_state)` 參與選卡與重抽）；**怪物不掉落 Power**，僅能透過淘汰對手奪取。更換 `Power`（`SWAP_POWER`）會強制退回肉身。於販賣機升至 `Lv.3` 或拾取空投／Boss 的 `FINAL_ENHANCER` 可解鎖高耗能「特殊形態」（`ACTIVATE_SPECIAL_FORM` 具無敵）。
    - **Armor（28 種）**：拾取或抽得後皆先進入背包，須透過 `SWAP_ARMOR` 顯式裝備（讀條 `6 Tick`，期間受擊會被打斷並暈眩 `STUN`）。多槽位裝備時，額外攻防移速採**平均計算**，並自動觸發組合協同（`攻守一體` / `空戰突襲` / `雙武共鳴` / `元素共鳴`）。
-   - **Finisher（16 種）**：拾取或抽得後皆先進入背包，**必須透過 `SWAP_FINISHER` 顯式裝備至槽位（`6 Tick` 讀條）方可施放**；擴充多槽（`finisher_slots = 2..3`）後可透過 `slot_index` 施放不同槽位必殺。消耗獨立必殺槽（預設 `2.0` 格；部分特殊 Armor 消耗 `0.5` 格）。特定必殺具規則條件：`assassin_art` 需位於目標視線外才觸發瞬移背刺；`divine_judgment` / `sacred_dance` 具延遲落雷預警與 5× 透視擴張。
+   - **Finisher（16 種）**：拾取或抽得後皆先進入背包，**必須透過 `SWAP_FINISHER` 顯式裝備至槽位（`6 Tick` 讀條）方可施放**；擴充多槽（`finisher_slots = 2..3`）後可透過 `slot_index` 施放不同槽位必殺。消耗獨立必殺槽（預設 `2.0` 格；部分特殊 Armor 消耗 `0.5` 格）。特定必殺具規則條件：`assassin_art` 需位於目標視線外才觸發瞬移背刺；`divine_judgment` 具延遲落雷光柱預警與 5× 透視擴張；`sacred_dance` 為近身四連突進亂舞斬擊。
 3. **販賣機交換所（全圖 12 處，距離 `<= 4.0m` 可互動，`18 Tick` 原地讀條風險）**：
    - 操作販賣機需原地讀條 **`0.9 秒（18 Tick）`**，期間無法移動且於 `visible_fighters[].casting` 外顯，受擊將立即打斷並暈眩 `24 Tick`（無卡幣懲罰，抽獎必得道具：`55%` T1 / `33%` T2 / `12%` T3）。
    - `DRAW_ITEM`（`20` 金幣）：隨機抽取 `Armor` 或 `Finisher` 進入背包

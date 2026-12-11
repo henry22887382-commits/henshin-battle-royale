@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<title>《變身大亂鬥》0.05m 微體素美術展示棚</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #cde7fc; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; }
+  #stage { width: 100vw; height: 100vh; }
+  #banner {
+    position: fixed; left: 20px; top: 18px;
+    background: rgba(15, 23, 42, 0.84); color: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.4); border-radius: 10px;
+    padding: 10px 16px; font-size: 16px; font-weight: 700; letter-spacing: 0.5px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+  }
+  #banner small { display: block; font-size: 12px; font-weight: 400; color: #93c5fd; margin-top: 3px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  .lbl {
+    position: absolute; transform: translate(-50%, -100%);
+    background: rgba(15, 23, 42, 0.86); color: #f8fafc;
+    border: 1px solid rgba(148, 163, 184, 0.5); border-radius: 6px;
+    padding: 3px 9px; font-size: 13px; font-weight: 700; white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="banner">載入中...</div>
+<div id="labels"></div>
+<script src="/vendor/three.min.js"></script>
+<script src="/art_engine.js?v=4"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const shot = params.get("shot") || "scene";
+const stage = document.getElementById("stage");
+const banner = document.getElementById("banner");
+const labelsEl = document.getElementById("labels");
+
+const art = new ArtEngine(stage);
+art.resize(window.innerWidth, window.innerHeight);
+const B = ArtEngine.builders;
+const labelPoints = [];
+
+function addFloor(w, d, zone = "CITY", x = 0, z = 0) {
+  const tex = B.getZoneTexture(zone);
+  const geo = new THREE.BoxGeometry(w, 1.0, d);
+  const side = new THREE.MeshStandardMaterial({ color: 0x7E7896, roughness: 0.9 });
+  const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.02 });
+  const m = new THREE.Mesh(geo, [side, side, top, side, side, side]);
+  m.position.set(x, -0.5, z);
+  m.receiveShadow = true;
+  art.scene.add(m);
+}
+
+function addLabel(text, x, y, z) {
+  labelPoints.push({ text, pos: new THREE.Vector3(x, y, z) });
+}
+
+if (shot === "scene") {
+  banner.innerHTML = '場景展示：5×5 微縮生態街景<small>0.05m 裝置建模 + 0.25m Vertex AO 建築 + 晴空暖陽軟陰影</small>';
+  addFloor(30, 30, "CITY", 0, 0);
+  addFloor(30, 30, "FOREST", 30.5, 0);
+  addFloor(30, 30, "WETLAND", 0, 30.5);
+  addFloor(30, 30, "BOSS_PLAZA", 30.5, 30.5);
+
+  const b1 = B.buildBuildingModel(8, 7, 10, 0); b1.position.set(-8, 0, -8); art.scene.add(b1);
+  const b2 = B.buildBuildingModel(7, 8, 12, 1); b2.position.set(8, 0, -8); art.scene.add(b2);
+  const b3 = B.buildBuildingModel(7, 6, 8, 2); b3.position.set(-8, 0, 8); art.scene.add(b3);
+  const t1 = B.buildTreeModel(7, 0); t1.position.set(22, 0, -6); art.scene.add(t1);
+  const t2 = B.buildTreeModel(8, 2); t2.position.set(34, 0, -8); art.scene.add(t2);
+  const t3 = B.buildTreeModel(6.5, 1); t3.position.set(26, 0, 7); art.scene.add(t3);
+  const car = B.buildDeviceModel("CAR", false); car.position.set(0, 0, 1); car.rotation.y = 0.2; art.scene.add(car);
+  const vm = B.buildVendingMachineModel(); vm.position.set(7.5, 0, 7); art.scene.add(vm);
+  const ad = B.buildAirdropModel(true); ad.position.set(25, 0, 22); art.scene.add(ad);
+  const boss = B.buildMonsterRig({ is_boss: true, hp: 200 }); boss.position.set(30, 0, 28); boss.rotation.y = Math.PI * 0.8; art.scene.add(boss);
+
+  // 街頭戰鬥實心體素特效示範
+  art.spawnSlashArc3D(1, 0, 1.2, 4.5, 2, "FIRE", false, 3.6);
+  art.pStar.emit({ x: 4.5, y: 1.5, z: 2, life: 0.4, s0: 1.8, s1: 2.2, pop: 0.02 });
+  art.emitSparks(4.5, 2, 1.4, 12, 0xFF7A1E, 6);
+  art.pRing.emit({ x: 14, y: 0.16, z: 10, life: 0.6, s0: 1.8, s1: 2.2, color: 0x38BDF8, pop: 0.02 });
+
+  art.camera.position.set(-16, 26, 38);
+  art.camera.lookAt(12, 2, 10);
+  art.updateSunFollow(12, 10);
+  addLabel("城市建築群 (Vertex AO)", -8, 10.5, -8);
+  addLabel("櫻花/綠樹林區", 34, 9.2, -8);
+  addLabel("交換所販賣機", 7.5, 3.0, 7);
+  addLabel("中央 BOSS 廣場", 30, 4.8, 28);
+} else if (shot === "items") {
+  banner.innerHTML = '物品與互動裝置特寫（0.05m 微體素）<small>販賣機 / 汽車 / 爆毀殘骸 / 消防栓 / 高壓電線 / 空投箱 / 四類掉落物</small>';
+  addFloor(36, 24, "CITY", 0, 0);
+
+  const vm = B.buildVendingMachineModel(); vm.position.set(-10, 0, -2.5); art.scene.add(vm);
+  addLabel("交換所販賣機", -10, 3.0, -2.5);
+
+  const car = B.buildDeviceModel("CAR", false); car.position.set(-5.2, 0, -2.5); car.rotation.y = 0.35; art.scene.add(car);
+  addLabel("街頭汽車 (可爆)", -5.2, 1.8, -2.5);
+
+  const carBurn = B.buildDeviceModel("CAR", true); carBurn.position.set(-0.4, 0, -2.5); carBurn.rotation.y = -0.25; art.scene.add(carBurn);
+  addLabel("爆毀汽車殘骸", -0.4, 1.8, -2.5);
+
+  const hyd = B.buildDeviceModel("HYDRANT", false); hyd.position.set(3.8, 0, -2.5); art.scene.add(hyd);
+  addLabel("消防栓", 3.8, 1.8, -2.5);
+
+  const wire = B.buildDeviceModel("WIRE", true); wire.position.set(7.2, 0, -2.5); art.scene.add(wire);
+  addLabel("高壓電線桿", 7.2, 3.0, -2.5);
+
+  const air = B.buildAirdropModel(false); air.position.set(11.2, 0, -2.5); art.scene.add(air);
+  addLabel("空投補給箱", 11.2, 3.4, -2.5);
+
+  // 前排：4 種掉落物 + 可破壞木箱 + 菁英怪
+  const drops = [
+    ["POWER", "Power 結晶", -7.5],
+    ["ARMOR", "Armor 裝甲箱", -4.2],
+    ["FINISHER", "Finisher 必殺核", -0.9],
+    ["UPGRADE", "終極強化器", 2.4],
+  ];
+  for (const [k, name, dx] of drops) {
+    const dm = B.buildLootDropModel(k);
+    dm.position.set(dx, 0.35, 3.6);
+    dm.rotation.y = 0.5;
+    art.scene.add(dm);
+    addLabel(name, dx, 1.5, 3.6);
+  }
+  const crate = B.buildCrateOrRockModel({ kind: "CRATE", w: 1.6, d: 1.6, h: 1.4 });
+  crate.position.set(6.0, 0, 3.6); art.scene.add(crate);
+  addLabel("可破壞掩體箱", 6.0, 1.9, 3.6);
+
+  const elite = B.buildMonsterRig({ is_boss: false, hp: 80 });
+  elite.position.set(9.8, 0, 3.6); elite.rotation.y = Math.PI; art.scene.add(elite);
+  addLabel("區域菁英怪", 9.8, 2.7, 3.6);
+
+  art.camera.position.set(0.5, 8.8, 16.5);
+  art.camera.lookAt(0.5, 1.3, 0.2);
+  art.updateSunFollow(0.5, 0.2);
+} else if (shot === "characters") {
+  banner.innerHTML = '角色外觀與真實 Armor 武器特寫（0.05m 精雕）<small>對齊 engine/pools.py：必殺劍 / 必殺鐮刀 / 伸縮槍 / 破壞槌 / 咻咻弓 / 三連結炮</small>';
+  addFloor(32, 18, "BOSS_PLAZA", 0, 0);
+
+  const weapons = [
+    ["finisher_sword", "必殺劍 (T2)", "fire_bird", 0],
+    ["reaper_scythe", "必殺鐮刀 (T3)", "bloody_wolf", 1],
+    ["stretch_spear", "伸縮槍 (T1)", "forest_cat", 2],
+    ["breaker_hammer", "破壞槌 (T2)", "earth_dragon", 3],
+    ["pew_bow", "咻咻弓 (T1)", "silent_eagle", 4],
+    ["triple_cannon", "三連結炮 (T3)", "absolute_iron", 5],
+  ];
+  weapons.forEach(([wId, name, pid, idx]) => {
+    const x = -8.0 + idx * 3.2;
+    const f = {
+      id: `c_${idx}`, form: "TRANSFORMED", power_id: pid, armors: [wId],
+      z_layer: 0, x, y: 0, hp: 100, energy: 100,
+    };
+    const rig = B.buildFighterRig(f, idx);
+    rig.position.set(x, 0, 0);
+    rig.rotation.y = Math.PI - 0.32; // 略微側身讓右手精雕武器完整面向鏡頭！
+    rig.userData.rightArmPivot.rotation.set(-0.95, 0, -0.25);
+    art.scene.add(rig);
+    addLabel(name, x, 2.55, 0);
+  });
+
+  // 背後空地補一點實心體素特效示範（不遮擋武器）
+  art.spawnSlashArc3D(0, -3.8, 1.2, 2.8, -3.5, "FIRE", false, 2.6);
+  art.pStar.emit({ x: -3.8, y: 1.5, z: -3.5, life: 0.4, s0: 1.0, s1: 1.3, pop: 0.02 });
+  art.pRing.emit({ x: 3.8, y: 0.16, z: -3.5, life: 0.5, s0: 1.0, s1: 1.2, color: 0x38BDF8, pop: 0.02 });
+
+  art.camera.position.set(0, 5.2, 13.4);
+  art.camera.lookAt(0, 1.15, 0);
+  art.updateSunFollow(0, 0);
+} else {
+  // powers: 100% 真實 5 大主題 Power 外觀差異對照
+  banner.innerHTML = '5 大主題真實 Power 外觀差異（0.05m 精雕）<small>元素（火鳥/木龜） / PSY（讀心） / 機械（馬達） / 野獸（殺人兔） / T3（時間之力/絕對鐵御）</small>';
+  addFloor(36, 18, "FOREST", 0, 0);
+
+  const showcases = [
+    { form: "HUMAN", power_id: "fire_bird", armors: [], z_layer: 0, idx: 0, label: "肉身形態" },
+    { form: "TRANSFORMED", power_id: "fire_bird", armors: ["finisher_sword"], z_layer: 0, idx: 1, label: "元素：火鳥" },
+    { form: "TRANSFORMED", power_id: "wood_turtle", armors: ["impact_shield"], z_layer: 0, idx: 2, label: "元素：木龜 (龜甲)" },
+    { form: "TRANSFORMED", power_id: "mind_read", armors: ["hypnosis_flute"], z_layer: 0, idx: 3, label: "PSY：讀心 (第三眼)" },
+    { form: "TRANSFORMED", power_id: "motor", armors: ["stun_baton"], z_layer: 0, idx: 4, label: "機械：馬達 (排氣管)" },
+    { form: "TRANSFORMED", power_id: "killer_rabbit", armors: ["poison_dagger"], z_layer: 0, idx: 1, label: "野獸：殺人兔" },
+    { form: "TRANSFORMED", power_id: "time_power", armors: ["reflect_cloak"], z_layer: 0, idx: 5, label: "T3：時間之力 (時鐘輪)" },
+    { form: "TRANSFORMED", power_id: "absolute_iron", armors: ["triple_cannon"], z_layer: 0, idx: 0, label: "T3：絕對鐵御 (砲塔盔)" },
+  ];
+  showcases.forEach((s, i) => {
+    const x = -10.5 + i * 3.0;
+    const f = {
+      id: `p_${i}`, form: s.form, power_id: s.power_id, armors: s.armors,
+      z_layer: s.z_layer, x, y: 0, hp: 100, energy: 100,
+    };
+    const rig = B.buildFighterRig(f, s.idx);
+    rig.position.set(x, 0, i % 2 === 0 ? 0.8 : -0.8); // 前後微錯落讓雙翼/龜甲/時鐘輪不重疊
+    rig.rotation.y = Math.PI + (i % 2 === 0 ? 0.35 : -0.35);
+    rig.userData.rightArmPivot.rotation.set(-0.75, 0, -0.2);
+    art.scene.add(rig);
+    addLabel(s.label, x, 2.65, i % 2 === 0 ? 0.8 : -0.8);
+  });
+
+  art.camera.position.set(0, 6.2, 16.5);
+  art.camera.lookAt(0, 1.3, 0);
+  art.updateSunFollow(0, 0);
+}
+
+// 渲染 3 幀讓粒子與陰影完全就緒，並投影標籤
+for (let i = 0; i < 4; i++) {
+  art.updateVfx(0.02);
+  art.render();
+}
+for (const lp of labelPoints) {
+  const v = lp.pos.clone().project(art.camera);
+  const el = document.createElement("div");
+  el.className = "lbl";
+  el.textContent = lp.text;
+  el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
+  el.style.top = `${(-v.y * 0.5 + 0.5) * window.innerHeight}px`;
+  labelsEl.appendChild(el);
+}
+window.__SHOWCASE_READY = true;
+</script>
+</body>
+</html>

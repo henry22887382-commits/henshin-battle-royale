@@ -41,7 +41,7 @@ class SimulationController:
         self.phase = "DRAFT"  # "DRAFT" | "RUNNING"
         self.paused = True
         self.speed_mult = 1.0
-        self.schedule_mode = "COMPACT"
+        self.schedule_mode = "STANDARD"
         self.seed = 42
         self.match_id = 1
         self.draft_fighter_id = "f_1"
