@@ -605,6 +605,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         tier=1,
         changes_basic_attack=False,
         grants_xray=True,
+        vision_bonus=6.0,
     ),
     # --- 四、高級 Armor（T3，4 種）---
     "reflect_cloak": ArmorDef(

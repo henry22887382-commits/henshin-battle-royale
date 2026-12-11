@@ -3222,12 +3222,13 @@
         }
         ud.prevZ = f.z_layer || 0;
 
-        const riseRate = targetElev > ud.visualElev ? 0.36 : 0.28;
+        const riseRate = targetElev > ud.visualElev ? 0.52 : 0.45;
         ud.visualElev += (targetElev - ud.visualElev) * Math.min(1.0, riseRate * dtScale);
         if (Math.abs(targetElev - ud.visualElev) < 0.03) ud.visualElev = targetElev;
 
         const airH = Math.max(0, ud.visualElev - groundElev);
         const isAirborne = airH > 0.22 || (f.z_layer === 1 && groundElev < 0.1);
+        const isJumpMob = isAirborne && (f.z_mobility_kind === "JUMP");
         if (ud.wasAirborne && airH <= 0.12 && f.z_layer === 0) {
           // 落地瞬間壓縮蹲下 + 落地揚塵！
           ud.jumpSquash = -0.26;
@@ -3242,7 +3243,7 @@
         rig.position.set(f.x, groundElev, f.y);
         rig.rotation.y = Math.atan2(f.facing_x, f.facing_y) + Math.PI;
 
-        const hoverBob = isAirborne ? Math.sin(st.tick * 0.34 + idx) * 0.20 : 0;
+        const hoverBob = (isAirborne && !isJumpMob) ? Math.sin(st.tick * 0.25 + idx) * 0.12 : 0;
         if (ud.bodyRoot) {
           ud.bodyRoot.position.y = airH + hoverBob;
           const sy = 1.0 + ud.jumpSquash;
@@ -3308,11 +3309,18 @@
         ud.headPivot.rotation.x = isSleeping ? 0.45 : ((f.casting || f.switching) ? 0.28 : 0);
         ud.headPivot.rotation.z = isStunned ? Math.cos(st.tick * 0.5) * 0.18 : 0;
 
-        if (isAirborne) {
-          // 空中飛行/跳躍姿態：雙腿微收、身體微前傾、雙臂展開保持平衡
-          ud.bodyTilt.rotation.x = 0.24 + ud.knockTiltX;
-          ud.leftLegPivot.rotation.x = 0.42;
-          ud.rightLegPivot.rotation.x = -0.25;
+        if (isJumpMob) {
+          // 跳躍拋物線姿態：前傾屈膝收腿、落地前張開雙腿緩衝
+          const airMax = Math.max(1, f.z_air_max || 18);
+          const jp = 1.0 - ((f.z_air_timer || 0) / airMax);
+          ud.bodyTilt.rotation.x = (jp < 0.5 ? 0.28 : 0.10) + ud.knockTiltX;
+          ud.leftLegPivot.rotation.x = jp < 0.65 ? 0.78 : -0.32;
+          ud.rightLegPivot.rotation.x = jp < 0.65 ? -0.62 : 0.32;
+        } else if (isAirborne) {
+          // 空中飛行俯衝姿態：身體前傾、雙腿向後收攏流線型
+          ud.bodyTilt.rotation.x = 0.38 + ud.knockTiltX;
+          ud.leftLegPivot.rotation.x = 0.52;
+          ud.rightLegPivot.rotation.x = 0.44;
         } else if (f.defending) {
           // 格擋防禦：微蹲扎馬步
           ud.bodyTilt.rotation.x = -0.06 + ud.knockTiltX;

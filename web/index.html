@@ -720,11 +720,44 @@ function renderHudOverlay(dtScale = 1.0) {
   // 先繪製玩家模式受限視野與掩體/煙霧阻攔陰影，再畫可見目標血條
   drawFogOfWarOverlay(projectToScreen);
 
+  const activeXrayR = (state.fog_of_war && state.fog_of_war.enabled && !replayMode) ? (state.fog_of_war.xray_radius || 0) : 0;
   for (const f of state.fighters) {
     if (f.form === "ELIMINATED" || f.visible === false) continue;
     const baseElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : 0);
     const yTop = baseElev + (f.form === "HUMAN" ? 2.2 : 3.2);
     const p = projectToScreen(f.x, yTop, f.y);
+    if (controlledId && f.id !== controlledId && !replayMode) {
+      const pBody = projectToScreen(f.x, baseElev + 1.0, f.y);
+      if (pBody.x >= 0 && pBody.x <= hudW && pBody.y >= 0 && pBody.y <= hudH) {
+        // 視野內目標菱形邊框（穿透 3D 建築物遮擋顯示，避免系統可見但畫面被牆擋住）
+        hudCtx.save();
+        hudCtx.strokeStyle = activeXrayR > 0 ? "#22d3ee" : "rgba(250, 204, 21, 0.85)";
+        hudCtx.lineWidth = 2;
+        hudCtx.beginPath();
+        hudCtx.moveTo(pBody.x, pBody.y - 16);
+        hudCtx.lineTo(pBody.x + 14, pBody.y);
+        hudCtx.lineTo(pBody.x, pBody.y + 16);
+        hudCtx.lineTo(pBody.x - 14, pBody.y);
+        hudCtx.closePath();
+        hudCtx.stroke();
+        hudCtx.restore();
+      } else if (activeXrayR > 0) {
+        // 透視範圍內但位於螢幕邊緣外的敵人：畫螢幕邊緣方向指標
+        const cx = Math.max(24, Math.min(hudW - 24, pBody.x));
+        const cy = Math.max(24, Math.min(hudH - 24, pBody.y));
+        const cf = state.fighters.find(x => x.id === controlledId);
+        const distM = cf ? Math.round(Math.hypot(f.x - cf.x, f.y - cf.y)) : 0;
+        hudCtx.save();
+        hudCtx.fillStyle = "rgba(34, 211, 238, 0.9)";
+        hudCtx.beginPath();
+        hudCtx.arc(cx, cy, 6, 0, Math.PI * 2);
+        hudCtx.fill();
+        hudCtx.font = "bold 11px sans-serif";
+        hudCtx.fillStyle = "#e0f2fe";
+        hudCtx.fillText(`👁 ${distM}m`, Math.min(hudW - 55, cx + 9), cy + 4);
+        hudCtx.restore();
+      }
+    }
     const barW = 54;
     hudCtx.fillStyle = "rgba(7, 11, 20, 0.85)";
     hudCtx.fillRect(p.x - barW / 2 - 1, p.y - 14, barW + 2, 7);
@@ -1303,6 +1336,7 @@ function renderSkillBarAndShop() {
   else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [G] 開啟商店（金幣 ${f.coins}）`;
   else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [G] 一鍵裝入空槽`;
   else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [G] 一鍵裝入空槽`;
+  else if ((f.xray_radius || 0) > 0) promptText = `👁 透視能力生效中（穿牆偵測 ${f.xray_radius}m）`;
   if (promptText) {
     promptEl.textContent = promptText;
     promptEl.classList.add("visible");
@@ -1345,7 +1379,7 @@ function renderSkillBarAndShop() {
       </button>
       <button class="sk-btn ready" onclick="sendImmediateAction({action:'${f.has_z_mobility ? "Z_MOBILITY" : "DEFEND"}'})">
         <span class="sk-key">Space</span>
-        <span class="sk-name">${f.has_z_mobility ? "升空" : "格擋"}</span>
+        <span class="sk-name">${f.has_z_mobility ? (f.z_layer === 1 && f.z_mobility_kind === "FLY" ? "降落" : (f.z_mobility_kind === "FLY" ? "飛行" : "跳躍")) : "格擋"}</span>
         <span class="sk-sub">${f.z_layer === 1 ? "空中" : "地面"}</span>
       </button>
       ${hotbarBtns}

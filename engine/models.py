@@ -116,6 +116,7 @@ class ArmorDef:
     grants_z_mobility: bool = False
     projectile_immune: bool = False
     grants_xray: bool = False
+    vision_bonus: float = 0.0
     auto_cleanse_cost: float = 0.0
     destruct_mult: float = 1.0
     pull_z_down: bool = False
@@ -175,6 +176,9 @@ class Fighter:
     y: float = 60.0
     z_layer: ZLayer = ZLayer.GROUND
     z_air_timer: int = 0
+    z_air_max: int = 0
+    z_mobility_kind: str = "JUMP"
+    z_mobility_cd: int = 0
     standing_elev: float = 0.0
     facing_x: float = 1.0
     facing_y: float = 0.0

@@ -279,6 +279,11 @@ class SubprocessBotAdapter:
         except (TypeError, ValueError):
             slot_idx = 0
 
+        tx_raw = resp.get("target_x")
+        ty_raw = resp.get("target_y")
+        tx_val = _safe_float(tx_raw, float("nan")) if tx_raw is not None else float("nan")
+        ty_val = _safe_float(ty_raw, float("nan")) if ty_raw is not None else float("nan")
+
         return BotAction(
             move_x=mx,
             move_y=my,
@@ -288,6 +293,8 @@ class SubprocessBotAdapter:
             slot_index=slot_idx,
             item_id=str(resp.get("item_id", ""))[:40],
             interact_kind=str(resp.get("interact_kind", ""))[:32],
+            target_x=tx_val if math.isfinite(tx_val) else None,
+            target_y=ty_val if math.isfinite(ty_val) else None,
             reason=str(resp.get("reason", ""))[:40],
         )
 

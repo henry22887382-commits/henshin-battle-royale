@@ -87,6 +87,8 @@ class BotAction:
     slot_index: int = 0
     item_id: str = ""
     interact_kind: str = ""
+    target_x: float | None = None
+    target_y: float | None = None
     reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -99,6 +101,8 @@ class BotAction:
             "slot_index": int(self.slot_index),
             "item_id": str(self.item_id),
             "interact_kind": str(self.interact_kind),
+            "target_x": round(float(self.target_x), 3) if self.target_x is not None else None,
+            "target_y": round(float(self.target_y), 3) if self.target_y is not None else None,
             "reason": str(self.reason)[:40],
         }}
 

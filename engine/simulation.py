@@ -459,10 +459,16 @@ class GameSimulation:
             return True
         return any(ARMOR_POOL[aid].grants_z_mobility for aid in f.driver.equipped_armors if aid in ARMOR_POOL)
 
+    def _is_flyer_mobility(self, f: Fighter) -> bool:
+        if f.driver.equipped_power in ("fire_bird", "silent_eagle", "dragonfly", "jetpack"):
+            return True
+        return "angel_wings" in f.driver.equipped_armors
+
     def _vision_radius(self, f: Fighter) -> float:
         p = POWER_POOL[f.driver.equipped_power]
         base = AIR_VISION if f.z_layer == ZLayer.AIR else BASE_VISION
-        return base + p.vision_bonus
+        armor_vis = max((ARMOR_POOL[aid].vision_bonus for aid in f.driver.equipped_armors if aid in ARMOR_POOL), default=0.0)
+        return base + p.vision_bonus + armor_vis
 
     def _directional_vision(self, viewer: Fighter, dx: float, dy: float, base_vr: float) -> float:
         """身前 180° 滿視野，背後視野依朝向平滑縮小至 REAR_VISION_RATIO (55%)。"""
@@ -938,6 +944,7 @@ class GameSimulation:
             "detransform_cd",
             "attack_anim_ticks",
             "xray_boost_ticks",
+            "z_mobility_cd",
         ):
             val = getattr(f, attr)
             if val > 0:
@@ -1285,13 +1292,25 @@ class GameSimulation:
             f.attack_mode = order[(idx + 1) % 3]
 
         elif atype == ActionType.Z_MOBILITY:
-            if self._has_z_mobility(f):
+            if self._has_z_mobility(f) and f.pending_finisher_id not in ("fantasy_drop", "true_final_fantasy_drop"):
+                if f.z_air_timer > 0:
+                    if f.z_mobility_kind == "FLY":
+                        f.z_air_timer = 1
+                        f.z_mobility_cd = 10
+                    return
+                if f.z_mobility_cd > 0:
+                    return
                 was_ground = (f.z_layer == ZLayer.GROUND)
+                is_fly = self._is_flyer_mobility(f)
+                f.z_mobility_kind = "FLY" if is_fly else "JUMP"
+                dur = (46 if f.driver.equipped_power == "silent_eagle" else 38) if is_fly else 18
                 f.z_layer = ZLayer.AIR
-                f.z_air_timer = 65 if f.driver.equipped_power == "silent_eagle" else 55
+                f.z_air_timer = dur
+                f.z_air_max = dur
+                f.z_mobility_cd = 12 if is_fly else 24
                 if was_ground:
                     elem_str = "FIRE" if f.driver.equipped_power == "fire_bird" else "WIND"
-                    self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 2.4, "element": elem_str, "color": "#e0f2fe", "ttl": 10, "max_ttl": 10})
+                    self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 2.2, "element": elem_str, "color": "#e0f2fe", "ttl": 8, "max_ttl": 8})
 
         elif atype == ActionType.POWER_ACTIVE and f.power_active_cd == 0:
             self._trigger_power_active(f)
@@ -1836,6 +1855,8 @@ class GameSimulation:
             f.pending_finisher_ticks = 45
             f.z_layer = ZLayer.AIR
             f.z_air_timer = 45
+            f.z_air_max = 45
+            f.z_mobility_kind = "JUMP"
             f.finisher_cd = 4
             col = "#f97316" if fin.id == "true_final_fantasy_drop" else "#facc15"
             self._emit_vfx({
@@ -3378,7 +3399,16 @@ class GameSimulation:
                 })
                 continue
 
-            elev = max(f.standing_elev, 4.5 if (f.z_layer == ZLayer.AIR and f.z_air_timer > 0) else 0.0)
+            if f.z_layer == ZLayer.AIR and f.z_air_timer > 0 and f.z_air_max > 0:
+                prog = max(0.0, min(1.0, 1.0 - (f.z_air_timer / f.z_air_max)))
+                if f.z_mobility_kind == "JUMP":
+                    air_h = 3.4 * math.sin(math.pi * prog)
+                else:
+                    ramp = min(1.0, prog / 0.18, (1.0 - prog) / 0.18) if prog > 0.0 else 0.25
+                    air_h = 4.4 * max(0.2, ramp)
+                elev = max(f.standing_elev, air_h)
+            else:
+                elev = f.standing_elev
             fighters_payload.append({
                 "id": f.id,
                 "name": f.name,
@@ -3387,6 +3417,9 @@ class GameSimulation:
                 "x": round(f.x, 2),
                 "y": round(f.y, 2),
                 "z_layer": int(f.z_layer),
+                "z_air_timer": f.z_air_timer,
+                "z_air_max": f.z_air_max,
+                "z_mobility_kind": f.z_mobility_kind,
                 "elev": round(elev, 2),
                 "standing_elev": round(f.standing_elev, 2),
                 "vx": round(f.vx, 2),
@@ -3411,6 +3444,7 @@ class GameSimulation:
                 "pending_finisher_id": f.pending_finisher_id,
                 "pending_finisher_ticks": f.pending_finisher_ticks,
                 "move_speed": round(self._compute_move_speed(f) * TICK_RATE, 1),
+                "xray_radius": round(self._has_xray(f), 1),
                 "finisher_slots_energy": round(f.finisher_slots_energy, 2),
                 "coins": f.coins,
                 "shop_costs": self._shop_costs_for(f),
