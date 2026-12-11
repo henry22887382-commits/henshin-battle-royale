@@ -1250,6 +1250,18 @@ class GameSimulation:
             self._handle_interact(f, act)
             return
 
+        if atype == ActionType.SWAP_ARMOR:
+            if act.item_id in f.bag_armors and act.item_id in ARMOR_POOL:
+                f.switching_ticks = 6  # 切換讀條，期間被打會中斷並暈眩
+                f.pending_switch_action = {"kind": "ARMOR", "slot": act.slot_index, "item_id": act.item_id}
+            return
+
+        if atype == ActionType.SWAP_FINISHER:
+            if act.item_id in f.bag_finishers and act.item_id in FINISHER_POOL:
+                f.switching_ticks = 6  # 裝備／交換必殺同樣有切換讀條，期間被打會中斷並暈眩
+                f.pending_switch_action = {"kind": "FINISHER", "slot": act.slot_index, "item_id": act.item_id}
+            return
+
         if f.form != FormState.TRANSFORMED:
             return
 
@@ -1271,16 +1283,6 @@ class GameSimulation:
             order = [AttackMode.BASIC, AttackMode.ARMOR, AttackMode.POWER]
             idx = order.index(f.attack_mode)
             f.attack_mode = order[(idx + 1) % 3]
-
-        elif atype == ActionType.SWAP_ARMOR:
-            if act.item_id in f.bag_armors and act.item_id in ARMOR_POOL:
-                f.switching_ticks = 6  # 切換讀條，期間被打會中斷並暈眩
-                f.pending_switch_action = {"kind": "ARMOR", "slot": act.slot_index, "item_id": act.item_id}
-
-        elif atype == ActionType.SWAP_FINISHER:
-            if act.item_id in f.bag_finishers and act.item_id in FINISHER_POOL:
-                f.switching_ticks = 6  # 裝備／交換必殺同樣有切換讀條，期間被打會中斷並暈眩
-                f.pending_switch_action = {"kind": "FINISHER", "slot": act.slot_index, "item_id": act.item_id}
 
         elif atype == ActionType.Z_MOBILITY:
             if self._has_z_mobility(f):
@@ -1580,12 +1582,19 @@ class GameSimulation:
         crit_mult = 1.45 if f.crit_next_hit else 1.0
         f.crit_next_hit = False
 
-        # 混沌麒麟被動：攻擊隨機附帶五大元素之一
+        # 混沌麒麟被動 / 元素盔甲附魔：普攻與武裝攻擊額外附帶元素
+        armor_elems = [
+            ARMOR_POOL[aid].attack_element
+            for aid in f.driver.equipped_armors
+            if aid in ARMOR_POOL and not ARMOR_POOL[aid].changes_basic_attack and ARMOR_POOL[aid].attack_element != Element.NONE
+        ]
         extra_elem = self.rng.choice(NON_NONE_ELEMENTS) if p_def.id == "chaos_qilin" else Element.NONE
         if p_def.id == "fire_bird" and f.driver.special_form_active:
             extra_elem = Element.FIRE
         elif p_def.id == "water_dragon":
             extra_elem = Element.WATER
+        elif extra_elem == Element.NONE and armor_elems:
+            extra_elem = armor_elems[self.tick % len(armor_elems)]
 
         if mode == AttackMode.POWER:
             f.attack_cd = max(4, int(10 * cd_scale))

@@ -1300,9 +1300,9 @@ function renderSkillBarAndShop() {
   else if (f.pending_finisher_id) promptText = `⚡ 必殺二段瞄準中！移動滑鼠指定落點後再按 [E] 釋放（剩 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s）`;
   else if (f.casting) promptText = "🏪 販賣機操作讀條中…（期間不可移動，受擊會中斷暈眩）";
   else if (f.switching) promptText = "🔄 切換裝備讀條中…（受擊會中斷並暈眩）";
-  else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [F] 開啟商店（金幣 ${f.coins}）`;
-  else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [F] 一鍵裝入空槽`;
-  else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [F] 一鍵裝入空槽`;
+  else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [G] 開啟商店（金幣 ${f.coins}）`;
+  else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [G] 一鍵裝入空槽`;
+  else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [G] 一鍵裝入空槽`;
   if (promptText) {
     promptEl.textContent = promptText;
     promptEl.classList.add("visible");
@@ -1350,12 +1350,12 @@ function renderSkillBarAndShop() {
       </button>
       ${hotbarBtns}
       <button class="sk-btn ${rReady ? "gold" : "on-cd"}" ${rReady ? "" : "disabled"} onclick="triggerSmartTransform()">
-        <span class="sk-key">R</span>
+        <span class="sk-key">F</span>
         <span class="sk-name">${rTitle}</span>
         <span class="sk-sub">${f.form === "HUMAN" ? "回能中" : `能量 ${f.energy.toFixed(0)}`}</span>
       </button>
       <button class="sk-btn ${f.near_vm ? "gold" : ""}" onclick="triggerSmartInteract()">
-        <span class="sk-key">F</span>
+        <span class="sk-key">G</span>
         <span class="sk-name">${f.near_vm ? "販賣機" : "互動/包"}</span>
         <span class="sk-sub">💰 ${f.coins}</span>
       </button>
@@ -1651,9 +1651,9 @@ window.addEventListener("keydown", e => {
       else { shopOpen = true; nearVmDismissed = false; }
       lastShopKey = "";
       renderSkillBarAndShop();
-    } else if (e.code === "KeyF") {
+    } else if (e.code === "KeyG") {
       triggerSmartInteract();
-    } else if (e.code === "KeyR") {
+    } else if (e.code === "KeyF") {
       triggerSmartTransform();
     } else if (e.code === "KeyE") {
       castSelectedSkill();

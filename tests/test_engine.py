@@ -501,6 +501,25 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(len(sim.projectiles), 1)
         self.assertGreater(sim.projectiles[0].ttl_ticks, 10)  # 28 / 2.2 = 13 ticks
 
+        # 4. 元素盔甲不應把普攻改成發波，而是直接為普攻與武器附帶對應元素
+        sim.projectiles.clear()
+        f1.x, f1.y = 50.0, 50.0
+        f2.x, f2.y = 52.5, 50.0
+        f1.driver.equipped_armors = ["fire_armor"]
+        f1.attack_mode = AttackMode.BASIC
+        f2.statuses.clear()
+        sim._perform_attack(f1)
+        self.assertEqual(len(sim.projectiles), 0)  # 不再發射 11m 投射物波
+        self.assertIn(StatusType.BURN, f2.statuses)  # 普攻直接附帶火元素灼燒
+
+        # 5. 肉身狀態也可以先切換／裝好 Armor 與 Finisher 道具
+        f1.form = FormState.HUMAN
+        f1.bag_armors = ["reinforce_armor"]
+        f1.bag_finishers = ["final_impact"]
+        sim._execute_action(f1, BotAction(action=ActionType.SWAP_ARMOR, slot_index=0, item_id="reinforce_armor"))
+        self.assertEqual(f1.switching_ticks, 6)
+        self.assertIsNotNone(f1.pending_switch_action)
+
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
         sim = GameSimulation(num_fighters=len(roster), schedule_mode="COMPACT", seed=99, bot_factories=roster)
