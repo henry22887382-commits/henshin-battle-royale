@@ -1813,6 +1813,13 @@
         vb.fillBox(i, -1, curve - 1, i, 1, curve + 1, pal.main, true);
         vb.put(i, 0, curve + 2, pal.core, true);
       }
+    } else if (style === "KI_BLAST") {
+      // 氣功拳：超大體積發光氣功彈（直徑 ~1.2m）
+      vb.fillSphere(0, 0, 0, 11.5, (x, y, z, frac) => (frac < 0.45 ? "!#FFFFFF" : (frac < 0.78 ? 0x38BDF8 : 0x0284C7)), true, 1.0, 1.4, 3);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        vb.put(Math.round(Math.cos(a) * 13), Math.round(Math.sin(a) * 4), Math.round(Math.sin(a) * 13), "!#BAE6FD", true);
+      }
     } else if (style === "FLAME" || style === "CANNON") {
       // 多色實心體素火球/電漿砲彈（中心最亮）
       const r = style === "CANNON" ? 7.5 : 6.0;
@@ -2469,13 +2476,44 @@
           this.emitSparks(v.x, v.y, 1.4, 14, 0xFCA5A5, 13);
           if (this.onShake) this.onShake(2.2, v.x, v.y);
           this.floatingTexts.push({ x: v.x, y: v.y, z: 3.5, text: "☠ ELIMINATED!", color: "#ef4444", big: true, life: 48, maxLife: 48 });
+        } else if (v.kind === "TIME_FREEZE_RING") {
+          const rad = Math.max(8.0, v.r || 24.0);
+          this.pRing.emit({ x: v.x, y: 0.25, z: v.y, life: 0.9, s0: 0.5, s1: rad * 0.42, color: 0xA855F7, pop: 0.03 });
+          this.pRing.emit({ x: v.x, y: 0.65, z: v.y, life: 0.75, s0: 0.3, s1: rad * 0.28, color: 0x38BDF8, pop: 0.03 });
+          this.emitSparks(v.x, v.y, wz, 16, 0xE879F9, 13);
+          if (this.onShake) this.onShake(1.6, v.x, v.y);
+        } else if (v.kind === "LOB_BOMB") {
+          const sx = v.x, sy = v.y, tx = v.tx ?? v.x, ty = v.ty ?? v.y;
+          const life = Math.max(0.25, (v.max_ttl || 10) / 20);
+          const col = parseHex(v.color, 0xA855F7);
+          const bombMat = new THREE.MeshBasicMaterial({ color: col });
+          const bomb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), bombMat);
+          bomb.position.set(sx, wz + 0.4, sy);
+          this.scene.add(bomb);
+          this.activeFx.push({
+            obj: bomb, mats: [bombMat], age: 0, life,
+            update(u, dt) {
+              bomb.position.set(sx + (tx - sx) * u, (wz + 0.4) * (1 - u) + Math.sin(u * Math.PI) * 4.5 + 0.3, sy + (ty - sy) * u);
+              bomb.rotation.x += 8 * dt;
+              bomb.rotation.z += 6 * dt;
+            },
+          });
         } else if (v.kind === "RING") {
           const elem = v.element || "NONE";
           const pal = elementColors(elem);
           const hex = elem !== "NONE" ? pal.main : parseHex(v.color, 0x38BDF8);
           const rad = Math.max(2.0, v.r || 4.0);
           this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.44, s0: 0.35, s1: Math.max(1.2, rad * 0.50), color: hex, pop: 0.02 });
-          if (elem === "FIRE") {
+          if (v.finisher_id === "requiem_lullaby") {
+            // 安魂搖籃曲：三層擴散紫藍催眠音波環 + 飄浮睡眠氣泡
+            this.pRing.emit({ x: v.x, y: 0.38, z: v.y, life: 0.65, s0: 0.25, s1: rad * 0.48, color: 0xA855F7, pop: 0.02 });
+            this.pRing.emit({ x: v.x, y: 0.72, z: v.y, life: 0.85, s0: 0.15, s1: rad * 0.42, color: 0x818CF8, pop: 0.02 });
+            this.emitPuffs(v.x, v.y, 1.0, 10, 0xC084FC, rad * 0.38, 2.2, 0.85);
+          } else if (v.finisher_id === "venom_throw") {
+            // 惡毒投擲落地爆裂：紫綠毒液飛濺碎塊 + 濃霧
+            this.emitChips(v.x, v.y, 0.4, 14, [0xA855F7, 0x7E22CE, 0x84CC16], 9.0);
+            this.emitPuffs(v.x, v.y, 0.5, 10, 0x9333EA, rad * 0.42, 2.6, 1.05);
+          } else if (elem === "FIRE") {
             // 火元素標準積木：白閃 + 環狀爆衝體素烈焰 + 上升黑煙 + 餘燼火星
             this.pFlash.emit({ x: v.x, y: wz + 0.3, z: v.y, life: 0.14, s0: 1.0, s1: 2.2, pop: 0.02 });
             for (let i = 0; i < 12; i++) {
@@ -3590,6 +3628,7 @@
     buildLootDropModel,
     buildFighterRig,
     buildMonsterRig,
+    getProjectileMesh,
     getZoneTexture,
   };
   global.ArtEngine = ArtEngine;

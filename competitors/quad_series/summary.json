@@ -1,0 +1,65 @@
+{
+  "total_matches": 180,
+  "leaderboard": [
+    {
+      "name": "sonnet",
+      "slots": 270,
+      "points": 2141,
+      "avg_points": 7.93,
+      "wins": 101,
+      "slot_win_rate": 37.4,
+      "avg_placement": 2.5,
+      "avg_kills": 0.99,
+      "avg_damage": 72.3,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_ms": 1.14,
+      "max_p99_ms": 2.794
+    },
+    {
+      "name": "strong_bot",
+      "slots": 270,
+      "points": 1272,
+      "avg_points": 4.71,
+      "wins": 50,
+      "slot_win_rate": 18.5,
+      "avg_placement": 3.59,
+      "avg_kills": 0.48,
+      "avg_damage": 45.6,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_ms": 1.014,
+      "max_p99_ms": 1.992
+    },
+    {
+      "name": "6.2sol",
+      "slots": 270,
+      "points": 1218,
+      "avg_points": 4.51,
+      "wins": 13,
+      "slot_win_rate": 4.8,
+      "avg_placement": 3.72,
+      "avg_kills": 0.71,
+      "avg_damage": 44.1,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_ms": 0.711,
+      "max_p99_ms": 1.507
+    },
+    {
+      "name": "opus",
+      "slots": 270,
+      "points": 773,
+      "avg_points": 2.86,
+      "wins": 16,
+      "slot_win_rate": 5.9,
+      "avg_placement": 4.18,
+      "avg_kills": 0.16,
+      "avg_damage": 18.2,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_ms": 0.63,
+      "max_p99_ms": 1.769
+    }
+  ]
+}

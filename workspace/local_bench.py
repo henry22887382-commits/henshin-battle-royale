@@ -11,7 +11,11 @@ import sys
 from pathlib import Path
 
 WS_DIR = Path(__file__).resolve().parent
-ROOT_DIR = WS_DIR.parent
+ROOT_DIR = WS_DIR
+for _cand in (WS_DIR, *WS_DIR.parents):
+    if (_cand / "arena").is_dir() and (_cand / "engine").is_dir():
+        ROOT_DIR = _cand
+        break
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 

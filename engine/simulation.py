@@ -38,8 +38,9 @@ TICK_RATE = 20
 HUMAN_DELAY_TICKS = 3  # 150ms 模擬人腦延遲
 MAX_ACTIONS_PER_SEC = 6  # 操作頻率上限（每秒最多 6 次主動技能/切換/互動指令）
 RETRANSFORM_THRESHOLD = 60.0  # 解除變身後須回復至 60% 方可再度變身
-BASE_VISION = 36.0
-AIR_VISION = 52.0
+BASE_VISION = 26.0
+AIR_VISION = 38.0
+REAR_VISION_RATIO = 0.55
 MAX_MATCH_TICKS = 18000  # 15 分鐘 (20 Tick/s)
 
 HIGH_TIER_ARMORS = [aid for aid, a in ARMOR_POOL.items() if a.tier >= 3]
@@ -462,6 +463,16 @@ class GameSimulation:
         p = POWER_POOL[f.driver.equipped_power]
         base = AIR_VISION if f.z_layer == ZLayer.AIR else BASE_VISION
         return base + p.vision_bonus
+
+    def _directional_vision(self, viewer: Fighter, dx: float, dy: float, base_vr: float) -> float:
+        """身前 180° 滿視野，背後視野依朝向平滑縮小至 REAR_VISION_RATIO (55%)。"""
+        d = math.hypot(dx, dy)
+        if d < 1e-4:
+            return base_vr
+        dot = (dx * viewer.facing_x + dy * viewer.facing_y) / d
+        if dot >= 0.0:
+            return base_vr
+        return base_vr * (1.0 + (1.0 - REAR_VISION_RATIO) * dot)
 
     def _has_xray(self, f: Fighter) -> float:
         p = POWER_POOL[f.driver.equipped_power]
@@ -1607,9 +1618,16 @@ class GameSimulation:
                         style=w.attack_style,
                     )
             else:
+                extra_rng = 0.0
+                if enchant_mult > 1.0:
+                    ox, oy = f.x, f.y
+                    self._displace_fighter(f, f.facing_x * 3.0, f.facing_y * 3.0, slide=True)
+                    self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 8, "max_ttl": 8})
+                    extra_rng = 1.6
+                    f.attack_cd += 4
                 self._melee_hit(
                     f,
-                    w.attack_range + p_def.melee_range_bonus,
+                    w.attack_range + p_def.melee_range_bonus + extra_rng,
                     dmg,
                     elem,
                     push=w.push_force * p_def.push_mult,
@@ -1625,7 +1643,7 @@ class GameSimulation:
             f.attack_anim_ticks = 10
             f.attack_anim_max = 10
             f.attack_anim_style = "STAB"
-            f.attack_anim_range = 2.5 + p_def.melee_range_bonus
+            f.attack_anim_range = 3.2 + p_def.melee_range_bonus
             dmg = 7.5 * (p_def.atk_mult + a_stats["atk_bonus"]) * power_mult * crit_mult
             self._melee_hit(f, f.attack_anim_range, dmg, extra_elem, push=1.5 * p_def.push_mult, style="STAB")
 
@@ -1646,6 +1664,17 @@ class GameSimulation:
         if fin.freeze_time_ticks > 0:
             self.time_freeze_owner = f.id
             self.time_freeze_ticks = fin.freeze_time_ticks
+            self._emit_vfx({
+                "kind": "TIME_FREEZE_RING",
+                "x": f.x,
+                "y": f.y,
+                "z": int(f.z_layer),
+                "r": 24.0,
+                "color": "#a855f7",
+                "label": f"⏳ {fin.name} (時停12.3s)",
+                "ttl": 20,
+                "max_ttl": 20,
+            })
             self.add_event("TIME_FREEZE", f"{f.name} 施放「{fin.name}」時間暫停 12.3 秒！", f.x, f.y, "#a855f7")
             return
 
@@ -1674,22 +1703,46 @@ class GameSimulation:
                     bx = target.x - target.facing_x * 1.8
                     by = target.y - target.facing_y * 1.8
                     if not self._is_blocked(bx, by, f.z_layer):
+                        self._emit_vfx({"kind": "DASH_TRAIL", "x": f.x, "y": f.y, "tx": bx, "ty": by, "z": int(f.z_layer), "ttl": 10, "max_ttl": 10})
                         f.x, f.y = bx, by
+                    f.attack_anim_ticks = 8
+                    f.attack_anim_max = 8
+                    f.attack_anim_style = "STAB"
                     self._apply_damage(target, fin.damage * p_mult * 1.35, f, Element.NONE, push_force=1.5, src_x=f.x, src_y=f.y)
+                    self._emit_vfx({"kind": "STAB", "x": f.x, "y": f.y, "tx": target.x, "ty": target.y, "z": int(f.z_layer), "element": "NONE", "label": fin.name, "ttl": 10, "max_ttl": 10})
                     self.add_event("FINISHER", f"{f.name} 自視線外發動「{fin.name}」瞬移背刺！", target.x, target.y, "#f43f5e")
                 else:
                     # 正面視線內無法觸發瞬移背刺，改為一般突進斬擊
                     self._displace_fighter(f, f.facing_x * 4.5, f.facing_y * 4.5, slide=True)
                     self._melee_hit(f, 3.6, fin.damage * p_mult * 0.75, Element.NONE, push=1.5, style="STAB")
+                    self._emit_vfx({"kind": "STAB", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 3.0, "ty": f.y + f.facing_y * 3.0, "z": int(f.z_layer), "element": "NONE", "label": fin.name, "ttl": 10, "max_ttl": 10})
                     self.add_event("FINISHER", f"{f.name} 正面施放「{fin.name}」（未達視線外條件）", f.x, f.y, "#fb7185")
                 return
 
         if fin.is_enchant and self._primary_weapon_armor(f):
             f.enchant_charges += 1
+            if fin.id == "final_impact":
+                # 最終衝擊（附魔類）：蓄力附魔下次武器普攻，若當前無敵手貼臉則純蓄力，給出明顯武器強化光效
+                self._emit_vfx({
+                    "kind": "RING",
+                    "x": f.x,
+                    "y": f.y,
+                    "z": int(f.z_layer),
+                    "r": 3.2,
+                    "element": "NONE",
+                    "finisher_id": fin.id,
+                    "color": "#facc15",
+                    "label": f"⚔ {fin.name}・武器附魔!",
+                    "ttl": 14,
+                    "max_ttl": 14,
+                })
+                self.add_event("FINISHER", f"{f.name} 施放「{fin.name}」強化下一次武器攻擊！", f.x, f.y, "#facc15")
+                return
 
+        ox, oy = f.x, f.y
         if fin.jumps_z:
             f.z_layer = ZLayer.AIR
-            f.z_air_timer = 20
+            f.z_air_timer = 14
 
         if fin.dash_distance > 0.0:
             self._displace_fighter(
@@ -1699,11 +1752,107 @@ class GameSimulation:
                 ignore_low=fin.jumps_z,
                 slide=True,
             )
+            if not fin.jumps_z:
+                self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 10, "max_ttl": 10})
 
         # 氣功拳：無前搖大型高推擠彈道
         if fin.id == "ki_fist":
-            self._spawn_projectile(f, fin.damage * p_mult, fin.element, True, push=fin.push_force, radius=1.5)
+            self._spawn_projectile(f, fin.damage * p_mult, fin.element, True, push=fin.push_force, radius=1.5, style="KI_BLAST")
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.4, "element": "WIND", "color": "#38bdf8", "label": fin.name, "ttl": 10, "max_ttl": 10})
             self.add_event("FINISHER", f"{f.name} 施放「{fin.name}」！", f.x, f.y, "#38bdf8")
+            return
+
+        # 幻想墜擊 / 真・最終幻想墜擊：躍上高空 → 9 Tick 後墜地砸擊 (SLAM)
+        if fin.id in ("fantasy_drop", "true_final_fantasy_drop"):
+            tx = max(2.0, min(MAP_SIZE - 2.0, f.x + f.facing_x * (fin.range_radius * 0.45)))
+            ty = max(2.0, min(MAP_SIZE - 2.0, f.y + f.facing_y * (fin.range_radius * 0.45)))
+            col = "#f97316" if fin.id == "true_final_fantasy_drop" else "#facc15"
+            self.pending_strikes.append({
+                "kind": "DROP_SLAM",
+                "owner_id": f.id,
+                "x": tx,
+                "y": ty,
+                "r": fin.range_radius,
+                "damage": fin.damage * p_mult,
+                "element": Element.FIRE if fin.id == "true_final_fantasy_drop" else Element.WIND,
+                "push": fin.push_force,
+                "ignores_defense": fin.ignores_defense,
+                "destruct": fin.destruct_obstacles,
+                "delay": 9,
+                "label": fin.name,
+            })
+            self._emit_vfx({
+                "kind": "WARNING_RING",
+                "x": tx,
+                "y": ty,
+                "z": 0,
+                "r": fin.range_radius,
+                "color": col,
+                "label": f"⬇ {fin.name}",
+                "ttl": 9,
+                "max_ttl": 9,
+            })
+            self.add_event("FINISHER", f"{f.name} 躍入高空發動「{fin.name}」！", tx, ty, col)
+            return
+
+        # 必殺・拔刀：高速突進後大扇形居合斬 (SLASH)
+        if fin.id == "iaido_finisher":
+            f.attack_anim_ticks = 9
+            f.attack_anim_max = 9
+            f.attack_anim_style = "SLASH"
+            tx = max(2.0, min(MAP_SIZE - 2.0, f.x + f.facing_x * (fin.range_radius * 0.7)))
+            ty = max(2.0, min(MAP_SIZE - 2.0, f.y + f.facing_y * (fin.range_radius * 0.7)))
+            self._emit_vfx({
+                "kind": "SLASH",
+                "x": f.x,
+                "y": f.y,
+                "tx": tx,
+                "ty": ty,
+                "z": int(f.z_layer),
+                "r": fin.range_radius,
+                "element": "NONE",
+                "label": f"⚡ {fin.name}",
+                "ttl": 10,
+                "max_ttl": 10,
+            })
+            self._aoe_hit(
+                f, tx, ty, fin.range_radius, fin.damage * p_mult, Element.NONE,
+                push_force=fin.push_force, is_3d=False, ignores_defense=fin.ignores_defense,
+            )
+            self.add_event("FINISHER", f"{f.name} 突進施放「{fin.name}」居合斬！", tx, ty, "#f43f5e")
+            return
+
+        # 絞殺摔技：近身破防抓取並重摔砸地 (SLAM + 短暫倒地)
+        if fin.id == "strangle_slam":
+            grab_target = None
+            best_d = fin.range_radius + 0.8
+            for other in self.fighters:
+                if other.id != f.id and other.form != FormState.ELIMINATED:
+                    d = math.hypot(other.x - f.x, other.y - f.y)
+                    if d <= best_d:
+                        best_d = d
+                        grab_target = other
+            sx = grab_target.x if grab_target else max(2.0, min(MAP_SIZE - 2.0, f.x + f.facing_x * 1.8))
+            sy = grab_target.y if grab_target else max(2.0, min(MAP_SIZE - 2.0, f.y + f.facing_y * 1.8))
+            self._emit_vfx({
+                "kind": "SLAM",
+                "x": f.x,
+                "y": f.y,
+                "tx": sx,
+                "ty": sy,
+                "z": int(f.z_layer),
+                "r": fin.range_radius,
+                "element": "NONE",
+                "label": f"💥 {fin.name}",
+                "ttl": 14,
+                "max_ttl": 14,
+            })
+            if grab_target:
+                self._apply_damage(grab_target, fin.damage * p_mult, f, Element.NONE, push_force=fin.push_force, src_x=f.x, src_y=f.y, ignore_defense=True)
+                self._apply_status(grab_target, StatusType.STUN, 14)
+            else:
+                self._aoe_hit(f, sx, sy, fin.range_radius, fin.damage * p_mult, Element.NONE, push_force=fin.push_force, ignores_defense=True)
+            self.add_event("FINISHER", f"{f.name} 發動「{fin.name}」破防重摔！", sx, sy, "#f97316")
             return
 
         # 聖裁：賦予 3 秒 5× 透視視野擴張 + 延遲 14 Tick 落雷預警
@@ -1765,9 +1914,48 @@ class GameSimulation:
             self.add_event("FINISHER", f"{f.name} 發動「{fin.name}」高速四連亂舞！", f.x, f.y, "#f43f5e")
             return
 
+        # 惡毒投擲：拋物線投擲毒炸彈，10 Tick 落地後爆開毒霧
         if fin.id == "venom_throw":
-            self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "POISON_CLOUD", tx, ty, fin.range_radius, ttl_ticks=120))
+            self._emit_vfx({
+                "kind": "LOB_BOMB",
+                "x": f.x,
+                "y": f.y,
+                "tx": tx,
+                "ty": ty,
+                "z": int(f.z_layer),
+                "r": fin.range_radius,
+                "color": "#a855f7",
+                "label": f"☠ {fin.name}",
+                "ttl": 10,
+                "max_ttl": 10,
+            })
+            self.pending_strikes.append({
+                "kind": "VENOM_BOMB",
+                "owner_id": f.id,
+                "x": tx,
+                "y": ty,
+                "r": fin.range_radius,
+                "damage": fin.damage * p_mult,
+                "element": fin.element,
+                "push": fin.push_force,
+                "ignores_defense": fin.ignores_defense,
+                "destruct": fin.destruct_obstacles,
+                "status": fin.applies_status,
+                "status_dur": fin.status_duration,
+                "delay": 10,
+                "label": fin.name,
+            })
+            self.add_event("FINISHER", f"{f.name} 投擲「{fin.name}」毒炸彈！", tx, ty, "#a855f7")
+            return
 
+        ring_col = (
+            "#a855f7" if fin.id == "requiem_lullaby"
+            else ("#f97316" if fin.element == Element.FIRE
+                  else ("#facc15" if fin.element == Element.ELECTRIC
+                        else ("#38bdf8" if fin.element == Element.WATER
+                              else ("#67e8f9" if fin.element == Element.ICE
+                                    else ("#4ade80" if fin.element == Element.WIND else "#f43f5e")))))
+        )
         self._emit_vfx({
             "kind": "RING",
             "x": tx,
@@ -1776,15 +1964,10 @@ class GameSimulation:
             "r": fin.range_radius,
             "element": fin.element.value,
             "finisher_id": fin.id,
-            "color": (
-                "#f97316" if fin.element == Element.FIRE
-                else ("#facc15" if fin.element == Element.ELECTRIC
-                      else ("#38bdf8" if fin.element == Element.WATER
-                            else ("#67e8f9" if fin.element == Element.ICE
-                                  else ("#4ade80" if fin.element == Element.WIND else "#f43f5e"))))
-            ),
-            "ttl": 12,
-            "max_ttl": 12,
+            "color": ring_col,
+            "label": fin.name,
+            "ttl": 14,
+            "max_ttl": 14,
         })
         self._aoe_hit(
             f,
@@ -1854,8 +2037,16 @@ class GameSimulation:
         poison_build: float = 0.0,
         style: str = "SLASH",
     ) -> None:
-        hx = attacker.x + attacker.facing_x * (rng_radius * 0.55)
-        hy = attacker.y + attacker.facing_y * (rng_radius * 0.55)
+        # 依近戰武器類型給予動作踏步與特性加成
+        if style == "THRUST":
+            self._displace_fighter(attacker, attacker.facing_x * 1.1, attacker.facing_y * 1.1, slide=True)
+        elif style == "SLASH":
+            self._displace_fighter(attacker, attacker.facing_x * 0.8, attacker.facing_y * 0.8, slide=True)
+
+        center_fac = 0.42 if style == "WHIP" else 0.55
+        hit_r = rng_radius * (0.92 if style == "WHIP" else 0.75)
+        hx = attacker.x + attacker.facing_x * (rng_radius * center_fac)
+        hy = attacker.y + attacker.facing_y * (rng_radius * center_fac)
         self._emit_vfx({
             "kind": style if style in ("THRUST", "WHIP", "SLAM", "STAB") else "SLASH",
             "x": attacker.x,
@@ -1868,15 +2059,40 @@ class GameSimulation:
             "ttl": 7,
             "max_ttl": 7,
         })
+
+        # 依類型套用單體判定加成（保留 _aoe_hit 對怪物/裝置/元素的完整處理）
+        eff_dmg = dmg * (1.12 if style == "SLASH" else (1.15 if style == "SLAM" else 1.0))
+        if style in ("STAB", "THRUST", "SLAM"):
+            for other in self.fighters:
+                if other.id == attacker.id or other.form == FormState.ELIMINATED:
+                    continue
+                if not is_3d and other.z_layer != attacker.z_layer:
+                    continue
+                if math.hypot(other.x - hx, other.y - hy) > hit_r:
+                    continue
+                d_self = math.hypot(other.x - attacker.x, other.y - attacker.y)
+                if style == "STAB" and d_self > 1e-4:
+                    # 刺擊：目標未面向攻擊者時額外 +28% 側背刺加成
+                    dot = ((attacker.x - other.x) * other.facing_x + (attacker.y - other.y) * other.facing_y) / d_self
+                    if dot < 0.2:
+                        self._apply_damage(other, eff_dmg * 0.28, attacker, Element.NONE, push_force=0.0, src_x=attacker.x, src_y=attacker.y)
+                elif style == "THRUST" and d_self >= rng_radius * 0.55:
+                    # 突刺：槍尖距離額外 +20% 精準穿刺傷與擊退
+                    self._apply_damage(other, eff_dmg * 0.20, attacker, element, push_force=push * 0.25, src_x=attacker.x, src_y=attacker.y)
+                elif style == "SLAM" and d_self <= rng_radius * 0.7:
+                    # 重擊：近身重砸附帶 8 Tick 震暈
+                    self._apply_status(other, StatusType.STUN, 8)
+
         self._aoe_hit(
             attacker,
             hx,
             hy,
-            rng_radius * 0.75,
-            dmg,
+            hit_r,
+            eff_dmg,
             element,
             push_force=push,
             is_3d=is_3d,
+            ignores_defense=(style == "SLAM"),
             destruct_mult=destruct_mult,
             pull_z_down=pull_z_down,
             sleep_build=sleep_build,
@@ -2699,6 +2915,47 @@ class GameSimulation:
                                 push=st["push"],
                                 style="SLASH",
                             )
+                        elif st.get("kind") == "DROP_SLAM":
+                            owner.z_layer = ZLayer.GROUND
+                            owner.z_air_timer = 0
+                            self._displace_fighter(owner, (st["x"] - owner.x) * 0.65, (st["y"] - owner.y) * 0.65, ignore_low=True, slide=True)
+                            self._emit_vfx({
+                                "kind": "SLAM",
+                                "x": st["x"],
+                                "y": st["y"],
+                                "tx": st["x"],
+                                "ty": st["y"],
+                                "z": 0,
+                                "r": st["r"],
+                                "element": st["element"].value,
+                                "ttl": 16,
+                                "max_ttl": 16,
+                            })
+                            self._aoe_hit(
+                                owner, st["x"], st["y"], st["r"], st["damage"], st["element"],
+                                push_force=st["push"], is_3d=True, ignores_defense=st["ignores_defense"],
+                                force_destroy_obstacles=st["destruct"],
+                            )
+                            self.add_event("FINISHER", f"{owner.name} 的「{st['label']}」墜地重擊！", st["x"], st["y"], "#f97316")
+                        elif st.get("kind") == "VENOM_BOMB":
+                            self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "POISON_CLOUD", st["x"], st["y"], st["r"], ttl_ticks=120))
+                            self._emit_vfx({
+                                "kind": "RING",
+                                "x": st["x"],
+                                "y": st["y"],
+                                "z": 0,
+                                "r": st["r"],
+                                "element": "NONE",
+                                "finisher_id": "venom_throw",
+                                "color": "#a855f7",
+                                "ttl": 14,
+                                "max_ttl": 14,
+                            })
+                            self._aoe_hit(
+                                owner, st["x"], st["y"], st["r"], st["damage"], st["element"],
+                                push_force=st["push"], is_3d=True, status=st.get("status"), status_dur=st.get("status_dur", 60),
+                            )
+                            self.add_event("FINISHER", f"{owner.name} 的「{st['label']}」毒彈爆開！", st["x"], st["y"], "#a855f7")
                         else:
                             self._emit_vfx({
                                 "kind": "BEAM_STRIKE",
@@ -2800,8 +3057,9 @@ class GameSimulation:
         vr = self._vision_radius(viewer) if vis_r is None else vis_r
         dx = tx - viewer.x
         dy = ty - viewer.y
+        eff_vr = self._directional_vision(viewer, dx, dy, vr)
         d2 = dx * dx + dy * dy
-        if d2 > vr * vr:
+        if d2 > eff_vr * eff_vr:
             return False
         if not check_los:
             return True
@@ -2831,6 +3089,9 @@ class GameSimulation:
                 "viewer_id": viewer.id,
                 "x": round(viewer.x, 2),
                 "y": round(viewer.y, 2),
+                "facing_x": round(viewer.facing_x, 3),
+                "facing_y": round(viewer.facing_y, 3),
+                "rear_vision_ratio": REAR_VISION_RATIO,
                 "z_layer": int(viewer.z_layer),
                 "vision_radius": round(vis_r, 1),
                 "xray_radius": round(xray_r, 1),
@@ -2840,8 +3101,11 @@ class GameSimulation:
         for f in self.fighters:
             visible = True
             if viewer is not None and f.id != viewer.id and f.form != FormState.ELIMINATED:
-                d = math.hypot(f.x - viewer.x, f.y - viewer.y)
-                if d > vis_r:
+                dx = f.x - viewer.x
+                dy = f.y - viewer.y
+                d = math.hypot(dx, dy)
+                eff_vr = self._directional_vision(viewer, dx, dy, vis_r)
+                if d > eff_vr:
                     visible = False
                 elif self._is_stealthed(f) and d > xray_r and (f.stealth_ticks > 0 or d > 8.0):
                     visible = False

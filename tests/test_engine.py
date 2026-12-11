@@ -301,7 +301,9 @@ class TestGameEngine(unittest.TestCase):
         sim._perform_finisher(f1, 0)
         self.assertEqual(f1.xray_boost_ticks, 60)
         self.assertEqual(len(sim.pending_strikes), 1)
-        self.assertGreater(sim._has_xray(f1), 150.0)
+        self.assertGreaterEqual(sim._has_xray(f1), sim._vision_radius(f1) * 5.0 - 1e-6)
+        # 背後視野應小於身前視野
+        self.assertLess(sim._directional_vision(f1, -f1.facing_x, -f1.facing_y, 26.0), 20.0)
 
         # 暗殺心法：敵人背對我方（視線外）時觸發瞬移背刺
         sim.arena.obstacles.clear()

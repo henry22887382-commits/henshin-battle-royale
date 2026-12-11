@@ -1,0 +1,280 @@
+{
+  "total_matches": 600,
+  "overall": {
+    "sonnet": {
+      "slots": 1800,
+      "wins": 533,
+      "points": 12778,
+      "kills": 1733,
+      "placement": 5133,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_points": 7.1,
+      "avg_placement": 2.85,
+      "avg_kills": 0.96,
+      "team_win_rate": 88.8
+    },
+    "opus": {
+      "slots": 1800,
+      "wins": 67,
+      "points": 5440,
+      "kills": 476,
+      "placement": 7467,
+      "timeouts": 0,
+      "crashes": 0,
+      "avg_points": 3.02,
+      "avg_placement": 4.15,
+      "avg_kills": 0.26,
+      "team_win_rate": 11.2
+    }
+  },
+  "by_sonnet_count": {
+    "1": {
+      "matches": 120,
+      "sonnet": {
+        "slots": 120,
+        "wins": 84,
+        "points": 1476,
+        "kills": 243,
+        "placement": 192,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 12.3,
+        "avg_placement": 1.6,
+        "avg_kills": 2.02,
+        "team_win_rate": 70.0
+      },
+      "opus": {
+        "slots": 600,
+        "wins": 36,
+        "points": 2140,
+        "kills": 185,
+        "placement": 2328,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 3.57,
+        "avg_placement": 3.88,
+        "avg_kills": 0.31,
+        "team_win_rate": 30.0
+      }
+    },
+    "2": {
+      "matches": 120,
+      "sonnet": {
+        "slots": 240,
+        "wins": 106,
+        "points": 2124,
+        "kills": 303,
+        "placement": 572,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 8.85,
+        "avg_placement": 2.38,
+        "avg_kills": 1.26,
+        "team_win_rate": 88.3
+      },
+      "opus": {
+        "slots": 480,
+        "wins": 14,
+        "points": 1522,
+        "kills": 140,
+        "placement": 1948,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 3.17,
+        "avg_placement": 4.06,
+        "avg_kills": 0.29,
+        "team_win_rate": 11.7
+      }
+    },
+    "3": {
+      "matches": 120,
+      "sonnet": {
+        "slots": 360,
+        "wins": 108,
+        "points": 2624,
+        "kills": 349,
+        "placement": 984,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 7.29,
+        "avg_placement": 2.73,
+        "avg_kills": 0.97,
+        "team_win_rate": 90.0
+      },
+      "opus": {
+        "slots": 360,
+        "wins": 12,
+        "points": 1026,
+        "kills": 96,
+        "placement": 1536,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 2.85,
+        "avg_placement": 4.27,
+        "avg_kills": 0.27,
+        "team_win_rate": 10.0
+      }
+    },
+    "4": {
+      "matches": 120,
+      "sonnet": {
+        "slots": 480,
+        "wins": 116,
+        "points": 3098,
+        "kills": 392,
+        "placement": 1427,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 6.45,
+        "avg_placement": 2.97,
+        "avg_kills": 0.82,
+        "team_win_rate": 96.7
+      },
+      "opus": {
+        "slots": 240,
+        "wins": 4,
+        "points": 532,
+        "kills": 43,
+        "placement": 1093,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 2.22,
+        "avg_placement": 4.55,
+        "avg_kills": 0.18,
+        "team_win_rate": 3.3
+      }
+    },
+    "5": {
+      "matches": 120,
+      "sonnet": {
+        "slots": 600,
+        "wins": 119,
+        "points": 3456,
+        "kills": 446,
+        "placement": 1958,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 5.76,
+        "avg_placement": 3.26,
+        "avg_kills": 0.74,
+        "team_win_rate": 99.2
+      },
+      "opus": {
+        "slots": 120,
+        "wins": 1,
+        "points": 220,
+        "kills": 12,
+        "placement": 562,
+        "timeouts": 0,
+        "crashes": 0,
+        "avg_points": 1.83,
+        "avg_placement": 4.68,
+        "avg_kills": 0.1,
+        "team_win_rate": 0.8
+      }
+    }
+  },
+  "by_round": {
+    "1": {
+      "matches": 30,
+      "sonnet_wins": 25,
+      "opus_wins": 5
+    },
+    "2": {
+      "matches": 30,
+      "sonnet_wins": 28,
+      "opus_wins": 2
+    },
+    "3": {
+      "matches": 30,
+      "sonnet_wins": 27,
+      "opus_wins": 3
+    },
+    "4": {
+      "matches": 30,
+      "sonnet_wins": 27,
+      "opus_wins": 3
+    },
+    "5": {
+      "matches": 30,
+      "sonnet_wins": 24,
+      "opus_wins": 6
+    },
+    "6": {
+      "matches": 30,
+      "sonnet_wins": 23,
+      "opus_wins": 7
+    },
+    "7": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "8": {
+      "matches": 30,
+      "sonnet_wins": 28,
+      "opus_wins": 2
+    },
+    "9": {
+      "matches": 30,
+      "sonnet_wins": 28,
+      "opus_wins": 2
+    },
+    "10": {
+      "matches": 30,
+      "sonnet_wins": 28,
+      "opus_wins": 2
+    },
+    "11": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "12": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "13": {
+      "matches": 30,
+      "sonnet_wins": 30,
+      "opus_wins": 0
+    },
+    "14": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "15": {
+      "matches": 30,
+      "sonnet_wins": 29,
+      "opus_wins": 1
+    },
+    "16": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "17": {
+      "matches": 30,
+      "sonnet_wins": 27,
+      "opus_wins": 3
+    },
+    "18": {
+      "matches": 30,
+      "sonnet_wins": 27,
+      "opus_wins": 3
+    },
+    "19": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    },
+    "20": {
+      "matches": 30,
+      "sonnet_wins": 26,
+      "opus_wins": 4
+    }
+  }
+}

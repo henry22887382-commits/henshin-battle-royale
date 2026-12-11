@@ -56,3 +56,9 @@
   2. **零依賴選手包（`workspace/`）**：新增唯讀 `workspace/arena_sdk.py`（自動從 `engine/pools.py` 生成，含 24 Power / 28 Armor / 16 Finisher 數值表與 JSONL Runner）、權威規則書 `workspace/RULES.md`（含 10 步單 Tick 結算順序）、開賽與中場提示詞 `workspace/prompt.md` / `workspace/prompt_halftime.md`、3 階官方陪練 `workspace/sparring/lv1_basic.py` / `lv2_eco.py` / `lv3_tactical.py`、單檔提交範本 `workspace/submission/bot.py`、以及一鍵跑分器 `workspace/local_bench.py`。
   3. **獨立子進程沙盒與配對種子積分賽（`arena/`）**：`arena/sandbox.py` 實作 AST 靜態安全稽核、獨立子進程 JSONL 管線、`init(1500ms) / draft(500ms) / tick(20ms)` 超時降級與累計 30 次失格保護；`arena/tournament.py` 實作 6 人配對種子輪換制積分賽（10/6/4/2/1/0 + 每殺 +2 分）。
   4. **驗證**：22/22 單元測試全數通過（含 6 進程獨立沙盒對戰測試），`workspace/local_bench.py` 實測通過。
+- **AI 對戰賽事工具、必殺技表現重製、手操與戰鬥平衡升級**：
+  1. **賽制與評測工具（`arena/`）**：修復 `tournament.py` 以參賽者資料夾命名；新增 `mix_series.py`（600 場 Sonnet × Opus 混編車輪戰）、`quad_series.py`（180 場 4 強車輪賽）、`gear_audit.py`、`item_meta_stats.py`（36 場實戰裝備勝率統計）與 `export_highlights.py`；升級 `competitors/strong_bot/submission/bot.py`。
+  2. **精選存檔與強 AI 預設陣容（`server.py`、`web/index.html`）**：新增 `/api/replays` 與 `/api/load_replay` 支援載入本地 `.replay.json` 精選存檔；預設對戰陣容改為 5 種流派強 Bot（`Sonnet`、`6.2sol GPT`、`StrongBot`、`Opus`、`TacticalZ`）。
+  3. **必殺技分段動作與 3D 特效對齊（`engine/simulation.py`、`web/art_engine.js`、`web/showcase.html`）**：重製 `iaido_finisher`（突進殘影＋居合大斬弧）、`fantasy_drop / true_final_fantasy_drop`（Z 軸躍起＋9 Tick 墜地 `SLAM`）、`strangle_slam`（破防重摔＋短暫暈眩）、`ki_fist`（1.2m 超大體積 `KI_BLAST` 氣彈）、`venom_throw`（拋物線毒彈 `LOB_BOMB`）、`requiem_lullaby`（三層紫藍催眠音波）、`final_impact`（純武器附魔蓄力＋近戰突進增距）、`god_time_count`（時停波紋）。
+  4. **手操「切槍式」極簡操作與視野／近戰／被動平衡（`web/index.html`、`engine/simulation.py`、`engine/pools.py`、`workspace/arena_sdk.py`）**：`W` 改為朝滑鼠游標前進（修正鏡頭跟隨期間 `mouseWorldPos` 座標鎖死問題）、WASD + 右鍵任意方向閃避、`Q` 切武器/能力、`滾輪 / 1–4` 切技能槽＋`E / 中鍵` 釋放；基礎視野縮至 `26m`（空中 `38m`）且背後視野降至 `55%`；玩家模式隱藏戰報與他人資訊並拉近鏡頭；近戰依 `SLASH / THRUST / STAB / SLAM / WHIP` 給予專屬加成，調高 Power／Armor 倍率被動並為 20 件輸出／強化裝甲補上 `atk_bonus`。
+  5. **驗證**：22/22 單元測試、JS 語法檢查與即時伺服器 HTTP 端對端測試全數通過。

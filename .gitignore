@@ -17,3 +17,7 @@ desktop.ini
 # Editors
 .vscode/
 .idea/
+
+# Large replay captures & smoke outputs
+replays/*.replay.json
+competitors/mix_series_smoke/

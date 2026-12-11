@@ -30,7 +30,7 @@
 <div id="banner">載入中...</div>
 <div id="labels"></div>
 <script src="/vendor/three.min.js"></script>
-<script src="/art_engine.js?v=4"></script>
+<script src="/art_engine.js?v=9"></script>
 <script>
 const params = new URLSearchParams(location.search);
 const shot = params.get("shot") || "scene";
@@ -242,6 +242,104 @@ if (shot === "scene") {
   art.camera.position.set(0, 8.8, 17.5);
   art.camera.lookAt(0, 0.9, -0.8);
   art.updateSunFollow(0, -1);
+} else if (shot.startsWith("fin_")) {
+  // 8 大必殺技漫畫式特寫展示棚
+  addFloor(26, 18, "CITY", 0, 0);
+  const b1 = B.buildBuildingModel(6, 5, 8, 0); b1.position.set(-9, 0, -6); art.scene.add(b1);
+  const b2 = B.buildBuildingModel(5, 6, 7, 1); b2.position.set(9, 0, -6); art.scene.add(b2);
+
+  const caster = B.buildFighterRig({ id: "c1", form: "TRANSFORMED", power_id: "perfect_lion", armors: ["reaper_scythe"], z_layer: 0, x: -3, y: 0, hp: 100, energy: 100 }, 0);
+  const foe1 = B.buildFighterRig({ id: "e1", form: "TRANSFORMED", power_id: "absolute_iron", armors: ["immortal_rock_shield"], z_layer: 0, x: 3, y: 0, hp: 100, energy: 100 }, 1);
+  const foe2 = B.buildFighterRig({ id: "e2", form: "TRANSFORMED", power_id: "bloody_wolf", armors: ["agile_whip"], z_layer: 0, x: 4.5, y: 2, hp: 100, energy: 100 }, 4);
+  caster.position.set(-3.2, 0, 0); caster.rotation.y = Math.PI * 0.5;
+  foe1.position.set(2.8, 0, -0.4); foe1.rotation.y = -Math.PI * 0.5;
+  foe2.position.set(4.2, 0, 2.2); foe2.rotation.y = -Math.PI * 0.65;
+  art.scene.add(caster, foe1, foe2);
+
+  if (shot === "fin_iaido") {
+    banner.innerHTML = '① 必殺・拔刀<small>高速突進殘影 + 大扇形居合斬</small>';
+    caster.position.set(0.2, 0, 0);
+    caster.userData.rightArmPivot.rotation.set(-1.3, 0.9, -0.5);
+    art.processNewVfx([
+      { id: 1, kind: "DASH_TRAIL", x: -5.5, y: 0, tx: 0.2, ty: 0, z: 0 },
+      { id: 2, kind: "SLASH", x: 0.2, y: 0, tx: 4.5, ty: 0.4, z: 0, r: 5.5, element: "NONE" },
+      { id: 3, kind: "HIT_SPARK", x: 2.8, y: -0.4, z: 0, dmg: 34, element: "NONE" },
+    ], false);
+    addLabel("瞬間居合清場!", 2.2, 3.0, 0);
+  } else if (shot === "fin_drop") {
+    banner.innerHTML = '② 真・最終幻想墜擊<small>高空 Z 軸躍起 → 墜地爆炎重擊 (SLAM)</small>';
+    caster.position.set(1.2, 1.8, 0.2);
+    caster.rotation.set(0.45, Math.PI * 0.5, 0);
+    art.processNewVfx([
+      { id: 1, kind: "WARNING_RING", x: 2.8, y: 0, z: 0, r: 6.5, color: "#f97316", max_ttl: 14 },
+      { id: 2, kind: "SLAM", x: 2.8, y: 0, tx: 2.8, ty: 0, z: 0, r: 6.5, element: "FIRE" },
+      { id: 3, kind: "HIT_SPARK", x: 2.8, y: -0.4, z: 0, dmg: 42, element: "FIRE" },
+    ], false);
+    addLabel("高空墜地重擊!", 2.8, 3.4, 0);
+  } else if (shot === "fin_ki") {
+    banner.innerHTML = '③ 氣功拳<small>無前搖超大體積 (1.2m) 發光氣彈</small>';
+    caster.userData.rightArmPivot.rotation.set(-1.55, 0, 0);
+    const kiMesh = B.getProjectileMesh("KI_BLAST", "WIND");
+    kiMesh.position.set(0.2, 1.3, 0);
+    art.scene.add(kiMesh);
+    art.processNewVfx([
+      { id: 1, kind: "RING", x: -2.2, y: 0, z: 0, r: 2.4, element: "WIND", color: "#38bdf8" },
+    ], false);
+    addLabel("超大體積氣功彈!", 0.2, 3.1, 0);
+  } else if (shot === "fin_venom") {
+    banner.innerHTML = '④ 惡毒投擲<small>拋物線毒彈飛出 → 落地爆開毒霧領域</small>';
+    caster.userData.rightArmPivot.rotation.set(-1.9, 0, 0);
+    art.processNewVfx([
+      { id: 1, kind: "LOB_BOMB", x: -3.2, y: 0, tx: 2.8, ty: 0.2, z: 0, color: "#a855f7", max_ttl: 10 },
+      { id: 2, kind: "RING", x: 2.8, y: 0.2, z: 0, r: 4.8, element: "NONE", finisher_id: "venom_throw", color: "#a855f7" },
+    ], false);
+    addLabel("拋物線毒彈爆裂!", 2.8, 3.2, 0.2);
+  } else if (shot === "fin_requiem") {
+    banner.innerHTML = '⑤ 安魂搖籃曲<small>三層紫藍催眠音波擴散領域</small>';
+    caster.position.set(0, 0, 0);
+    caster.userData.leftArmPivot.rotation.set(-1.2, 0, -0.7);
+    caster.userData.rightArmPivot.rotation.set(-1.2, 0, 0.7);
+    foe1.userData.sleepZ.visible = true;
+    foe2.userData.sleepZ.visible = true;
+    art.processNewVfx([
+      { id: 1, kind: "RING", x: 0, y: 0, z: 0, r: 6.2, element: "NONE", finisher_id: "requiem_lullaby", color: "#a855f7" },
+    ], false);
+    addLabel("強制進入睡眠 Zzz", 2.8, 3.0, -0.4);
+  } else if (shot === "fin_slam") {
+    banner.innerHTML = '⑥ 絞殺摔技<small>近身破防抓取 → 重摔砸地 + 暈眩</small>';
+    caster.position.set(1.6, 0, -0.2);
+    caster.userData.rightArmPivot.rotation.set(-1.6, 0, 0);
+    foe1.rotation.z = Math.PI * 0.42;
+    foe1.position.set(2.8, 0.35, -0.2);
+    foe1.userData.stunRing.visible = true;
+    art.processNewVfx([
+      { id: 1, kind: "SLAM", x: 1.6, y: -0.2, tx: 2.8, ty: -0.2, z: 0, r: 3.4, element: "NONE" },
+      { id: 2, kind: "HIT_SPARK", x: 2.8, y: -0.2, z: 0, dmg: 34, element: "NONE", tag: "破防" },
+    ], false);
+    addLabel("破防重摔!", 2.8, 3.0, -0.2);
+  } else if (shot === "fin_time") {
+    banner.innerHTML = '⑦ 神之御數<small>全場紫藍時停波紋（凍結 12.3 秒）</small>';
+    caster.position.set(0, 0, 0);
+    foe1.userData.iceCage.visible = false;
+    art.processNewVfx([
+      { id: 1, kind: "TIME_FREEZE_RING", x: 0, y: 0, z: 0, r: 16.0, color: "#a855f7" },
+    ], false);
+    addLabel("時間暫停 12.3 秒!", 0, 3.1, 0);
+  } else if (shot === "fin_enchant") {
+    banner.innerHTML = '⑧ 最終衝擊<small>武器附魔蓄力光環 + 強化突進重斬</small>';
+    caster.position.set(0.6, 0, 0);
+    caster.userData.rightArmPivot.rotation.set(-1.45, 0.5, -0.3);
+    art.processNewVfx([
+      { id: 1, kind: "RING", x: -1.8, y: 0, z: 0, r: 3.2, element: "NONE", finisher_id: "final_impact", color: "#facc15" },
+      { id: 2, kind: "DASH_TRAIL", x: -2.5, y: 0, tx: 0.6, ty: 0, z: 0 },
+      { id: 3, kind: "SLASH", x: 0.6, y: 0, tx: 3.2, ty: -0.2, z: 0, r: 4.0, element: "FIRE" },
+      { id: 4, kind: "HIT_SPARK", x: 2.8, y: -0.4, z: 0, dmg: 26, element: "FIRE" },
+    ], false);
+    addLabel("武器附魔突進斬!", 1.4, 3.0, 0);
+  }
+  art.camera.position.set(0, 7.2, 13.5);
+  art.camera.lookAt(0.8, 1.0, 0);
+  art.updateSunFollow(0.8, 0);
 } else {
   // powers: 100% 真實 5 大主題 Power 外觀差異對照
   banner.innerHTML = '5 大主題真實 Power 外觀差異（0.05m 精雕）<small>元素（火鳥/木龜） / PSY（讀心） / 機械（馬達） / 野獸（殺人兔） / T3（時間之力/絕對鐵御）</small>';

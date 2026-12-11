@@ -239,7 +239,13 @@ def main() -> None:
     paths = [Path(p).resolve() for p in args.bots]
     while len(paths) < 6:
         paths.append(paths[len(paths) % len(args.bots)])
-    contestants = [ContestantSpec(name=f"{p.stem}#{i + 1}" if paths.count(p) > 1 else p.stem, bot_path=p) for i, p in enumerate(paths[:6])]
+    def _label(p: Path) -> str:
+        # submission/bot.py -> 以參賽者資料夾命名（competitors/<name>/submission/bot.py）
+        if p.stem == "bot" and p.parent.name == "submission":
+            return p.parent.parent.name
+        return p.stem
+
+    contestants = [ContestantSpec(name=f"{_label(p)}#{i + 1}" if paths.count(p) > 1 else _label(p), bot_path=p) for i, p in enumerate(paths[:6])]
     seeds = [args.start_seed + i for i in range(args.seeds)]
 
     report = run_paired_tournament(contestants, seeds=seeds, schedule_mode=args.mode, rotate_seats=not args.no_rotate)

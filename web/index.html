@@ -229,6 +229,12 @@
   .sk-btn:hover:not(:disabled) { border-color: #38bdf8; background: #1e293b; }
   .sk-btn.ready { border-color: #38bdf8; }
   .sk-btn.gold { border-color: #facc15; color: #fef08a; }
+  .sk-btn.selected {
+    border-color: #facc15;
+    background: linear-gradient(180deg, rgba(250,204,21,0.22), rgba(15,23,42,0.95));
+    box-shadow: 0 0 0 2px rgba(250,204,21,0.55), 0 0 14px rgba(250,204,21,0.35);
+    transform: translateY(-2px);
+  }
   .sk-btn.on-cd { opacity: 0.48; border-color: #334155; }
   .sk-key {
     font-size: 10px;
@@ -280,9 +286,13 @@
     <button id="btn-reset">重開(選海克斯)</button>
     <button id="btn-center">鏡頭置中</button>
     <button id="btn-follow">跟隨接管: 關</button>
+    <button id="btn-move-mode" title="切換 W 鍵往前進的方向：朝向滑鼠游標 vs 螢幕上方">移動: 朝向游標</button>
     <button id="btn-release">純觀戰</button>
     <button id="btn-shop-toggle">商店/背包(B)</button>
     <button id="btn-replay-toggle">重播/決策</button>
+    <select id="saved-replay-select" title="選擇精選對局存檔" style="max-width:210px;">
+      <option value="">-- 載入精選存檔 --</option>
+    </select>
   </div>
   <div id="replay-bar">
     <strong style="color:#38bdf8">重播檢視</strong>
@@ -329,8 +339,8 @@
       <canvas id="minimap" width="135" height="135"></canvas>
     </div>
     <div id="hud-help">
-      <strong>手操核心</strong>：WASD 移動 ｜ 左鍵 瞄準普攻 ｜ 右鍵 閃避 ｜ Space 升空/格擋 ｜ Shift 格擋<br/>
-      <strong>技能互動</strong>：Q Power主動 ｜ E / 1-3 必殺 ｜ R 變身/特殊/解除 ｜ F 智慧互動/裝備 ｜ C 切普攻 ｜ [ ] 轉視角（掉落物自動撿取）
+      <strong>手操核心</strong>：W 朝游標 / S 退 / AD 側移 ｜ 左鍵 普攻 ｜ 右鍵 閃避 ｜ Space 升空/格擋<br/>
+      <strong>切槍極簡</strong>：Q 切武器/能力 ｜ 滾輪或 1-4 切技能 → E / 中鍵 釋放 ｜ R 變身 ｜ F 互動/商店
     </div>
   </div>
 </div>
@@ -379,10 +389,14 @@ let camYaw = Math.PI * 0.25;
 let camViewSize = 26; // 近距離清晰觀看 0.1m³ 體素人物與街道
 let playerZoomOffset = 0; // 玩家模式下滾輪微調視距偏移
 let followControlled = false;
+let cursorMoveMode = true;
+let lastAimDir = { x: 1, y: 0 };
+let selectedSkillIdx = 0;
 let dragMode = null;
 let lastMouse = { x: 0, y: 0 };
 let mouseAttackHeld = false;
 let mouseWorldPos = null;
+let lastPointerPos = null;
 let lastDraftKey = "";
 let lastSkillBarKey = "";
 let lastShopKey = "";
@@ -436,6 +450,7 @@ window.addEventListener("resize", onResize);
 onResize();
 
 function updateMouseWorld(clientX, clientY) {
+  lastPointerPos = { x: clientX, y: clientY };
   const rect = renderer.domElement.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
   mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -457,7 +472,10 @@ function updateMouseWorld(clientX, clientY) {
 container.addEventListener("contextmenu", e => e.preventDefault());
 container.addEventListener("wheel", e => {
   e.preventDefault();
-  if (controlledId && followControlled && !replayMode) {
+  if (controlledId && !replayMode && !e.ctrlKey) {
+    // 玩家模式直接滾輪＝切槍式切換技能槽；Ctrl+滾輪＝微調視距
+    cycleSkillSlot(e.deltaY > 0 ? 1 : -1);
+  } else if (controlledId && followControlled && !replayMode) {
     playerZoomOffset = Math.max(-8, Math.min(18, playerZoomOffset + (e.deltaY > 0 ? 2.5 : -2.5)));
   } else {
     const factor = e.deltaY > 0 ? 1.12 : 0.89;
@@ -478,8 +496,9 @@ container.addEventListener("mousedown", e => {
       // 玩家模式右鍵：零延遲立即閃避衝刺
       sendImmediateAction({ action: "DODGE" });
     } else if (e.button === 1) {
-      dragMode = "rotate";
-      lastMouse = { x: e.clientX, y: e.clientY };
+      // 玩家模式中鍵：直接釋放目前選中的技能（切槍式射擊感）
+      e.preventDefault();
+      castSelectedSkill();
     }
     return;
   }
@@ -574,8 +593,11 @@ function drawFogOfWarOverlay(projectToScreen) {
   if (!fow || !fow.enabled || replayMode) return;
   const vx = fow.x;
   const vy = fow.y;
-  const maxR = fow.vision_radius || 36;
+  const maxR = fow.vision_radius || 26;
   const xrayR = fow.xray_radius || 0;
+  const fx = fow.facing_x ?? 1;
+  const fy = fow.facing_y ?? 0;
+  const rearRatio = fow.rear_vision_ratio ?? 0.55;
 
   // 解析式射線相交計算真實受限視野多邊形（無鋸齒、較步進法快 10x+）
   const highObs = [];
@@ -598,8 +620,10 @@ function drawFogOfWarOverlay(projectToScreen) {
     const ang = (i / RAYS) * Math.PI * 2;
     const dx = Math.cos(ang);
     const dy = Math.sin(ang);
-    let dist = maxR;
-    if (xrayR < maxR) {
+    const dot = dx * fx + dy * fy;
+    const dirMaxR = dot >= 0 ? maxR : maxR * (1.0 + (1.0 - rearRatio) * dot);
+    let dist = dirMaxR;
+    if (xrayR < dirMaxR) {
       for (let j = 0; j < highObs.length; j++) {
         const o = highObs[j];
         const t = rayAABBIntersect(vx, vy, dx, dy, o.minX, o.maxX, o.minY, o.maxY, dist);
@@ -967,10 +991,18 @@ function updateSidebar() {
   document.getElementById("tick-info").textContent =
     `時間 ${mins}:${secs} (T${state.tick})${fowTag}` + (state.finished ? ` ｜ 勝者：${state.winner_id || "無"}` : "");
 
+  const cfSelf = controlledId ? state.fighters.find(x => x.id === controlledId) : null;
+  const inPlayerHud = !!(cfSelf && cfSelf.form !== "ELIMINATED" && !replayMode && state.phase === "RUNNING");
+  const sideTitle = document.querySelector("#sidebar h2");
+  if (sideTitle) {
+    sideTitle.textContent = inPlayerHud ? "我的狀態（手操模式）" : "參賽者客觀狀態（物品欄 / 資源 / 能量）";
+  }
+
   // 穩定就地更新參賽者卡片，避免 45ms 重建 DOM 導致點擊「接管」失靈
   const list = document.getElementById("fighters-list");
   const seenIds = new Set();
   state.fighters.forEach((f) => {
+    if (inPlayerHud && f.id !== controlledId) return;
     seenIds.add(f.id);
     let el = fighterCardEls.get(f.id);
     if (!el) {
@@ -1045,12 +1077,17 @@ function updateSidebar() {
   }
 
   const ev = document.getElementById("events-log");
-  const evHtml = state.events.slice().reverse().map(
-    e => `<div class="evt" style="color:${e.color}">[T${e.tick}] ${e.message}</div>`
-  ).join("");
-  if (ev.dataset.html !== evHtml) {
-    ev.innerHTML = evHtml;
-    ev.dataset.html = evHtml;
+  if (inPlayerHud) {
+    ev.style.display = "none";
+  } else {
+    ev.style.display = "";
+    const evHtml = state.events.slice().reverse().map(
+      e => `<div class="evt" style="color:${e.color}">[T${e.tick}] ${e.message}</div>`
+    ).join("");
+    if (ev.dataset.html !== evHtml) {
+      ev.innerHTML = evHtml;
+      ev.dataset.html = evHtml;
+    }
   }
 
   renderDraftModal();
@@ -1097,7 +1134,12 @@ function renderDraftModal() {
 
 function sendImmediateAction(payload) {
   if (!controlledId || replayMode) return;
+  if (payload && payload.action === "DODGE") {
+    // 閃避最高優先：清掉未送出的普攻排隊，直接插隊立即送出
+    actionQueue.length = 0;
+  }
   if (actionQueue.length < 4) actionQueue.push(payload);
+  sendHumanInputStep();
 }
 
 function triggerSmartInteract() {
@@ -1144,17 +1186,80 @@ function triggerSmartTransform() {
   }
 }
 
-function triggerSmartFinisher() {
+function getSkillHotbar(f) {
+  if (!f) return [];
+  const cd = f.cooldowns || {};
+  const list = [];
+  (f.finishers || []).forEach((name, i) => {
+    list.push({
+      action: "FINISHER",
+      slot_index: i,
+      name,
+      cd: cd.finisher || 0,
+      ready: f.form === "TRANSFORMED" && f.finisher_slots_energy >= 1.0 && (cd.finisher || 0) === 0,
+      sub: (cd.finisher || 0) > 0 ? `${((cd.finisher || 0) / 20).toFixed(1)}s` : `槽 ${f.finisher_slots_energy.toFixed(1)}`,
+    });
+  });
+  list.push({
+    action: "POWER_ACTIVE",
+    slot_index: 0,
+    name: f.power_active_name || "Power主動",
+    cd: cd.power_active || 0,
+    ready: f.form === "TRANSFORMED" && (cd.power_active || 0) === 0,
+    sub: (cd.power_active || 0) > 0 ? `${((cd.power_active || 0) / 20).toFixed(1)}s` : "就緒",
+  });
+  if (f.has_armor_special) {
+    list.push({
+      action: "ARMOR_SPECIAL",
+      slot_index: 0,
+      name: "武裝必殺",
+      cd: cd.armor_special || 0,
+      ready: f.form === "TRANSFORMED" && f.finisher_slots_energy >= 0.5 && (cd.armor_special || 0) === 0,
+      sub: (cd.armor_special || 0) > 0 ? `${((cd.armor_special || 0) / 20).toFixed(1)}s` : "就緒",
+    });
+  }
+  return list;
+}
+
+function selectSkillSlot(idx) {
+  if (!controlledId || !state || replayMode) return;
+  const f = state.fighters.find(x => x.id === controlledId);
+  const bar = getSkillHotbar(f);
+  if (bar.length === 0) return;
+  const clamped = ((idx % bar.length) + bar.length) % bar.length;
+  if (selectedSkillIdx === clamped) {
+    // 已經選中同一格再按一次 -> 直接釋放（兼顧單鍵秒放與切槍習慣）
+    castSelectedSkill();
+    return;
+  }
+  selectedSkillIdx = clamped;
+  lastSkillBarKey = "";
+  renderSkillBarAndShop();
+}
+
+function cycleSkillSlot(delta) {
+  if (!controlledId || !state || replayMode) return;
+  const f = state.fighters.find(x => x.id === controlledId);
+  const bar = getSkillHotbar(f);
+  if (bar.length === 0) return;
+  selectedSkillIdx = ((selectedSkillIdx + delta) % bar.length + bar.length) % bar.length;
+  lastSkillBarKey = "";
+  renderSkillBarAndShop();
+}
+
+function castSelectedSkill() {
   if (!controlledId || !state || replayMode) return;
   const f = state.fighters.find(x => x.id === controlledId);
   if (!f || f.form !== "TRANSFORMED") return;
-  if (f.finishers.length > 0 && f.finisher_slots_energy >= 1.0) {
-    sendImmediateAction({ action: "FINISHER", slot_index: 0 });
-  } else if (f.has_armor_special && f.finisher_slots_energy >= 0.5) {
-    sendImmediateAction({ action: "ARMOR_SPECIAL" });
-  } else if (f.finishers.length > 0) {
-    sendImmediateAction({ action: "FINISHER", slot_index: 0 });
-  }
+  const bar = getSkillHotbar(f);
+  if (bar.length === 0) return;
+  const idx = Math.max(0, Math.min(bar.length - 1, selectedSkillIdx));
+  const sk = bar[idx];
+  sendImmediateAction({ action: sk.action, slot_index: sk.slot_index });
+}
+
+function triggerSmartFinisher() {
+  castSelectedSkill();
 }
 
 function renderSkillBarAndShop() {
@@ -1206,16 +1311,19 @@ function renderSkillBarAndShop() {
   bar.classList.add("visible");
   const cd = f.cooldowns || {};
   const cdSec = (t) => (t > 0 ? `${(t / 20).toFixed(1)}s` : "就緒");
-  const skillKey = `${f.id}|${f.attack_mode}|${f.move_speed}|${f.form}|${Math.floor(f.energy)}|${f.finisher_slots_energy.toFixed(1)}|${f.near_vm}|${f.special_form_unlocked}|${f.special_form}|${f.has_z_mobility}|${f.has_armor_special}|${f.finishers.join(",")}|${Math.ceil((cd.dodge||0)/4)}|${Math.ceil((cd.power_active||0)/4)}|${Math.ceil((cd.finisher||0)/4)}|${Math.ceil((cd.armor_special||0)/4)}`;
+  const hotbar = getSkillHotbar(f);
+  if (hotbar.length > 0) selectedSkillIdx = Math.max(0, Math.min(hotbar.length - 1, selectedSkillIdx));
+  const skillKey = `${f.id}|${f.attack_mode}|${f.move_speed}|${f.form}|${Math.floor(f.energy)}|${f.finisher_slots_energy.toFixed(1)}|${f.near_vm}|${f.special_form_unlocked}|${f.special_form}|${f.has_z_mobility}|${f.has_armor_special}|${f.finishers.join(",")}|${selectedSkillIdx}|${Math.ceil((cd.dodge||0)/4)}|${Math.ceil((cd.power_active||0)/4)}|${Math.ceil((cd.finisher||0)/4)}|${Math.ceil((cd.armor_special||0)/4)}`;
   if (skillKey !== lastSkillBarKey) {
     lastSkillBarKey = skillKey;
-    const finBtns = f.finishers.map((name, i) => {
-      const canFin = f.form === "TRANSFORMED" && f.finisher_slots_energy >= 1.0 && (cd.finisher || 0) === 0;
-      const keyLabel = i === 0 ? "E / 1" : `${i + 1}`;
-      return `<button class="sk-btn ${canFin ? "gold" : "on-cd"}" onclick="sendImmediateAction({action:'FINISHER',slot_index:${i}})">
-        <span class="sk-key">${keyLabel}</span>
-        <span class="sk-name">${name}</span>
-        <span class="sk-sub">${(cd.finisher || 0) > 0 ? cdSec(cd.finisher) : `必殺槽 ${f.finisher_slots_energy.toFixed(1)}`}</span>
+    const hotbarBtns = hotbar.map((sk, i) => {
+      const isSel = i === selectedSkillIdx;
+      const cls = isSel ? "selected" : (sk.ready ? "gold" : "on-cd");
+      const keyLbl = isSel ? `▶ ${i + 1} (E釋放)` : `${i + 1}`;
+      return `<button class="sk-btn ${cls}" onclick="selectSkillSlot(${i})" title="按 ${i + 1} 或滾輪切到此招；再按 ${i + 1} / E / 中鍵 釋放">
+        <span class="sk-key">${keyLbl}</span>
+        <span class="sk-name">${sk.name}</span>
+        <span class="sk-sub">${sk.sub}</span>
       </button>`;
     }).join("");
     const rTitle = f.form === "HUMAN"
@@ -1223,36 +1331,30 @@ function renderSkillBarAndShop() {
       : (f.special_form_unlocked && !f.special_form ? "開啟特殊形態" : "主動解除變身");
     const rReady = f.form === "HUMAN" ? f.energy >= 60 : true;
     bar.innerHTML = `
-      <button class="sk-btn ready" onclick="sendImmediateAction({action:'SWITCH_ATTACK_MODE'})" title="點擊或按 C 切換普攻模式">
-        <span class="sk-key">左鍵 / C</span>
+      <button class="sk-btn ready" onclick="sendImmediateAction({action:'SWITCH_ATTACK_MODE'})" title="點擊或按 Q 切槍（武裝/能力普攻）">
+        <span class="sk-key">左鍵 / Q切槍</span>
         <span class="sk-name">普攻·${f.attack_mode}</span>
         <span class="sk-sub">${f.move_speed}m/s</span>
       </button>
       <button class="sk-btn ${(cd.dodge||0)===0 ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'DODGE'})">
         <span class="sk-key">右鍵</span>
-        <span class="sk-name">閃避衝刺</span>
+        <span class="sk-name">閃避</span>
         <span class="sk-sub">${cdSec(cd.dodge||0)}</span>
       </button>
       <button class="sk-btn ready" onclick="sendImmediateAction({action:'${f.has_z_mobility ? "Z_MOBILITY" : "DEFEND"}'})">
         <span class="sk-key">Space</span>
-        <span class="sk-name">${f.has_z_mobility ? "Z軸升空" : "格擋防禦"}</span>
-        <span class="sk-sub">${f.z_layer === 1 ? "空中層" : "地面層"}</span>
+        <span class="sk-name">${f.has_z_mobility ? "升空" : "格擋"}</span>
+        <span class="sk-sub">${f.z_layer === 1 ? "空中" : "地面"}</span>
       </button>
-      <button class="sk-btn ${(cd.power_active||0)===0 && f.form==="TRANSFORMED" ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'POWER_ACTIVE'})">
-        <span class="sk-key">Q</span>
-        <span class="sk-name">${f.power_active_name || "Power主動"}</span>
-        <span class="sk-sub">${cdSec(cd.power_active||0)}</span>
-      </button>
-      ${finBtns}
-      ${f.has_armor_special ? `<button class="sk-btn ${(cd.armor_special||0)===0 && f.finisher_slots_energy>=0.5 ? "gold" : "on-cd"}" onclick="sendImmediateAction({action:'ARMOR_SPECIAL'})"><span class="sk-key">X</span><span class="sk-name">武裝必殺</span><span class="sk-sub">${cdSec(cd.armor_special||0)}</span></button>` : ""}
+      ${hotbarBtns}
       <button class="sk-btn ${rReady ? "gold" : "on-cd"}" ${rReady ? "" : "disabled"} onclick="triggerSmartTransform()">
         <span class="sk-key">R</span>
         <span class="sk-name">${rTitle}</span>
         <span class="sk-sub">${f.form === "HUMAN" ? "回能中" : `能量 ${f.energy.toFixed(0)}`}</span>
       </button>
       <button class="sk-btn ${f.near_vm ? "gold" : ""}" onclick="triggerSmartInteract()">
-        <span class="sk-key">F / B</span>
-        <span class="sk-name">${f.near_vm ? "販賣機" : "背包"}</span>
+        <span class="sk-key">F</span>
+        <span class="sk-name">${f.near_vm ? "販賣機" : "互動/包"}</span>
         <span class="sk-sub">💰 ${f.coins}</span>
       </button>
     `;
@@ -1403,6 +1505,41 @@ document.getElementById("chk-show-decisions").onchange = (e) => {
   showDecisions = e.target.checked;
   updateSidebar();
 };
+async function refreshSavedReplays() {
+  try {
+    const res = await fetch("/api/replays");
+    if (!res.ok) return;
+    const data = await res.json();
+    const sel = document.getElementById("saved-replay-select");
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">-- 載入精選存檔 --</option>';
+    for (const r of (data.replays || [])) {
+      const opt = document.createElement("option");
+      opt.value = r.file;
+      opt.textContent = `${r.title} (${r.winner}, ${r.total_kills}殺)`;
+      sel.appendChild(opt);
+    }
+    if (cur) sel.value = cur;
+  } catch (_) {}
+}
+document.getElementById("saved-replay-select").onchange = async (e) => {
+  const file = e.target.value;
+  if (!file) return;
+  const res = await fetch("/api/load_replay", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ file })
+  });
+  if (!res.ok) return;
+  pollEpoch++;
+  replayMode = true;
+  replayPlaying = true;
+  document.getElementById("replay-bar").classList.add("visible");
+  document.getElementById("btn-replay-play").textContent = "暫停";
+  document.getElementById("draft-modal").classList.remove("visible");
+  await loadReplayFrame(0);
+};
+refreshSavedReplays();
 setInterval(() => {
   if (replayMode && replayPlaying) {
     if (replayIndex < replayCount - 1) loadReplayFrame(replayIndex + 1);
@@ -1437,6 +1574,10 @@ document.getElementById("btn-center").onclick = () => {
   updateCamera();
 };
 document.getElementById("btn-follow").onclick = () => { followControlled = !followControlled; updateFollowBtn(); };
+document.getElementById("btn-move-mode").onclick = () => {
+  cursorMoveMode = !cursorMoveMode;
+  document.getElementById("btn-move-mode").textContent = cursorMoveMode ? "移動: 朝向游標" : "移動: 螢幕方向";
+};
 document.getElementById("btn-pause").onclick = async () => {
   await fetch("/api/control", {
     method: "POST",
@@ -1513,22 +1654,20 @@ window.addEventListener("keydown", e => {
     } else if (e.code === "KeyR") {
       triggerSmartTransform();
     } else if (e.code === "KeyE") {
-      triggerSmartFinisher();
-    } else if (e.code === "KeyQ") {
-      sendImmediateAction({ action: "POWER_ACTIVE" });
-    } else if (e.code === "KeyC") {
+      castSelectedSkill();
+    } else if (e.code === "KeyQ" || e.code === "KeyC") {
       sendImmediateAction({ action: "SWITCH_ATTACK_MODE" });
-    } else if (e.code === "KeyX") {
-      sendImmediateAction({ action: "ARMOR_SPECIAL" });
     } else if (e.code === "Space" && controlledId && state) {
       const cf = state.fighters.find(f => f.id === controlledId);
       sendImmediateAction({ action: cf && cf.has_z_mobility ? "Z_MOBILITY" : "DEFEND" });
     } else if (e.code === "Digit1") {
-      sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+      selectSkillSlot(0);
     } else if (e.code === "Digit2") {
-      sendImmediateAction({ action: "FINISHER", slot_index: 1 });
+      selectSkillSlot(1);
     } else if (e.code === "Digit3") {
-      sendImmediateAction({ action: "FINISHER", slot_index: 2 });
+      selectSkillSlot(2);
+    } else if (e.code === "Digit4") {
+      selectSkillSlot(3);
     } else if (e.code === "BracketLeft") {
       camYaw -= 0.35;
       updateCamera();
@@ -1543,83 +1682,105 @@ window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 let lastAutoPickupMs = 0;
 
-setInterval(async () => {
+async function sendHumanInputStep() {
   if (actionInFlight) return;
-  if (controlledId && !replayMode && state && state.phase === "RUNNING") {
-    // WASD 依當前 2.5D 鏡頭角度 camYaw 轉換為螢幕對齊的世界方向
-    let fwd = 0, right = 0;
-    if (keys["KeyW"]) fwd += 1;
-    if (keys["KeyS"]) fwd -= 1;
-    if (keys["KeyD"]) right += 1;
-    if (keys["KeyA"]) right -= 1;
-    const rightX = Math.cos(camYaw);
-    const rightY = -Math.sin(camYaw);
-    const fwdX = -Math.sin(camYaw);
-    const fwdY = -Math.cos(camYaw);
-    const mx = right * rightX + fwd * fwdX;
-    const my = right * rightY + fwd * fwdY;
+  if (!controlledId || replayMode || !state || state.phase !== "RUNNING") return;
+  const cf = state.fighters.find(f => f.id === controlledId);
+  if (!cf || cf.form === "ELIMINATED") return;
+  if (lastPointerPos) updateMouseWorld(lastPointerPos.x, lastPointerPos.y);
 
-    // 瞄準方向優先使用滑鼠地面投射點，讓 2.5D 射擊與必殺精準跟隨游標
-    let aimX = mx || 1;
-    let aimY = my;
-    const cf = state.fighters.find(f => f.id === controlledId);
-    if (!cf || cf.form === "ELIMINATED") return;
-    if (cf && mouseWorldPos) {
-      const dx = mouseWorldPos.x - cf.x;
-      const dy = mouseWorldPos.y - cf.y;
-      if (Math.hypot(dx, dy) > 0.2) {
-        aimX = dx;
-        aimY = dy;
-      }
-    }
-
-    let action = "NONE";
-    let slot_index = 0;
-    let item_id = "";
-    let interact_kind = "";
-    if (actionQueue.length > 0) {
-      const nextAct = actionQueue.shift();
-      action = nextAct.action || "NONE";
-      slot_index = nextAct.slot_index || 0;
-      item_id = nextAct.item_id || "";
-      interact_kind = nextAct.interact_kind || "";
-    } else if (mouseAttackHeld) {
-      action = "ATTACK";
-    } else if (keys["ShiftLeft"] || keys["ShiftRight"] || (keys["Space"] && cf && !cf.has_z_mobility)) {
-      action = "DEFEND";
-    } else if (cf && !cf.casting && !cf.switching && Date.now() - lastAutoPickupMs > 400) {
-      // 玩家自動拾取附近掉落物（<= 2.6m），不需手動停下按鍵
-      const nearDrop = (state.drops || []).some(d => Math.hypot(d.x - cf.x, d.y - cf.y) <= 2.6);
-      if (nearDrop) {
-        lastAutoPickupMs = Date.now();
-        action = "INTERACT";
-        interact_kind = "PICKUP";
-      }
-    }
-
-    actionInFlight = true;
-    try {
-      await fetch("/api/action", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          fighter_id: controlledId,
-          move_x: mx,
-          move_y: my,
-          aim_x: aimX,
-          aim_y: aimY,
-          action,
-          slot_index,
-          item_id,
-          interact_kind
-        })
-      });
-    } catch (e) {
-    } finally {
-      actionInFlight = false;
+  // 1. 計算瞄準方向（優先滑鼠地面投射點，近身 <0.35m 保持上一次方向避免打轉）
+  let aimX = lastAimDir.x;
+  let aimY = lastAimDir.y;
+  if (mouseWorldPos) {
+    const dx = mouseWorldPos.x - cf.x;
+    const dy = mouseWorldPos.y - cf.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.35) {
+      aimX = dx / dist;
+      aimY = dy / dist;
+      lastAimDir = { x: aimX, y: aimY };
     }
   }
-}, 25);
+
+  // 2. WASD 移動向量：預設以游標方向為 W 正向（S 後退、A 左橫移、D 右橫移），可切換為螢幕方向
+  let fwd = 0, right = 0;
+  if (keys["KeyW"]) fwd += 1;
+  if (keys["KeyS"]) fwd -= 1;
+  if (keys["KeyD"]) right += 1;
+  if (keys["KeyA"]) right -= 1;
+
+  let fwdX, fwdY, rightX, rightY;
+  if (cursorMoveMode) {
+    fwdX = aimX;
+    fwdY = aimY;
+    rightX = -aimY;
+    rightY = aimX;
+  } else {
+    rightX = Math.cos(camYaw);
+    rightY = -Math.sin(camYaw);
+    fwdX = -Math.sin(camYaw);
+    fwdY = -Math.cos(camYaw);
+  }
+  const mx = right * rightX + fwd * fwdX;
+  const my = right * rightY + fwd * fwdY;
+
+  let action = "NONE";
+  let slot_index = 0;
+  let item_id = "";
+  let interact_kind = "";
+  if (actionQueue.length > 0) {
+    const nextAct = actionQueue.shift();
+    action = nextAct.action || "NONE";
+    slot_index = nextAct.slot_index || 0;
+    item_id = nextAct.item_id || "";
+    interact_kind = nextAct.interact_kind || "";
+  } else if (mouseAttackHeld) {
+    action = "ATTACK";
+  } else if (keys["ShiftLeft"] || keys["ShiftRight"] || (keys["Space"] && !cf.has_z_mobility)) {
+    action = "DEFEND";
+  } else if (!cf.casting && !cf.switching && Date.now() - lastAutoPickupMs > 400) {
+    // 玩家自動拾取附近掉落物（<= 2.6m），不打斷攻擊與防禦
+    const nearDrop = (state.drops || []).some(d => Math.hypot(d.x - cf.x, d.y - cf.y) <= 2.6);
+    if (nearDrop) {
+      lastAutoPickupMs = Date.now();
+      action = "INTERACT";
+      interact_kind = "PICKUP";
+    }
+  }
+
+  // 3. 右鍵閃避時若有按住 WASD，改朝移動方向閃避（可往後或側向閃，不再強迫往前撞）
+  let sendAimX = aimX;
+  let sendAimY = aimY;
+  if (action === "DODGE" && (mx !== 0 || my !== 0)) {
+    sendAimX = mx;
+    sendAimY = my;
+  }
+
+  actionInFlight = true;
+  try {
+    await fetch("/api/action", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        fighter_id: controlledId,
+        move_x: mx,
+        move_y: my,
+        aim_x: sendAimX,
+        aim_y: sendAimY,
+        action,
+        slot_index,
+        item_id,
+        interact_kind
+      })
+    });
+  } catch (e) {
+  } finally {
+    actionInFlight = false;
+  }
+}
+
+setInterval(sendHumanInputStep, 25);
 
 async function pollState() {
   if (!replayMode) {
@@ -1692,12 +1853,15 @@ function animate(now = performance.now()) {
       const lerpZoom = 1 - Math.pow(1 - 0.12, dtScale);
       camTarget.x += ((cf.x + lookX) - camTarget.x) * lerpPos;
       camTarget.z += ((cf.y + lookY) - camTarget.z) * lerpPos;
-      const desiredView = (cf.z_layer === 1 ? 30 : 22) + playerZoomOffset;
+      const desiredView = (cf.z_layer === 1 ? 22 : 16.5) + playerZoomOffset;
       camViewSize += (desiredView - camViewSize) * lerpZoom;
       needCamUpdate = true;
     }
   }
-  if (needCamUpdate) updateCamera();
+  if (needCamUpdate) {
+    updateCamera();
+    if (lastPointerPos) updateMouseWorld(lastPointerPos.x, lastPointerPos.y);
+  }
   art.render();
   renderHudOverlay(dtScale);
 }

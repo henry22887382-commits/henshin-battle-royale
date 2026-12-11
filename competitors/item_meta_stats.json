@@ -1,0 +1,490 @@
+{
+  "total_matches": 36,
+  "total_slots": 216,
+  "power": [
+    {
+      "id": "telekinesis",
+      "name": "念力",
+      "n": 4,
+      "wins": 2,
+      "win_rate": 50.0,
+      "avg_pts": 8.5,
+      "avg_pl": 2.0,
+      "avg_kills": 0.75
+    },
+    {
+      "id": "engine_core",
+      "name": "引擎",
+      "n": 29,
+      "wins": 9,
+      "win_rate": 31.0,
+      "avg_pts": 6.69,
+      "avg_pl": 3.21,
+      "avg_kills": 0.97
+    },
+    {
+      "id": "fire_bird",
+      "name": "火鳥",
+      "n": 32,
+      "wins": 7,
+      "win_rate": 21.9,
+      "avg_pts": 6.59,
+      "avg_pl": 2.88,
+      "avg_kills": 0.84
+    },
+    {
+      "id": "bloody_wolf",
+      "name": "血腥狼",
+      "n": 43,
+      "wins": 9,
+      "win_rate": 20.9,
+      "avg_pts": 5.81,
+      "avg_pl": 3.3,
+      "avg_kills": 0.77
+    },
+    {
+      "id": "motor",
+      "name": "馬達",
+      "n": 8,
+      "wins": 1,
+      "win_rate": 12.5,
+      "avg_pts": 5.0,
+      "avg_pl": 3.5,
+      "avg_kills": 0.75
+    },
+    {
+      "id": "circuit",
+      "name": "電路",
+      "n": 10,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 4.5,
+      "avg_pl": 3.4,
+      "avg_kills": 0.5
+    },
+    {
+      "id": "earth_dragon",
+      "name": "土龍",
+      "n": 14,
+      "wins": 3,
+      "win_rate": 21.4,
+      "avg_pts": 4.29,
+      "avg_pl": 4.0,
+      "avg_kills": 0.5
+    },
+    {
+      "id": "metal_lion",
+      "name": "金獅",
+      "n": 30,
+      "wins": 4,
+      "win_rate": 13.3,
+      "avg_pts": 4.03,
+      "avg_pl": 3.87,
+      "avg_kills": 0.4
+    },
+    {
+      "id": "wood_turtle",
+      "name": "木龜",
+      "n": 7,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 3.71,
+      "avg_pl": 3.86,
+      "avg_kills": 0.57
+    },
+    {
+      "id": "silent_eagle",
+      "name": "無聲鷹",
+      "n": 12,
+      "wins": 1,
+      "win_rate": 8.3,
+      "avg_pts": 3.08,
+      "avg_pl": 3.92,
+      "avg_kills": 0.08
+    },
+    {
+      "id": "water_dragon",
+      "name": "水蛟",
+      "n": 4,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.75,
+      "avg_pl": 4.5,
+      "avg_kills": 0.5
+    },
+    {
+      "id": "killer_rabbit",
+      "name": "殺人兔",
+      "n": 3,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.67,
+      "avg_pl": 4.0,
+      "avg_kills": 0.0
+    },
+    {
+      "id": "invisible",
+      "name": "隱形",
+      "n": 9,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.67,
+      "avg_pl": 4.22,
+      "avg_kills": 0.22
+    },
+    {
+      "id": "forest_cat",
+      "name": "森林貓",
+      "n": 3,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.0,
+      "avg_pl": 4.33,
+      "avg_kills": 0.0
+    },
+    {
+      "id": "iron_shell",
+      "name": "鐵甲",
+      "n": 4,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.0,
+      "avg_pl": 4.5,
+      "avg_kills": 0.0
+    }
+  ],
+  "armor": [
+    {
+      "id": "triple_cannon",
+      "name": "三連結炮",
+      "n": 11,
+      "wins": 7,
+      "win_rate": 63.6,
+      "avg_pts": 11.82,
+      "avg_pl": 1.55,
+      "avg_kills": 1.82
+    },
+    {
+      "id": "creation_gauntlet",
+      "name": "造物拳套",
+      "n": 10,
+      "wins": 5,
+      "win_rate": 50.0,
+      "avg_pts": 9.7,
+      "avg_pl": 1.8,
+      "avg_kills": 1.1
+    },
+    {
+      "id": "reflect_cloak",
+      "name": "反射斗篷",
+      "n": 9,
+      "wins": 4,
+      "win_rate": 44.4,
+      "avg_pts": 8.89,
+      "avg_pl": 1.78,
+      "avg_kills": 0.78
+    },
+    {
+      "id": "ice_armor",
+      "name": "冰盔甲",
+      "n": 9,
+      "wins": 3,
+      "win_rate": 33.3,
+      "avg_pts": 8.0,
+      "avg_pl": 2.44,
+      "avg_kills": 1.0
+    },
+    {
+      "id": "reaper_scythe",
+      "name": "必殺鐮刀",
+      "n": 15,
+      "wins": 4,
+      "win_rate": 26.7,
+      "avg_pts": 7.67,
+      "avg_pl": 2.33,
+      "avg_kills": 0.8
+    },
+    {
+      "id": "pew_bow",
+      "name": "咻咻弓",
+      "n": 11,
+      "wins": 2,
+      "win_rate": 18.2,
+      "avg_pts": 6.91,
+      "avg_pl": 2.64,
+      "avg_kills": 0.91
+    },
+    {
+      "id": "water_armor",
+      "name": "水盔甲",
+      "n": 7,
+      "wins": 1,
+      "win_rate": 14.3,
+      "avg_pts": 5.86,
+      "avg_pl": 3.29,
+      "avg_kills": 0.86
+    },
+    {
+      "id": "hypnosis_flute",
+      "name": "催眠笛",
+      "n": 13,
+      "wins": 3,
+      "win_rate": 23.1,
+      "avg_pts": 5.46,
+      "avg_pl": 3.15,
+      "avg_kills": 0.46
+    },
+    {
+      "id": "fire_armor",
+      "name": "火盔甲",
+      "n": 7,
+      "wins": 1,
+      "win_rate": 14.3,
+      "avg_pts": 5.43,
+      "avg_pl": 3.0,
+      "avg_kills": 0.57
+    },
+    {
+      "id": "mole_claws",
+      "name": "鼴鼠爪",
+      "n": 30,
+      "wins": 5,
+      "win_rate": 16.7,
+      "avg_pts": 5.1,
+      "avg_pl": 3.6,
+      "avg_kills": 0.7
+    },
+    {
+      "id": "poison_dagger",
+      "name": "毒匕首",
+      "n": 6,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 5.0,
+      "avg_pl": 3.5,
+      "avg_kills": 0.83
+    },
+    {
+      "id": "stretch_spear",
+      "name": "伸縮槍",
+      "n": 22,
+      "wins": 1,
+      "win_rate": 4.5,
+      "avg_pts": 4.18,
+      "avg_pl": 3.86,
+      "avg_kills": 0.64
+    },
+    {
+      "id": "holy_armor",
+      "name": "聖潔盔甲",
+      "n": 6,
+      "wins": 1,
+      "win_rate": 16.7,
+      "avg_pts": 4.17,
+      "avg_pl": 4.17,
+      "avg_kills": 0.67
+    },
+    {
+      "id": "reinforce_armor",
+      "name": "強化裝甲",
+      "n": 8,
+      "wins": 1,
+      "win_rate": 12.5,
+      "avg_pts": 3.75,
+      "avg_pl": 3.62,
+      "avg_kills": 0.25
+    },
+    {
+      "id": "impact_shield",
+      "name": "衝擊盾",
+      "n": 20,
+      "wins": 2,
+      "win_rate": 10.0,
+      "avg_pts": 3.35,
+      "avg_pl": 4.1,
+      "avg_kills": 0.35
+    },
+    {
+      "id": "finisher_sword",
+      "name": "必殺劍",
+      "n": 6,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 3.17,
+      "avg_pl": 4.17,
+      "avg_kills": 0.33
+    },
+    {
+      "id": "clairvoyance",
+      "name": "千里眼",
+      "n": 9,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 2.56,
+      "avg_pl": 4.56,
+      "avg_kills": 0.44
+    },
+    {
+      "id": "clumsy_musket",
+      "name": "笨火槍",
+      "n": 6,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 1.5,
+      "avg_pl": 4.67,
+      "avg_kills": 0.0
+    }
+  ],
+  "finisher": [
+    {
+      "id": "iaido_finisher",
+      "name": "必殺・拔刀",
+      "n": 11,
+      "wins": 5,
+      "win_rate": 45.5,
+      "avg_pts": 10.73,
+      "avg_pl": 1.82,
+      "avg_kills": 1.73
+    },
+    {
+      "id": "true_final_fantasy_drop",
+      "name": "真・最終幻想墜擊",
+      "n": 9,
+      "wins": 6,
+      "win_rate": 66.7,
+      "avg_pts": 10.44,
+      "avg_pl": 1.33,
+      "avg_kills": 0.89
+    },
+    {
+      "id": "divine_judgment",
+      "name": "聖裁",
+      "n": 12,
+      "wins": 5,
+      "win_rate": 41.7,
+      "avg_pts": 9.17,
+      "avg_pl": 1.83,
+      "avg_kills": 1.0
+    },
+    {
+      "id": "sacred_dance",
+      "name": "神聖之舞",
+      "n": 17,
+      "wins": 4,
+      "win_rate": 23.5,
+      "avg_pts": 7.24,
+      "avg_pl": 2.59,
+      "avg_kills": 0.88
+    },
+    {
+      "id": "fantasy_drop",
+      "name": "幻想墜擊",
+      "n": 14,
+      "wins": 5,
+      "win_rate": 35.7,
+      "avg_pts": 7.07,
+      "avg_pl": 2.86,
+      "avg_kills": 1.0
+    },
+    {
+      "id": "tidal_surf",
+      "name": "流水衝浪",
+      "n": 3,
+      "wins": 1,
+      "win_rate": 33.3,
+      "avg_pts": 6.67,
+      "avg_pl": 2.67,
+      "avg_kills": 0.67
+    },
+    {
+      "id": "permafrost_spin",
+      "name": "永凍迴旋",
+      "n": 12,
+      "wins": 1,
+      "win_rate": 8.3,
+      "avg_pts": 5.5,
+      "avg_pl": 3.0,
+      "avg_kills": 0.67
+    },
+    {
+      "id": "blazing_strike",
+      "name": "火熱一擊",
+      "n": 8,
+      "wins": 1,
+      "win_rate": 12.5,
+      "avg_pts": 5.25,
+      "avg_pl": 3.62,
+      "avg_kills": 0.88
+    },
+    {
+      "id": "thunder_circle",
+      "name": "霹靂圓圈",
+      "n": 8,
+      "wins": 1,
+      "win_rate": 12.5,
+      "avg_pts": 4.88,
+      "avg_pl": 3.75,
+      "avg_kills": 0.88
+    },
+    {
+      "id": "venom_throw",
+      "name": "惡毒投擲",
+      "n": 5,
+      "wins": 1,
+      "win_rate": 20.0,
+      "avg_pts": 4.6,
+      "avg_pl": 4.0,
+      "avg_kills": 0.6
+    },
+    {
+      "id": "assassin_art",
+      "name": "暗殺心法",
+      "n": 28,
+      "wins": 1,
+      "win_rate": 3.6,
+      "avg_pts": 4.07,
+      "avg_pl": 3.75,
+      "avg_kills": 0.5
+    },
+    {
+      "id": "strangle_slam",
+      "name": "絞殺摔技",
+      "n": 4,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 3.75,
+      "avg_pl": 3.75,
+      "avg_kills": 0.25
+    },
+    {
+      "id": "requiem_lullaby",
+      "name": "安魂搖籃曲",
+      "n": 17,
+      "wins": 1,
+      "win_rate": 5.9,
+      "avg_pts": 3.59,
+      "avg_pl": 4.0,
+      "avg_kills": 0.47
+    },
+    {
+      "id": "ki_fist",
+      "name": "氣功拳",
+      "n": 5,
+      "wins": 1,
+      "win_rate": 20.0,
+      "avg_pts": 3.4,
+      "avg_pl": 4.4,
+      "avg_kills": 0.4
+    },
+    {
+      "id": "final_impact",
+      "name": "最終衝擊",
+      "n": 10,
+      "wins": 0,
+      "win_rate": 0.0,
+      "avg_pts": 3.0,
+      "avg_pl": 4.3,
+      "avg_kills": 0.4
+    }
+  ]
+}

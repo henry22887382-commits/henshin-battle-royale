@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from bots.sample_bots import create_default_bot_roster
+from arena.sandbox import SubprocessBotAdapter
+from bots.sample_bots import SimpleTacticalBot, TacticalZBot
 from engine.models import ActionType, BotAction
 from engine.simulation import GameSimulation, TICK_RATE
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+ROOT = Path(__file__).resolve().parent
+WEB_DIR = ROOT / "web"
 MAX_POST_BYTES = 65536
 
 
@@ -36,6 +38,41 @@ def _finite_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+REPLAY_DIR = ROOT / "replays"
+_REPLAY_META_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _list_saved_replays() -> list[dict[str, Any]]:
+    if not REPLAY_DIR.exists():
+        return []
+    items: list[dict[str, Any]] = []
+    for p in sorted(REPLAY_DIR.glob("*.replay.json")):
+        try:
+            mt = p.stat().st_mtime
+            cached = _REPLAY_META_CACHE.get(p.name)
+            if cached and cached[0] == mt:
+                items.append(cached[1])
+                continue
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            meta = raw.get("meta") if isinstance(raw, dict) else {}
+            if not isinstance(meta, dict):
+                meta = {}
+            entry = {
+                "file": p.name,
+                "title": str(meta.get("title") or p.stem),
+                "winner": str(meta.get("winner") or ""),
+                "total_kills": int(meta.get("total_kills") or 0),
+                "total_damage": float(meta.get("total_damage") or 0.0),
+                "ticks": int(meta.get("ticks") or 0),
+                "frame_count": len(raw.get("frames", [])) if isinstance(raw, dict) else 0,
+            }
+            _REPLAY_META_CACHE[p.name] = (mt, entry)
+            items.append(entry)
+        except Exception:
+            continue
+    return items
+
+
 class SimulationController:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -47,18 +84,76 @@ class SimulationController:
         self.match_id = 1
         self.draft_fighter_id = "f_1"
         self.replay_frames: list[bytes] = []
+        self.adapters: list[SubprocessBotAdapter] = []
         self.sim = self._new_sim(enter_draft=True)
         self.replay_frames.append(_pack_frame(self.sim.get_render_snapshot()))
 
+    def _close_adapters(self) -> None:
+        for a in self.adapters:
+            try:
+                a.close()
+            except Exception:
+                pass
+        self.adapters.clear()
+
     def _new_sim(self, enter_draft: bool = True) -> GameSimulation:
-        roster = create_default_bot_roster()
-        return GameSimulation(
+        self._close_adapters()
+        specs: list[tuple[str, Path | None]] = [
+            ("StrongBot (玩家席)", ROOT / "competitors" / "strong_bot" / "submission" / "bot.py"),
+            ("Sonnet (遠程控場)", ROOT / "competitors" / "sonnet" / "submission" / "bot.py"),
+            ("6.2sol GPT (神裝猛攻)", ROOT / "competitors" / "6.2sol" / "submission" / "bot.py"),
+            ("StrongBot (戰術殘局)", ROOT / "competitors" / "strong_bot" / "submission" / "bot.py"),
+            ("Opus (生存游擊)", ROOT / "competitors" / "opus" / "submission" / "bot.py"),
+            ("Z軸風箏 (TacticalZ)", None),
+        ]
+        roster: list[tuple[str, Any]] = []
+        subproc_entries: list[tuple[int, SubprocessBotAdapter]] = []
+        for idx, (label, path) in enumerate(specs):
+            if path is not None and path.is_file():
+                ad = SubprocessBotAdapter(path, name=label, tick_timeout_ms=25.0)
+                self.adapters.append(ad)
+                roster.append((label, ad.decide))
+                subproc_entries.append((idx, ad))
+            elif label.startswith("Z軸風箏"):
+                zb = TacticalZBot(label, seed=(self.seed % 1000) + 33)
+                roster.append((label, zb.decide))
+            else:
+                sb = SimpleTacticalBot(label, seed=(self.seed % 1000) + idx)
+                roster.append((label, sb.decide))
+
+        skip_ids = {f"f_{idx + 1}" for idx, _ in subproc_entries}
+        if enter_draft:
+            skip_ids.add(self.draft_fighter_id)
+        sim = GameSimulation(
             num_fighters=len(roster),
             schedule_mode=self.schedule_mode,
             seed=self.seed,
             bot_factories=roster,
-            skip_draft_ids={self.draft_fighter_id} if enter_draft else None,
+            skip_draft_ids=skip_ids,
         )
+        static_map = sim.get_static_map_info()
+        for idx, ad in subproc_entries:
+            fid = f"f_{idx + 1}"
+            ad.start(fid, static_map)
+            if enter_draft and fid == self.draft_fighter_id:
+                continue
+            for _ in range(4):
+                d_state = sim.get_draft_state(fid)
+                resp = ad.draft_decide(d_state)
+                if resp.get("decision") == "REROLL" and d_state.get("coins", 0) >= 10:
+                    sim.reroll_power_draft(fid)
+                    continue
+                pid = str(resp.get("power_id", ""))
+                cards = [c["id"] for c in d_state.get("cards", [])]
+                if pid not in cards and cards:
+                    pid = cards[0]
+                sim.select_draft_power(fid, pid)
+                break
+            else:
+                cards = [c["id"] for c in sim.get_draft_state(fid).get("cards", [])]
+                if cards:
+                    sim.select_draft_power(fid, cards[0])
+        return sim
 
     def reset(self, schedule_mode: str = "STANDARD", seed: int | None = None, enter_draft: bool = True) -> None:
         with self.lock:
@@ -165,6 +260,10 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             self._send_json(snap)
             return
 
+        if route == "/api/replays":
+            self._send_json({"replays": _list_saved_replays()})
+            return
+
         if route == "/api/replay":
             qs = parse_qs(parsed.query)
             try:
@@ -266,6 +365,31 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             tid = payload.get("take_over_id")
             CTRL.start_from_draft(str(tid) if tid else None)
             self._send_json({"ok": True})
+            return
+
+        if route == "/api/load_replay":
+            fname = Path(str(payload.get("file", ""))).name
+            target = (REPLAY_DIR / fname).resolve()
+            if not fname.endswith(".replay.json") or target.parent != REPLAY_DIR.resolve() or not target.is_file():
+                self._send_json({"error": "Replay file not found"}, status=HTTPStatus.NOT_FOUND)
+                return
+            try:
+                data = json.loads(target.read_text(encoding="utf-8"))
+                frames = data.get("frames", [])
+                if not isinstance(frames, list) or not frames:
+                    self._send_json({"error": "Empty replay"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                packed = [_pack_frame(f) for f in frames]
+            except Exception as exc:
+                self._send_json({"error": f"Failed to load replay: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            with CTRL.lock:
+                CTRL.paused = True
+                CTRL.phase = "RUNNING"
+                CTRL.match_id += 1
+                CTRL.schedule_mode = str(data.get("schedule_mode", CTRL.schedule_mode))
+                CTRL.replay_frames = packed
+            self._send_json({"ok": True, "replay_count": len(packed), "meta": data.get("meta", {})})
             return
 
         if route == "/api/action":
