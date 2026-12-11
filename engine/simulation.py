@@ -644,6 +644,32 @@ class GameSimulation:
             "upgrade_driver": (55 if (f.driver.armor_slots + f.driver.finisher_slots) <= 2 else 90) if is_std else 40,
         }
 
+    def get_static_map_info(self) -> dict[str, Any]:
+        return {
+            "map_size": MAP_SIZE,
+            "cell_size": CELL_SIZE,
+            "schedule_mode": self.schedule_mode,
+            "zone_layout": [list(row) for row in ZONE_LAYOUT],
+            "vending_machines": [
+                {"id": vm.id, "x": round(vm.x, 2), "y": round(vm.y, 2)}
+                for vm in self.arena.vending_machines
+            ],
+            "static_obstacles": [
+                {
+                    "id": o.id,
+                    "x": round(o.x, 2),
+                    "y": round(o.y, 2),
+                    "w": o.width,
+                    "h": o.height,
+                    "is_high": o.is_high,
+                    "destructible": o.destructible,
+                    "kind": o.kind,
+                    "elev_h": o.elev_h,
+                }
+                for o in self.arena.obstacles
+            ],
+        }
+
     def build_observation(self, f: Fighter) -> dict[str, Any]:
         vis_r = self._vision_radius(f)
         vis_r2 = vis_r * vis_r
@@ -676,7 +702,13 @@ class GameSimulation:
                 "name": other.name,
                 "x": round(other.x, 2),
                 "y": round(other.y, 2),
+                "vx": round(other.vx, 3),
+                "vy": round(other.vy, 3),
+                "facing_x": round(other.facing_x, 3),
+                "facing_y": round(other.facing_y, 3),
                 "z_layer": int(other.z_layer),
+                "standing_elev": round(other.standing_elev, 2),
+                "elev": round(other.standing_elev if other.standing_elev > 0.1 else (4.5 if other.z_layer == ZLayer.AIR else 0.0), 2),
                 "form": other.form.value,
                 "low_energy_fx": low_fx,
                 "switching": other.switching_ticks > 0,
@@ -687,6 +719,58 @@ class GameSimulation:
                 "special_form": other.driver.special_form_active,
                 "statuses": [s.value for s in other.statuses.keys()],
             })
+
+        visible_projectiles = []
+        for p in self.projectiles:
+            dx = p.x - f.x
+            dy = p.y - f.y
+            if dx * dx + dy * dy <= vis_r2:
+                visible_projectiles.append({
+                    "id": p.id,
+                    "owner_id": p.owner_id,
+                    "x": round(p.x, 2),
+                    "y": round(p.y, 2),
+                    "vx": round(p.vx, 3),
+                    "vy": round(p.vy, 3),
+                    "z_layer": int(p.z_layer),
+                    "radius": round(p.radius, 2),
+                    "element": p.element.value,
+                    "style": p.style,
+                    "ttl_ticks": p.ttl_ticks,
+                    "is_3d": p.is_3d,
+                })
+
+        visible_warnings = []
+        for ps in self.pending_strikes:
+            sx = float(ps.get("x", 0.0))
+            sy = float(ps.get("y", 0.0))
+            sr = float(ps.get("r", 4.0))
+            if (sx - f.x) ** 2 + (sy - f.y) ** 2 <= (vis_r + sr) ** 2:
+                visible_warnings.append({
+                    "kind": "STRIKE",
+                    "x": round(sx, 2),
+                    "y": round(sy, 2),
+                    "r": round(sr, 2),
+                    "eta_ticks": int(ps.get("delay", 0)),
+                })
+        for dev in self.arena.devices:
+            if dev.kind == "CAR" and dev.triggered and dev.fuse_ticks > 0:
+                if (dev.x - f.x) ** 2 + (dev.y - f.y) ** 2 <= (vis_r + 6.5) ** 2:
+                    visible_warnings.append({
+                        "kind": "CAR_FUSE",
+                        "x": round(dev.x, 2),
+                        "y": round(dev.y, 2),
+                        "r": 6.0,
+                        "eta_ticks": dev.fuse_ticks,
+                    })
+
+        known_vms = [
+            {"id": vm.id, "x": round(vm.x, 2), "y": round(vm.y, 2)}
+            for vm in self.arena.vending_machines
+        ]
+        cutoff = self.tick - TICK_RATE
+        recent_actions = sum(1 for ts in f.action_timestamps if ts > cutoff)
+        apm_remaining = max(0, MAX_ACTIONS_PER_SEC - recent_actions)
 
         visible_monsters = []
         for m in self.arena.monsters:
@@ -749,7 +833,13 @@ class GameSimulation:
                 "id": f.id,
                 "x": round(f.x, 2),
                 "y": round(f.y, 2),
+                "vx": round(f.vx, 3),
+                "vy": round(f.vy, 3),
+                "facing_x": round(f.facing_x, 3),
+                "facing_y": round(f.facing_y, 3),
                 "z_layer": int(f.z_layer),
+                "standing_elev": round(f.standing_elev, 2),
+                "elev": round(f.standing_elev if f.standing_elev > 0.1 else (4.5 if f.z_layer == ZLayer.AIR else 0.0), 2),
                 "form": f.form.value,
                 "energy": round(f.energy, 2),
                 "max_energy": f.max_energy,
@@ -776,7 +866,13 @@ class GameSimulation:
                 "defending": f.defend_ticks > 0,
                 "stealthed": self._is_stealthed(f),
                 "casting": f.casting_ticks > 0,
+                "casting_ticks": f.casting_ticks,
                 "switching": f.switching_ticks > 0,
+                "switching_ticks": f.switching_ticks,
+                "invuln_ticks": f.invuln_ticks,
+                "apm_remaining": apm_remaining,
+                "vision_radius": round(vis_r, 1),
+                "xray_radius": round(xray_r, 1),
                 "statuses": [s.value for s in f.statuses.keys()],
                 "cooldowns": {
                     "attack": f.attack_cd,
@@ -787,10 +883,13 @@ class GameSimulation:
                 },
             },
             "visible_fighters": visible_fighters,
+            "visible_projectiles": visible_projectiles,
+            "visible_warnings": visible_warnings,
             "visible_monsters": visible_monsters,
             "visible_drops": visible_drops,
             "visible_devices": visible_devices,
             "visible_vending_machines": visible_vms,
+            "known_vending_machines": known_vms,
             "visible_obstacles": visible_obstacles,
             "visible_terrains": visible_terrains,
             "airdrops": [
@@ -1152,8 +1251,12 @@ class GameSimulation:
 
         elif atype == ActionType.Z_MOBILITY:
             if self._has_z_mobility(f):
+                was_ground = (f.z_layer == ZLayer.GROUND)
                 f.z_layer = ZLayer.AIR
                 f.z_air_timer = 65 if f.driver.equipped_power == "silent_eagle" else 55
+                if was_ground:
+                    elem_str = "FIRE" if f.driver.equipped_power == "fire_bird" else "WIND"
+                    self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 2.4, "element": elem_str, "color": "#e0f2fe", "ttl": 10, "max_ttl": 10})
 
         elif atype == ActionType.POWER_ACTIVE and f.power_active_cd == 0:
             self._trigger_power_active(f)
@@ -1206,9 +1309,11 @@ class GameSimulation:
             f.z_layer = ZLayer.AIR
             f.z_air_timer = 70 if f.driver.special_form_active else 60
             self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "FIRE", f.x, f.y, 2.8, ttl_ticks=80))
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.2, "element": "FIRE", "color": "#f97316", "label": "🔥 烈焰升空!", "ttl": 12, "max_ttl": 12})
         elif p.id == "wood_turtle":
             f.super_armor_ticks = 45
             f.defend_ticks = 45
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 5.5, "element": "WIND", "color": "#22c55e", "label": "🛡 龜甲催眠!", "ttl": 12, "max_ttl": 12})
             for other in self.fighters:
                 if other.id != f.id and other.form != FormState.ELIMINATED:
                     if math.hypot(other.x - f.x, other.y - f.y) <= 5.5:
@@ -1218,12 +1323,14 @@ class GameSimulation:
             wy = max(3.0, min(MAP_SIZE - 3.0, f.y + f.facing_y * 3.5))
             new_obs = Obstacle(self._next_id("obs"), wx, wy, 4.0, 2.5, is_high=False, destructible=True, hp=80.0)
             self.arena.obstacles.append(new_obs)
+            self._emit_vfx({"kind": "SLAM", "x": f.x, "y": f.y, "tx": wx, "ty": wy, "z": 0, "r": 3.6, "element": "NONE", "label": "🪨 岩壁隆起!", "ttl": 12, "max_ttl": 12})
             # 確保岩壁隆起不會把任何角色卡在掩體內部
             for other in self.fighters:
                 if other.form != FormState.ELIMINATED and other.z_layer == ZLayer.GROUND:
                     if abs(other.x - new_obs.x) <= new_obs.width * 0.5 + 0.7 and abs(other.y - new_obs.y) <= new_obs.height * 0.5 + 0.7:
                         other.x, other.y = self._find_safe_spawn(other.x, other.y)
         elif p.id == "metal_lion":
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 6.0, "element": "NONE", "color": "#facc15", "label": "🦁 獅吼破防!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, f.x, f.y, 6.0, 12.0, Element.NONE, push_force=4.0, is_3d=False, ignores_defense=True)
             for other in self.fighters:
                 if other.id != f.id and other.form != FormState.ELIMINATED and math.hypot(other.x - f.x, other.y - f.y) <= 6.0:
@@ -1232,27 +1339,40 @@ class GameSimulation:
                         other.pending_switch_action = None
                         self._apply_status(other, StatusType.STUN, 35)
         elif p.id == "water_dragon":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 5.5, f.facing_y * 5.5, slide=True)
             self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "WATER", f.x, f.y, 4.5, ttl_ticks=140))
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#38bdf8", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 4.5, "element": "WATER", "color": "#38bdf8", "label": "🌊 水蛟奔騰!", "ttl": 12, "max_ttl": 12})
         elif p.id == "invisible":
             f.stealth_ticks = 80
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.6, "element": "NONE", "color": "#818cf8", "label": "👻 光學隱形!", "ttl": 12, "max_ttl": 12})
         elif p.id == "stretch":
-            self._aoe_hit(f, f.x + f.facing_x * 4.5, f.y + f.facing_y * 4.5, 3.5, 11.0, Element.NONE, push_force=-3.5, is_3d=True)
+            tx, ty = f.x + f.facing_x * 4.5, f.y + f.facing_y * 4.5
+            self._emit_vfx({"kind": "THRUST", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "element": "NONE", "label": "💥 伸縮拉扯!", "ttl": 10, "max_ttl": 10})
+            self._aoe_hit(f, tx, ty, 3.5, 11.0, Element.NONE, push_force=-3.5, is_3d=True)
         elif p.id == "giant_strength":
-            self._aoe_hit(f, f.x + f.facing_x * 2.5, f.y + f.facing_y * 2.5, 4.5, 15.0, Element.NONE, push_force=9.0, is_3d=False, destruct_mult=2.5)
+            tx, ty = f.x + f.facing_x * 2.5, f.y + f.facing_y * 2.5
+            self._emit_vfx({"kind": "SLAM", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "r": 4.5, "element": "FIRE", "label": "💪 巨力轟飛!", "ttl": 12, "max_ttl": 12})
+            self._aoe_hit(f, tx, ty, 4.5, 15.0, Element.NONE, push_force=9.0, is_3d=False, destruct_mult=2.5)
         elif p.id == "mind_read":
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 9.5, "element": "NONE", "color": "#c084fc", "label": "👁 讀心催眠!", "ttl": 14, "max_ttl": 14})
             for other in self.fighters:
                 if other.id != f.id and other.form != FormState.ELIMINATED:
                     if math.hypot(other.x - f.x, other.y - f.y) <= 14.0:
                         self._add_sleep_progress(other, 45.0)
         elif p.id == "blink":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 9.0, f.facing_y * 9.0, ignore_low=True, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#67e8f9", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.6, "element": "NONE", "color": "#67e8f9", "label": "⚡ 空間瞬移!", "ttl": 10, "max_ttl": 10})
             if f.driver.special_form_active:
                 f.crit_next_hit = True
         elif p.id == "telekinesis":
             tx = f.x + f.facing_x * 5.0
             ty = f.y + f.facing_y * 5.0
             self._aoe_hit(f, tx, ty, 5.5, 10.0, Element.WIND, push_force=5.5, is_3d=True)
+            self._emit_vfx({"kind": "RING", "x": tx, "y": ty, "z": int(f.z_layer), "r": 5.5, "element": "WIND", "color": "#4ade80", "label": "🌀 念力暴風!", "ttl": 12, "max_ttl": 12})
             if f.driver.special_form_active:
                 for other in self.fighters:
                     if other.id != f.id and math.hypot(other.x - tx, other.y - ty) <= 5.5:
@@ -1260,52 +1380,77 @@ class GameSimulation:
                         other.z_air_timer = 0
         elif p.id == "motor":
             f.overdrive_ticks = 60
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.0, "element": "ELECTRIC", "color": "#facc15", "label": "⚙ 渦輪超頻!", "ttl": 12, "max_ttl": 12})
         elif p.id == "engine_core":
             if f.coins >= 10:
                 f.coins -= 10
                 f.energy = min(f.max_energy, f.energy + 30.0)
             else:
                 f.energy = min(f.max_energy, f.energy + 15.0)
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.2, "element": "FIRE", "color": "#f97316", "label": "🔋 核心充能!", "ttl": 12, "max_ttl": 12})
         elif p.id == "iron_shell":
             f.super_armor_ticks = 50
             f.defend_ticks = 30
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.0, "element": "NONE", "color": "#94a3b8", "label": "🛡 鐵殼霸體!", "ttl": 12, "max_ttl": 12})
         elif p.id == "circuit":
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 5.5, "element": "ELECTRIC", "color": "#facc15", "label": "⚡ 過載放電!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, f.x, f.y, 5.5, 11.0, Element.ELECTRIC, push_force=1.5, is_3d=False)
         elif p.id == "forest_cat":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 5.0, f.facing_y * 5.0, slide=True)
             f.invuln_ticks = max(f.invuln_ticks, 10)
             f.crit_next_hit = True
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#4ade80", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 3.0, "ty": f.y + f.facing_y * 3.0, "z": int(f.z_layer), "element": "WIND", "label": "🐱 幻影突襲!", "ttl": 10, "max_ttl": 10})
         elif p.id == "killer_rabbit":
+            sx, sy = f.x, f.y
             f.z_layer = ZLayer.AIR
             f.z_air_timer = 30
             self._displace_fighter(f, f.facing_x * 4.5, f.facing_y * 4.5, ignore_low=True, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": 1, "color": "#f43f5e", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "RING", "x": sx, "y": sy, "z": 0, "r": 2.6, "element": "WIND", "color": "#f43f5e", "label": "🐰 迅猛跳躍!", "ttl": 10, "max_ttl": 10})
         elif p.id == "silent_eagle":
             if f.finisher_slots_energy >= 0.5:
                 f.finisher_slots_energy -= 0.5
                 f.z_layer = ZLayer.AIR
                 f.z_air_timer = 130 if f.driver.special_form_active else 95
+                self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.5, "element": "WIND", "color": "#38bdf8", "label": "🦅 鷹翼翔空!", "ttl": 12, "max_ttl": 12})
         elif p.id == "deadly_snake":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 4.5, f.facing_y * 4.5, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#84cc16", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.2, "element": "NONE", "color": "#a855f7", "label": "🐍 毒牙突刺!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, f.x, f.y, 3.0, 10.0, Element.NONE, push_force=1.0, is_3d=False, status=StatusType.POISON, status_dur=100)
         elif p.id == "bloody_wolf":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 6.0, f.facing_y * 6.0, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#ef4444", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 3.5, "ty": f.y + f.facing_y * 3.5, "z": int(f.z_layer), "element": "FIRE", "label": "🐺 血爪猛撲!", "ttl": 10, "max_ttl": 10})
             self._aoe_hit(f, f.x, f.y, 3.5, 16.0, Element.NONE, push_force=2.5, is_3d=False)
         elif p.id == "time_power":
             if f.history_ring:
+                sx, sy = f.x, f.y
                 hx, hy, he = f.history_ring[0]
                 if not self._is_blocked(hx, hy, f.z_layer):
                     f.x, f.y = hx, hy
                 f.energy = max(f.energy, he)
+                self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#818cf8", "ttl": 12, "max_ttl": 12})
+                self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.5, "element": "NONE", "color": "#818cf8", "label": "⏳ 時光倒流!", "ttl": 14, "max_ttl": 14})
         elif p.id == "perfect_lion":
             f.statuses.clear()
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 6.0, "element": "WIND", "color": "#facc15", "label": "👑 王者淨化!", "ttl": 14, "max_ttl": 14})
             self._aoe_hit(f, f.x, f.y, 6.0, 14.0, Element.WIND, push_force=7.0, is_3d=True)
         elif p.id == "chaos_qilin":
             elem = self.rng.choice(NON_NONE_ELEMENTS)
             tx = f.x + f.facing_x * 6.0
             ty = f.y + f.facing_y * 6.0
+            self._emit_vfx({"kind": "RING", "x": tx, "y": ty, "z": int(f.z_layer), "r": 5.5, "element": elem.value, "color": "#c084fc", "label": "✨ 混沌天象!", "ttl": 14, "max_ttl": 14})
             self._aoe_hit(f, tx, ty, 5.5, 16.0, elem, push_force=3.5, is_3d=True)
         elif p.id == "absolute_iron":
+            sx, sy = f.x, f.y
             self._displace_fighter(f, f.facing_x * 6.5, f.facing_y * 6.5, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#f97316", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "SLAM", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": 0, "r": 4.2, "element": "FIRE", "label": "🚜 鐵御衝撞!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, f.x, f.y, 3.8, 16.0, Element.NONE, push_force=7.0, is_3d=False, destruct_mult=3.0)
 
     def _trigger_armor_special(self, f: Fighter) -> None:
@@ -1316,25 +1461,33 @@ class GameSimulation:
             f.finisher_slots_energy -= 0.5
             f.invuln_ticks = 24
             f.armor_special_cd = int(80 * cd_scale)
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.4, "element": "NONE", "color": "#facc15", "label": "🛡 不朽無敵!", "ttl": 14, "max_ttl": 14})
             return
         if "blink_boots" in armors and f.finisher_slots_energy >= 0.5:
+            sx, sy = f.x, f.y
             f.finisher_slots_energy -= 0.5
             self._displace_fighter(f, f.facing_x * 8.0, f.facing_y * 8.0, ignore_low=True, slide=True)
             f.armor_special_cd = int(55 * cd_scale)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#38bdf8", "ttl": 10, "max_ttl": 10})
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.4, "element": "WIND", "color": "#38bdf8", "label": "👟 瞬移閃步!", "ttl": 10, "max_ttl": 10})
             return
         if "reflect_cloak" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(90 * cd_scale)
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 5.0, "element": "WIND", "color": "#a855f7", "label": "🧥 反射衝擊!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, f.x, f.y, 5.0, 18.0, Element.WIND, push_force=7.0, is_3d=True)
             return
         if "finisher_sword" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(70 * cd_scale)
-            self._aoe_hit(f, f.x + f.facing_x * 3.5, f.y + f.facing_y * 3.5, 4.5, 24.0, Element.WIND, push_force=3.5, is_3d=False)
+            tx, ty = f.x + f.facing_x * 3.5, f.y + f.facing_y * 3.5
+            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "r": 4.8, "element": "WIND", "label": "⚔ 必殺劍斬!", "ttl": 12, "max_ttl": 12})
+            self._aoe_hit(f, tx, ty, 4.5, 24.0, Element.WIND, push_force=3.5, is_3d=False)
             return
         if "reaper_scythe" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(85 * cd_scale)
+            self._emit_vfx({"kind": "SLASH", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 4.5, "ty": f.y + f.facing_y * 4.5, "z": int(f.z_layer), "r": 5.2, "element": "FIRE", "label": "☠ 死神處決!", "ttl": 12, "max_ttl": 12})
             for other in self.fighters:
                 if other.id != f.id and other.form == FormState.TRANSFORMED and math.hypot(other.x - f.x, other.y - f.y) <= 5.0:
                     if other.is_low_energy_fx:
@@ -1346,6 +1499,7 @@ class GameSimulation:
         if "triple_cannon" in armors and f.finisher_slots_energy >= 1.0:
             f.finisher_slots_energy -= 1.0
             f.armor_special_cd = int(95 * cd_scale)
+            self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 3.0, "element": "FIRE", "color": "#f97316", "label": "🔥 三連齊射!", "ttl": 10, "max_ttl": 10})
             for offset in (-0.18, 0.0, 0.18):
                 ca, sa = math.cos(offset), math.sin(offset)
                 vx = f.facing_x * ca - f.facing_y * sa
@@ -1357,6 +1511,7 @@ class GameSimulation:
             f.armor_special_cd = int(90 * cd_scale)
             tx = f.x + f.facing_x * 4.5
             ty = f.y + f.facing_y * 4.5
+            self._emit_vfx({"kind": "SLAM", "x": f.x, "y": f.y, "tx": tx, "ty": ty, "z": int(f.z_layer), "r": 4.8, "element": "NONE", "label": "🥊 造物震擊!", "ttl": 12, "max_ttl": 12})
             self._aoe_hit(f, tx, ty, 4.8, 22.0, Element.NONE, push_force=5.5, is_3d=False, status=StatusType.SLEEP, status_dur=55, destruct_mult=2.5)
             return
 
@@ -1619,9 +1774,17 @@ class GameSimulation:
             "y": ty,
             "z": int(f.z_layer),
             "r": fin.range_radius,
-            "color": "#facc15" if fin.element == Element.ELECTRIC else ("#38bdf8" if fin.element in (Element.WATER, Element.ICE) else "#f43f5e"),
-            "ttl": 10,
-            "max_ttl": 10,
+            "element": fin.element.value,
+            "finisher_id": fin.id,
+            "color": (
+                "#f97316" if fin.element == Element.FIRE
+                else ("#facc15" if fin.element == Element.ELECTRIC
+                      else ("#38bdf8" if fin.element == Element.WATER
+                            else ("#67e8f9" if fin.element == Element.ICE
+                                  else ("#4ade80" if fin.element == Element.WIND else "#f43f5e"))))
+            ),
+            "ttl": 12,
+            "max_ttl": 12,
         })
         self._aoe_hit(
             f,
@@ -1800,10 +1963,12 @@ class GameSimulation:
                     if ter.kind == "GRASS":
                         ter.kind = "FIRE"
                         ter.ttl_ticks = 120
+                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "IGNITE", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 14, "max_ttl": 14})
                     elif ter.kind == "WATER":
                         self.arena.terrains.remove(ter)
                         steam_r = max(4.5, ter.radius)
                         self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "STEAM", ter.x, ter.y, steam_r, ttl_ticks=100))
+                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
                         for victim in self.fighters:
                             if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
                                 self._apply_damage(victim, 12.0, None, Element.FIRE, push_force=2.5, src_x=ter.x, src_y=ter.y)
@@ -1817,10 +1982,12 @@ class GameSimulation:
             # 導通水窪與電線，觸發範圍麻痺
             for ter in self.arena.terrains:
                 if ter.kind == "WATER" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
+                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_WATER", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 16, "max_ttl": 16})
                     for f in self.fighters:
                         if f.form == FormState.TRANSFORMED and f.z_layer == ZLayer.GROUND:
                             if math.hypot(f.x - ter.x, f.y - ter.y) <= ter.radius:
                                 self._apply_status(f, StatusType.PARALYZE, 35)
+                                self._emit_vfx({"kind": "LIGHTNING_ARC", "x": ter.x, "y": ter.y, "tx": f.x, "ty": f.y, "z": 0, "color": "#facc15", "ttl": 10, "max_ttl": 10})
             for dev in self.arena.devices:
                 if dev.kind == "WIRE" and math.hypot(dev.x - cx, dev.y - cy) <= radius + dev.radius:
                     self._conduct_wire(dev)
@@ -1832,6 +1999,7 @@ class GameSimulation:
                     self.arena.terrains.remove(ter)
                     steam_r = max(4.5, ter.radius)
                     self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "STEAM", ter.x, ter.y, steam_r, ttl_ticks=100))
+                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
                     for victim in self.fighters:
                         if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
                             self._apply_damage(victim, 12.0, None, Element.FIRE, push_force=2.5, src_x=ter.x, src_y=ter.y)
@@ -1847,10 +2015,12 @@ class GameSimulation:
             for fter in fanned_fires:
                 fter.radius = min(9.0, fter.radius + 1.2)
                 fter.ttl_ticks = max(fter.ttl_ticks, 120)
+                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "WIND_FIRE", "x": fter.x, "y": fter.y, "z": 0, "r": fter.radius, "ttl": 18, "max_ttl": 18})
                 for gter in self.arena.terrains:
                     if gter.kind == "GRASS" and math.hypot(gter.x - fter.x, gter.y - fter.y) <= 14.0:
                         gter.kind = "FIRE"
                         gter.ttl_ticks = 120
+                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "IGNITE", "x": gter.x, "y": gter.y, "z": 0, "r": gter.radius, "ttl": 14, "max_ttl": 14})
                 self.add_event("WIND_FIRE", "強風助長火勢並向周邊草地蔓延！", fter.x, fter.y, "#fb923c")
 
         elif element == Element.ICE:
@@ -1859,6 +2029,7 @@ class GameSimulation:
                 if ter.kind == "WATER" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
                     ter.kind = "ICE"
                     ter.ttl_ticks = 140
+                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "FREEZE_WATER", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 16, "max_ttl": 16})
 
         # 破壞消防栓噴出水地形
         if element != Element.NONE or radius >= 2.0:
@@ -1866,6 +2037,7 @@ class GameSimulation:
                 if dev.kind == "HYDRANT" and not dev.triggered and math.hypot(dev.x - cx, dev.y - cy) <= radius + 1.2:
                     dev.triggered = True
                     self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "WATER", dev.x, dev.y, 4.8, ttl_ticks=220))
+                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "HYDRANT_BURST", "x": dev.x, "y": dev.y, "z": 0, "r": 4.8, "ttl": 18, "max_ttl": 18})
                     self.add_event("HYDRANT", "消防栓破裂噴出大量水窪！", dev.x, dev.y, "#38bdf8")
 
     def _conduct_wire(self, start_wire: Device) -> None:
@@ -1938,12 +2110,14 @@ class GameSimulation:
             del target.statuses[StatusType.SLEEP]
             dmg *= 1.9 if (attacker and attacker.driver.equipped_power == "deadly_snake") else 1.6
             bonus_tag = "驚醒暴擊!"
+            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "WAKE_CRIT", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.4, "ttl": 14, "max_ttl": 14})
 
         # 碎冰額外扣能
         if StatusType.FREEZE in target.statuses and dmg > 1.0:
             del target.statuses[StatusType.FREEZE]
             dmg *= 1.65 if (attacker and attacker.driver.equipped_power == "earth_dragon" and attacker.driver.special_form_active) else 1.45
             bonus_tag = "碎冰!"
+            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "SHATTER", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.8, "ttl": 16, "max_ttl": 16})
 
         # 防禦減傷計算（含 DEFEND 格擋與破防判定）
         p_def = POWER_POOL[target.driver.equipped_power]
@@ -1992,6 +2166,7 @@ class GameSimulation:
             self._apply_status(target, StatusType.WET, 60)
         elif element == Element.ELECTRIC and StatusType.WET in target.statuses:
             self._apply_status(target, StatusType.PARALYZE, 35)
+            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.6, "ttl": 14, "max_ttl": 14})
         elif element == Element.ICE:
             self._apply_status(target, StatusType.FREEZE, 28)
 
@@ -2064,6 +2239,10 @@ class GameSimulation:
     def _update_projectiles(self) -> None:
         alive_projs: list[Projectile] = []
         for p in self.projectiles:
+            # 時間暫停期間凍結非施放者的飛行道具
+            if self.time_freeze_ticks > 0 and p.owner_id != self.time_freeze_owner:
+                alive_projs.append(p)
+                continue
             p.ttl_ticks -= 1
             if p.ttl_ticks <= 0:
                 continue
@@ -2393,8 +2572,8 @@ class GameSimulation:
         if kind == "DRAW_ITEM" and f.coins >= draw_cost:
             f.coins -= draw_cost
             roll = self.rng.random()
-            # 抽獎分級機率：55% 普通 T1、33% 進階 T2、12% 高階 T3（操作風險來自 0.9s 站樁讀條受擊打斷）
-            if roll < 0.12:
+            # 抽獎分級機率：62% 普通 T1、35% 進階 T2、3% 極低機率高階 T3（T3 主要靠空投與 Boss 爭奪）
+            if roll < 0.03:
                 if self.rng.random() < 0.55:
                     item_id = self.rng.choice(HIGH_TIER_ARMORS)
                     self._grant_armor(f, item_id)
@@ -2403,7 +2582,7 @@ class GameSimulation:
                     item_id = self.rng.choice(HIGH_TIER_FINISHERS)
                     self._grant_finisher(f, item_id)
                     self.add_event("VENDING", f"{f.name} 抽中【高階必殺】{FINISHER_POOL[item_id].name}！", f.x, f.y, "#facc15")
-            elif roll < 0.45:
+            elif roll < 0.38:
                 t2_armors = [aid for aid, a in ARMOR_POOL.items() if a.tier == 2]
                 if self.rng.random() < 0.6 and t2_armors:
                     item_id = self.rng.choice(t2_armors)

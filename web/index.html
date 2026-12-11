@@ -55,13 +55,13 @@
   #hud-help {
     position: absolute;
     right: 14px;
-    bottom: 14px;
-    background: rgba(15, 23, 42, 0.88);
+    top: 14px;
+    background: rgba(15, 23, 42, 0.84);
     border: 1px solid #334155;
     border-radius: 8px;
-    padding: 8px 12px;
-    font-size: 11px;
-    line-height: 1.55;
+    padding: 6px 10px;
+    font-size: 10.5px;
+    line-height: 1.5;
     pointer-events: none;
     color: #cbd5e1;
     z-index: 15;
@@ -177,9 +177,11 @@
   .draft-card.tier3 { border-color: #facc15; box-shadow: 0 0 12px rgba(250,204,21,0.22); }
   #shop-panel {
     position: absolute;
-    left: 164px;
-    bottom: 14px;
-    width: 340px;
+    left: 14px;
+    bottom: 192px;
+    width: 320px;
+    max-height: calc(100% - 210px);
+    overflow-y: auto;
     background: rgba(15, 23, 42, 0.94);
     border: 1px solid #334155;
     border-radius: 10px;
@@ -244,7 +246,7 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    bottom: 84px;
+    bottom: 94px;
     display: none;
     align-items: center;
     gap: 8px;
@@ -265,15 +267,15 @@
 <body>
 <div id="main">
   <div id="toolbar">
-    <strong>變身大亂鬥 0.1m³ Voxel 2.5D</strong>
+    <strong>變身大亂鬥 0.05m³ Voxel 2.5D</strong>
     <span id="tick-info" style="color:#93c5fd">Tick: 0</span>
     <button id="btn-pause">暫停</button>
     <button class="spd active" data-s="1">1x</button>
     <button class="spd" data-s="2">2x</button>
     <button class="spd" data-s="4">4x</button>
     <select id="mode-select">
+      <option value="STANDARD" selected>標準 10-15分 (6-6-5-4-3-2-死鬥)</option>
       <option value="COMPACT">緊湊 (12-9-5-死鬥)</option>
-      <option value="STANDARD">標準 (6-6-5-4-3-2-死鬥)</option>
     </select>
     <button id="btn-reset">重開(選海克斯)</button>
     <button id="btn-center">鏡頭置中</button>
@@ -340,7 +342,7 @@
 </div>
 
 <script src="/vendor/three.min.js"></script>
-<script src="/art_engine.js?v=5"></script>
+<script src="/art_engine.js?v=8"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
 const container = document.getElementById("webgl-container");
@@ -415,12 +417,19 @@ function updateCamera() {
   art.updateSunFollow(camTarget.x, camTarget.z);
 }
 
+let hudW = 1, hudH = 1;
 function onResize() {
-  const w = container.clientWidth;
-  const h = container.clientHeight;
-  renderer.setSize(w, h);
-  hudCanvas.width = w;
-  hudCanvas.height = h;
+  const w = Math.max(1, container.clientWidth);
+  const h = Math.max(1, container.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  hudW = w;
+  hudH = h;
+  art.resize(w, h);
+  hudCanvas.width = Math.round(w * dpr);
+  hudCanvas.height = Math.round(h * dpr);
+  hudCanvas.style.width = w + "px";
+  hudCanvas.style.height = h + "px";
+  hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   updateCamera();
 }
 window.addEventListener("resize", onResize);
@@ -432,6 +441,13 @@ function updateMouseWorld(clientX, clientY) {
   mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   mouseNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(mouseNdc, camera);
+  // 動態對齊玩家當前高度平面（屋頂或空中飛行時瞄準不偏移！）
+  let aimPlaneY = 0;
+  if (controlledId && state && state.fighters) {
+    const cf = state.fighters.find(f => f.id === controlledId);
+    if (cf && cf.elev > 0.1) aimPlaneY = cf.elev;
+  }
+  groundPlane.constant = -aimPlaneY;
   const hit = new THREE.Vector3();
   if (raycaster.ray.intersectPlane(groundPlane, hit)) {
     mouseWorldPos = { x: hit.x, y: hit.z };
@@ -455,12 +471,12 @@ container.addEventListener("mousedown", e => {
   const inPlayerMode = !!(controlledId && !replayMode && state && state.phase === "RUNNING");
   if (inPlayerMode) {
     if (e.button === 0) {
-      // 玩家模式左鍵：立即排入普攻（防點射吃鍵）+ 按住連發
+      // 玩家模式左鍵：零延遲立即普攻 + 按住連發
       mouseAttackHeld = true;
-      if (actionQueue.length === 0) actionQueue.push({ action: "ATTACK" });
+      sendImmediateAction({ action: "ATTACK" });
     } else if (e.button === 2) {
-      // 玩家模式右鍵：直接閃避衝刺
-      actionQueue.push({ action: "DODGE" });
+      // 玩家模式右鍵：零延遲立即閃避衝刺
+      sendImmediateAction({ action: "DODGE" });
     } else if (e.button === 1) {
       dragMode = "rotate";
       lastMouse = { x: e.clientX, y: e.clientY };
@@ -601,7 +617,7 @@ function drawFogOfWarOverlay(projectToScreen) {
   // 使用 evenodd 規則：全畫面壓暗戰場迷霧，僅挖空真實可見多邊形
   hudCtx.save();
   hudCtx.beginPath();
-  hudCtx.rect(0, 0, hudCanvas.width, hudCanvas.height);
+  hudCtx.rect(0, 0, hudW, hudH);
   if (polyScreen.length > 2) {
     hudCtx.moveTo(polyScreen[0].x, polyScreen[0].y);
     for (let i = 1; i < polyScreen.length; i++) {
@@ -664,15 +680,16 @@ function drawFogOfWarOverlay(projectToScreen) {
 }
 
 function renderHudOverlay(dtScale = 1.0) {
-  hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+  hudCtx.clearRect(0, 0, hudW, hudH);
   if (!state) return;
 
-  const pxPerMeter = hudCanvas.height / Math.max(1, camViewSize * 2);
+  const pxPerMeter = hudH / Math.max(1, camViewSize * 2);
   const projectToScreen = (wx, wy, wz) => {
     _projVec.set(wx, wy, wz).project(camera);
     return {
-      x: (_projVec.x * 0.5 + 0.5) * hudCanvas.width,
-      y: (-_projVec.y * 0.5 + 0.5) * hudCanvas.height,
+      x: (_projVec.x * 0.5 + 0.5) * hudW,
+      y: (-_projVec.y * 0.5 + 0.5) * hudH,
+      visible: _projVec.z >= -1 && _projVec.z <= 1,
     };
   };
 
@@ -681,7 +698,8 @@ function renderHudOverlay(dtScale = 1.0) {
 
   for (const f of state.fighters) {
     if (f.form === "ELIMINATED" || f.visible === false) continue;
-    const yTop = (f.z_layer === 1 ? 4.5 : 0) + (f.form === "HUMAN" ? 2.2 : 3.2);
+    const baseElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : 0);
+    const yTop = baseElev + (f.form === "HUMAN" ? 2.2 : 3.2);
     const p = projectToScreen(f.x, yTop, f.y);
     const barW = 54;
     hudCtx.fillStyle = "rgba(7, 11, 20, 0.85)";
@@ -750,22 +768,126 @@ function renderHudOverlay(dtScale = 1.0) {
     hudCtx.restore();
   }
 
+  // N 宮格封鎖崩落倒數數字（對齊 art-style-spec.md：警示宮格顯示倒數秒數）
+  if (state.grid_status && state.grid_countdown) {
+    const cell = state.cell_size || 100;
+    hudCtx.save();
+    hudCtx.font = "900 18px sans-serif";
+    hudCtx.textAlign = "center";
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (state.grid_status[r][c] !== "WARNING") continue;
+        const cd = state.grid_countdown[r][c] || 0;
+        const pt = projectToScreen((c + 0.5) * cell, 1.5, (r + 0.5) * cell);
+        if (!pt.visible || pt.x < -40 || pt.x > hudW + 40 || pt.y < -40 || pt.y > hudH + 40) continue;
+        const sec = Math.max(0, cd / 20).toFixed(1);
+        hudCtx.fillStyle = "rgba(124, 45, 18, 0.85)";
+        hudCtx.beginPath();
+        hudCtx.roundRect(pt.x - 56, pt.y - 16, 112, 26, 8);
+        hudCtx.fill();
+        hudCtx.fillStyle = "#fef08a";
+        hudCtx.fillText(`⚠ 塌陷 ${sec}s`, pt.x, pt.y + 3);
+      }
+    }
+    hudCtx.restore();
+  }
+
   // 神之御數全場時停濾鏡（紫金色時空凝滯暗角）
   if (state.time_freeze_ticks > 0) {
     hudCtx.save();
     const grad = hudCtx.createRadialGradient(
-      hudCanvas.width * 0.5, hudCanvas.height * 0.5, Math.min(hudCanvas.width, hudCanvas.height) * 0.25,
-      hudCanvas.width * 0.5, hudCanvas.height * 0.5, Math.max(hudCanvas.width, hudCanvas.height) * 0.7
+      hudW * 0.5, hudH * 0.5, Math.min(hudW, hudH) * 0.25,
+      hudW * 0.5, hudH * 0.5, Math.max(hudW, hudH) * 0.7
     );
     grad.addColorStop(0, "rgba(168,85,247,0.02)");
     grad.addColorStop(1, "rgba(88,28,135,0.45)");
     hudCtx.fillStyle = grad;
-    hudCtx.fillRect(0, 0, hudCanvas.width, hudCanvas.height);
-    hudCtx.fillStyle = "#e9d5ff";
-    hudCtx.font = "900 16px sans-serif";
+    hudCtx.fillRect(0, 0, hudW, hudH);
+    const cx = hudW * 0.5;
+    hudCtx.fillStyle = "rgba(30, 10, 60, 0.86)";
+    hudCtx.strokeStyle = "#c084fc";
+    hudCtx.lineWidth = 2;
+    hudCtx.beginPath();
+    hudCtx.roundRect(cx - 210, 10, 420, 34, 17);
+    hudCtx.fill();
+    hudCtx.stroke();
+    hudCtx.fillStyle = "#f3e8ff";
+    hudCtx.font = "900 15px sans-serif";
     hudCtx.textAlign = "center";
-    hudCtx.fillText(`⏳ 時間暫停 ${(state.time_freeze_ticks / 20).toFixed(1)}s`, hudCanvas.width * 0.5, 28);
+    hudCtx.fillText(`⏳ 神之御數·時間暫停 ${(state.time_freeze_ticks / 20).toFixed(1)}s（非施放者凍結）`, cx, 32);
     hudCtx.restore();
+  }
+
+  // 玩家模式：高對比瞄準準星 + 畫面邊緣方向引導箭頭（最近販賣機 / 空投 / BOSS，500m 地圖不迷路！）
+  if (controlledId && !replayMode && state.phase === "RUNNING") {
+    const cf = state.fighters.find(f => f.id === controlledId);
+    if (cf && cf.form !== "ELIMINATED") {
+      // 1. 動態瞄準準星
+      if (mouseWorldPos) {
+        const aimPt = projectToScreen(mouseWorldPos.x, (cf.elev || 0) + 0.15, mouseWorldPos.y);
+        if (aimPt.visible) {
+          const r = mouseAttackHeld ? 13 : 9;
+          hudCtx.save();
+          hudCtx.strokeStyle = mouseAttackHeld ? "#facc15" : "rgba(248, 250, 252, 0.85)";
+          hudCtx.lineWidth = mouseAttackHeld ? 2.2 : 1.5;
+          hudCtx.beginPath();
+          hudCtx.arc(aimPt.x, aimPt.y, r, 0, Math.PI * 2);
+          hudCtx.stroke();
+          hudCtx.beginPath();
+          hudCtx.moveTo(aimPt.x - r - 4, aimPt.y); hudCtx.lineTo(aimPt.x - r + 3, aimPt.y);
+          hudCtx.moveTo(aimPt.x + r - 3, aimPt.y); hudCtx.lineTo(aimPt.x + r + 4, aimPt.y);
+          hudCtx.moveTo(aimPt.x, aimPt.y - r - 4); hudCtx.lineTo(aimPt.x, aimPt.y - r + 3);
+          hudCtx.moveTo(aimPt.x, aimPt.y + r - 3); hudCtx.lineTo(aimPt.x, aimPt.y + r + 4);
+          hudCtx.stroke();
+          hudCtx.restore();
+        }
+      }
+
+      // 2. 畫面邊緣方向導引膠囊（最近販賣機 / 落點空投 / 存活 BOSS）
+      const pois = [];
+      let nearVm = null, nearVmDist = 1e9;
+      for (const vm of (state.vending_machines || [])) {
+        const d = Math.hypot(vm.x - cf.x, vm.y - cf.y);
+        if (d < nearVmDist) { nearVmDist = d; nearVm = vm; }
+      }
+      if (nearVm && nearVmDist > 14) pois.push({ x: nearVm.x, y: nearVm.y, label: `🏪 販賣機 ${Math.round(nearVmDist)}m`, color: "#facc15" });
+      for (const a of (state.airdrops || [])) {
+        const d = Math.hypot(a.x - cf.x, a.y - cf.y);
+        if (d > 10) pois.push({ x: a.x, y: a.y, label: `📦 空投 ${Math.round(d)}m`, color: "#fb923c" });
+      }
+      for (const m of (state.monsters || [])) {
+        if (m.is_boss && m.hp > 0) {
+          const d = Math.hypot(m.x - cf.x, m.y - cf.y);
+          if (d > 16) pois.push({ x: m.x, y: m.y, label: `👑 BOSS ${Math.round(d)}m`, color: "#c084fc" });
+        }
+      }
+      const padX = 76, padY = 64;
+      hudCtx.save();
+      hudCtx.font = "bold 11px sans-serif";
+      hudCtx.textAlign = "center";
+      for (const p of pois) {
+        const pt = projectToScreen(p.x, 1.0, p.y);
+        const onScreen = pt.visible && pt.x > padX && pt.x < hudW - padX && pt.y > padY && pt.y < hudH - padY;
+        if (onScreen) continue;
+        let dx = pt.x - hudW * 0.5, dy = pt.y - hudH * 0.5;
+        if (!pt.visible) { dx = -dx; dy = -dy; }
+        const ang = Math.atan2(dy, dx);
+        const maxX = hudW * 0.5 - padX, maxY = hudH * 0.5 - padY;
+        const scale = Math.min(maxX / Math.max(1e-3, Math.abs(Math.cos(ang))), maxY / Math.max(1e-3, Math.abs(Math.sin(ang))));
+        const ix = hudW * 0.5 + Math.cos(ang) * scale;
+        const iy = hudH * 0.5 + Math.sin(ang) * scale;
+        hudCtx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        hudCtx.strokeStyle = p.color;
+        hudCtx.lineWidth = 1.6;
+        hudCtx.beginPath();
+        hudCtx.roundRect(ix - 54, iy - 12, 108, 24, 12);
+        hudCtx.fill();
+        hudCtx.stroke();
+        hudCtx.fillStyle = p.color;
+        hudCtx.fillText(p.label, ix, iy + 4);
+      }
+      hudCtx.restore();
+    }
   }
 }
 
@@ -786,6 +908,26 @@ function renderMinimap() {
     }
   }
   const mapSz = state.map_size || 500;
+  // 小地圖固定地標：販賣機（黃方點）、空投（閃爍橘框）、菁英/BOSS（橘/紫點）
+  mmCtx.fillStyle = "#facc15";
+  for (const vm of (state.vending_machines || [])) {
+    mmCtx.fillRect((vm.x / mapSz) * 135 - 1.5, (vm.y / mapSz) * 135 - 1.5, 3, 3);
+  }
+  for (const a of (state.airdrops || [])) {
+    mmCtx.strokeStyle = "#fb923c";
+    mmCtx.lineWidth = 1.5;
+    mmCtx.strokeRect((a.x / mapSz) * 135 - 3, (a.y / mapSz) * 135 - 3, 6, 6);
+  }
+  for (const m of (state.monsters || [])) {
+    if (m.hp <= 0) continue;
+    if (m.is_boss) {
+      mmCtx.fillStyle = "#c084fc";
+      mmCtx.beginPath(); mmCtx.arc((m.x / mapSz) * 135, (m.y / mapSz) * 135, 3.8, 0, Math.PI * 2); mmCtx.fill();
+    } else if (m.is_elite) {
+      mmCtx.fillStyle = "#fb923c";
+      mmCtx.beginPath(); mmCtx.arc((m.x / mapSz) * 135, (m.y / mapSz) * 135, 2.2, 0, Math.PI * 2); mmCtx.fill();
+    }
+  }
   if (state.fog_of_war && state.fog_of_war.enabled && !replayMode) {
     const fow = state.fog_of_war;
     mmCtx.strokeStyle = "rgba(56, 189, 248, 0.7)";
@@ -1029,13 +1171,29 @@ function renderSkillBarAndShop() {
   if (!f || f.form === "ELIMINATED") {
     bar.classList.remove("visible");
     shop.classList.remove("visible");
-    promptEl.classList.remove("visible");
+    if (f && f.form === "ELIMINATED") {
+      if (followControlled) {
+        followControlled = false;
+        updateFollowBtn();
+      }
+      promptEl.textContent = "☠ 你已被淘汰！已切換全場自由觀戰（滑鼠拖曳可移動視角，或點擊左上「重開新局」）";
+      promptEl.classList.add("visible");
+    } else {
+      promptEl.classList.remove("visible");
+    }
     return;
   }
 
-  // 情境智慧提示條（一鍵按 F）
+  // 情境智慧提示條（優先顯示受控／讀條狀態，再顯示一鍵 F 互動提示！）
+  const sts = f.statuses || [];
   let promptText = "";
-  if (f.near_vm) promptText = `🏪 已連線販賣機：按 [F] 開啟商店（金幣 ${f.coins}）`;
+  if (sts.includes("FREEZE")) promptText = "❄ 凍結中！暫時無法移動（受擊將觸發碎冰）";
+  else if (sts.includes("STUN")) promptText = "💫 暈眩中！動作被打斷暫時無法行動";
+  else if (sts.includes("PARALYZE")) promptText = "⚡ 麻痺定身中！暫時無法移動";
+  else if (sts.includes("SLEEP")) promptText = "💤 睡眠中！無法行動（受擊將驚醒並承受額外傷害）";
+  else if (f.casting) promptText = "🏪 販賣機操作讀條中…（期間不可移動，受擊會中斷暈眩）";
+  else if (f.switching) promptText = "🔄 切換裝備讀條中…（受擊會中斷並暈眩）";
+  else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [F] 開啟商店（金幣 ${f.coins}）`;
   else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [F] 一鍵裝入空槽`;
   else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [F] 一鍵裝入空槽`;
   if (promptText) {
@@ -1119,12 +1277,22 @@ function renderSkillBarAndShop() {
         : `<span style="color:#94a3b8">○ 需靠近販賣機（4.5m 內）才能抽獎/升級</span>`;
       const nextArmorSlot = f.armors.length < f.armor_slots ? f.armors.length : 0;
       const nextFinSlot = f.finishers.length < f.finisher_slots ? f.finishers.length : 0;
-      const bagArmors = (f.bag_armors || []).map(a =>
-        `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${nextArmorSlot}})">${f.armors.length < f.armor_slots ? `裝入槽${nextArmorSlot + 1}` : "交換槽1"}:${a.name}</button>`
-      ).join("");
-      const bagFins = (f.bag_finishers || []).map(x =>
-        `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${nextFinSlot}})">${f.finishers.length < f.finisher_slots ? `裝入槽${nextFinSlot + 1}` : "交換槽1"}:${x.name}</button>`
-      ).join("");
+      const bagArmors = (f.bag_armors || []).map(a => {
+        if (f.armors.length < f.armor_slots) {
+          return `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${nextArmorSlot}})">裝入槽${nextArmorSlot + 1}:${a.name}</button>`;
+        }
+        return Array.from({ length: f.armor_slots }, (_, si) =>
+          `<button onclick="sendImmediateAction({action:'SWAP_ARMOR',item_id:'${a.id}',slot_index:${si}})">換槽${si + 1}:${a.name}</button>`
+        ).join("");
+      }).join("");
+      const bagFins = (f.bag_finishers || []).map(x => {
+        if (f.finishers.length < f.finisher_slots) {
+          return `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${nextFinSlot}})">裝入槽${nextFinSlot + 1}:${x.name}</button>`;
+        }
+        return Array.from({ length: f.finisher_slots }, (_, si) =>
+          `<button onclick="sendImmediateAction({action:'SWAP_FINISHER',item_id:'${x.id}',slot_index:${si}})">換槽${si + 1}:${x.name}</button>`
+        ).join("");
+      }).join("");
       const bagPowers = (f.bag_powers || []).map(p =>
         `<button style="border-color:#ef4444" onclick="sendImmediateAction({action:'SWAP_POWER',item_id:'${p.id}'})">換Power:${p.name}</button>`
       ).join("");
@@ -1142,7 +1310,7 @@ function renderSkillBarAndShop() {
           <button ${!f.near_vm || f.coins < costs.upgrade_driver || (f.armor_slots >= 3 && f.finisher_slots >= 3) ? "disabled" : ""} onclick="sendImmediateAction({action:'INTERACT',interact_kind:'UPGRADE_DRIVER'})">🔧 擴充槽位 (${(f.armor_slots >= 3 && f.finisher_slots >= 3) ? "已滿" : costs.upgrade_driver + "金"})</button>
         </div>
         <div class="risk-note">
-          ⚠ 操作風險：使用販賣機需 0.9s 站樁讀條（期間不可移動，受擊將中斷並暈眩 1.2s）；抽獎機率 55% T1 / 33% T2 / 12% 高階。
+          ⚠ 操作風險：使用販賣機需 0.9s 站樁讀條（期間不可移動，受擊將中斷並暈眩 1.2s）；抽獎機率 62% T1 / 35% T2 / 3% 高階。
         </div>
         <div style="margin-top:6px;font-size:11px;color:#93c5fd;">🎒 背包換裝（武裝 ${f.armors.length}/${f.armor_slots}｜必殺 ${f.finishers.length}/${f.finisher_slots}）</div>
         <div class="tags" style="margin-top:4px;">
@@ -1209,6 +1377,7 @@ async function loadReplayFrame(idx) {
 }
 
 document.getElementById("btn-replay-toggle").onclick = async () => {
+  pollEpoch++;
   replayMode = !replayMode;
   replayPlaying = false;
   document.getElementById("replay-bar").classList.toggle("visible", replayMode);
@@ -1218,6 +1387,7 @@ document.getElementById("btn-replay-toggle").onclick = async () => {
   }
 };
 document.getElementById("btn-replay-exit").onclick = () => {
+  pollEpoch++;
   replayMode = false;
   replayPlaying = false;
   document.getElementById("replay-bar").classList.remove("visible");
@@ -1287,26 +1457,37 @@ document.querySelectorAll(".spd").forEach(btn => {
 });
 document.getElementById("btn-reset").onclick = async () => {
   const mode = document.getElementById("mode-select").value;
+  if (replayMode) {
+    replayMode = false;
+    replayPlaying = false;
+    document.getElementById("replay-bar").classList.remove("visible");
+  }
   pollEpoch++;
   controlledId = null;
+  followControlled = false;
+  updateFollowBtn();
   shopOpen = false;
   nearVmDismissed = false;
   actionQueue.length = 0;
-  staticBuilt = false;
-  resetVisualEffects();
-  disposeObj3D(staticGroup);
-  staticGroup.clear();
-  gridTiles.length = 0;
-  [fighterMeshes, obstacleMeshes, monsterMeshes, deviceMeshes, dropMeshes, projMeshes, terrainMeshes].forEach(map => {
-    map.forEach(m => { dynamicGroup.remove(m); disposeObj3D(m); });
-    map.clear();
-  });
-  await fetch("/api/reset", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({ schedule_mode: mode })
-  });
+  clearAllInputs();
+  art.resetMatch();
+  try {
+    await fetch("/api/reset", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ schedule_mode: mode, enter_draft: true })
+    });
+  } catch (e) {
+    console.error("[reset]", e);
+  }
 };
+
+// 防止點擊任何按鈕後焦點停留，導致遊戲中按 Space（升空/跳躍）誤觸重開或暫停！
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest("button")) {
+    e.target.closest("button").blur();
+  }
+});
 
 function clearAllInputs() {
   for (const k in keys) keys[k] = false;
@@ -1382,6 +1563,7 @@ setInterval(async () => {
     let aimX = mx || 1;
     let aimY = my;
     const cf = state.fighters.find(f => f.id === controlledId);
+    if (!cf || cf.form === "ELIMINATED") return;
     if (cf && mouseWorldPos) {
       const dx = mouseWorldPos.x - cf.x;
       const dy = mouseWorldPos.y - cf.y;
@@ -1403,7 +1585,7 @@ setInterval(async () => {
       interact_kind = nextAct.interact_kind || "";
     } else if (mouseAttackHeld) {
       action = "ATTACK";
-    } else if (keys["ShiftLeft"] || keys["ShiftRight"]) {
+    } else if (keys["ShiftLeft"] || keys["ShiftRight"] || (keys["Space"] && cf && !cf.has_z_mobility)) {
       action = "DEFEND";
     } else if (cf && !cf.casting && !cf.switching && Date.now() - lastAutoPickupMs > 400) {
       // 玩家自動拾取附近掉落物（<= 2.6m），不需手動停下按鍵
@@ -1437,7 +1619,7 @@ setInterval(async () => {
       actionInFlight = false;
     }
   }
-}, 40);
+}, 25);
 
 async function pollState() {
   if (!replayMode) {
@@ -1465,7 +1647,13 @@ async function pollState() {
       updateSidebar();
       renderMinimap();
       document.getElementById("btn-pause").textContent = state.paused ? "繼續" : "暫停";
-    } catch (e) {}
+      if (state.schedule_mode) {
+        const ms = document.getElementById("mode-select");
+        if (ms && ms.value !== state.schedule_mode) ms.value = state.schedule_mode;
+      }
+    } catch (e) {
+      console.error("[pollState]", e);
+    }
   }
   setTimeout(pollState, 45);
 }

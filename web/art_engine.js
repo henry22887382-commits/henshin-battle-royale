@@ -1038,14 +1038,64 @@
   });
   const footRingGeo = new THREE.RingGeometry(0.72, 0.92, 24);
   footRingGeo.rotateX(-Math.PI / 2);
-  const frozenBlockGeo = new THREE.BoxGeometry(1.25, 1.9, 1.25);
+
+  // 升級：多層階梯狀 0.08m 體素冰晶牢籠（底部寬、頂部帶 4 根不等高銳利冰稜柱）
+  function buildIceCageGeo() {
+    const vb = new VoxelMeshBuilder(0.08, 0.01);
+    vb.fillBox(-7, 0, -7, 7, 3, 7, 0x7DD3FC);
+    vb.fillBox(-6, 4, -6, 6, 14, 6, 0xBAE6FD);
+    vb.fillBox(-5, 15, -5, 5, 20, 5, 0xE0F2FE);
+    // 4 根頂部錯落冰稜尖柱
+    vb.fillBox(-5, 21, -5, -3, 25, -3, 0xFFFFFF);
+    vb.fillBox(3, 21, -5, 5, 24, -3, 0xE0F2FE);
+    vb.fillBox(-5, 21, 3, -3, 23, 5, 0xE0F2FE);
+    vb.fillBox(3, 21, 3, 5, 26, 5, 0xFFFFFF);
+    // 底座外圍斜插冰刺
+    vb.fillBox(-9, 0, -2, -8, 6, 2, 0x38BDF8);
+    vb.fillBox(8, 0, -2, 9, 5, 2, 0x38BDF8);
+    vb.fillBox(-2, 0, -9, 2, 7, -8, 0x7DD3FC);
+    vb.fillBox(-2, 0, 8, 2, 5, 9, 0x7DD3FC);
+    return vb._buildGeometry(false);
+  }
+  const frozenBlockGeo = buildIceCageGeo();
   const frozenBlockMat = new THREE.MeshStandardMaterial({
-    color: 0x7DD3FC, transparent: true, opacity: 0.48, roughness: 0.15, metalness: 0.1,
+    vertexColors: true, transparent: true, opacity: 0.58, roughness: 0.14, metalness: 0.12,
+    emissive: 0x0EA5E9, emissiveIntensity: 0.22,
   });
 
+  // 暈眩頭頂 3D 體素星（STUN）、睡眠立體 Z 標記（SLEEP）、潮濕/中毒腳下光環
+  const statusStarGeo = (() => {
+    const vb = new VoxelMeshBuilder(0.05, 0.01);
+    vb.fillBox(-2, 0, 0, 2, 0, 0, 0xFEF08A);
+    vb.fillBox(0, -2, 0, 0, 2, 0, 0xFEF08A);
+    vb.fillBox(0, 0, -2, 0, 0, 2, 0xFEF08A);
+    vb.fillBox(-1, -1, -1, 1, 1, 1, 0xFFFFFF);
+    return vb._buildGeometry(false);
+  })();
+  const statusStarMat = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
+
+  const sleepZGeo = (() => {
+    const vb = new VoxelMeshBuilder(0.055, 0.01);
+    vb.fillBox(-2, 3, 0, 2, 3, 0, 0xE9D5FF);
+    vb.put(1, 2, 0, 0xC084FC);
+    vb.put(0, 1, 0, 0xC084FC);
+    vb.put(-1, 0, 0, 0xC084FC);
+    vb.fillBox(-2, -1, 0, 2, -1, 0, 0xE9D5FF);
+    return vb._buildGeometry(false);
+  })();
+  const sleepZMat = new THREE.MeshBasicMaterial({ color: 0xDDD6FE });
+
+  const statusAuraGeo = new THREE.RingGeometry(0.95, 1.22, 20);
+  statusAuraGeo.rotateX(-Math.PI / 2);
+  const wetAuraMat = new THREE.MeshBasicMaterial({ color: 0x38BDF8, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false });
+  const poisonAuraMat = new THREE.MeshBasicMaterial({ color: 0xA855F7, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+  const lightningUnitGeo = new THREE.BoxGeometry(1, 1, 1);
+  const lightningYellowMat = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
+  const lightningWhiteMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF });
+
   // 共享資源白名單（disposeRig 絕對不誤刪）
-  const PROTECTED_GEOS = new Set([contactShadowGeo, footRingGeo, frozenBlockGeo]);
-  const PROTECTED_MATS = new Set([sharedMatteMat, sharedEmissiveMat, sharedOutlineMat, contactShadowMat, frozenBlockMat]);
+  const PROTECTED_GEOS = new Set([contactShadowGeo, footRingGeo, frozenBlockGeo, statusStarGeo, sleepZGeo, statusAuraGeo, lightningUnitGeo]);
+  const PROTECTED_MATS = new Set([sharedMatteMat, sharedEmissiveMat, sharedOutlineMat, contactShadowMat, frozenBlockMat, statusStarMat, sleepZMat, wetAuraMat, poisonAuraMat, lightningYellowMat, lightningWhiteMat]);
 
   function disposeRig(rig) {
     if (!rig) return;
@@ -1108,10 +1158,13 @@
     const matteMat = createCharacterMaterial();
 
     const root = new THREE.Group();
+    // bodyRoot 隨飛行/跳躍高度垂直上浮；shadowDisc/footRing/wetRing/poisonRing 永遠留於真實地面！
+    const bodyRoot = new THREE.Group();
     const bodyTilt = new THREE.Group();
-    root.add(bodyTilt);
+    bodyRoot.add(bodyTilt);
+    root.add(bodyRoot);
 
-    // 腳底陰影盤 + 隊伍色光環
+    // 腳底陰影盤 + 隊伍色光環（留在地面，隨升空高度縮小變淡！）
     const shadowDisc = new THREE.Mesh(contactShadowGeo, contactShadowMat);
     shadowDisc.position.y = 0.03;
     root.add(shadowDisc);
@@ -1125,9 +1178,36 @@
     root.add(footRing);
 
     const iceCage = new THREE.Mesh(frozenBlockGeo, frozenBlockMat);
-    iceCage.position.y = 0.95;
+    iceCage.position.y = 0.02;
     iceCage.visible = false;
-    root.add(iceCage);
+    bodyRoot.add(iceCage);
+
+    // 異常狀態 3D 附件：暈眩旋轉星環（STUN）、睡眠 Z 標記（SLEEP）、潮濕/中毒腳下光環
+    const stunRing = new THREE.Group();
+    stunRing.position.y = 2.45;
+    stunRing.visible = false;
+    for (let si = 0; si < 3; si++) {
+      const ang = (si * Math.PI * 2) / 3;
+      const sm = new THREE.Mesh(statusStarGeo, statusStarMat);
+      sm.position.set(Math.cos(ang) * 0.55, 0, Math.sin(ang) * 0.55);
+      stunRing.add(sm);
+    }
+    bodyRoot.add(stunRing);
+
+    const sleepZ = new THREE.Mesh(sleepZGeo, sleepZMat);
+    sleepZ.position.set(0.45, 2.35, 0);
+    sleepZ.visible = false;
+    bodyRoot.add(sleepZ);
+
+    const wetRing = new THREE.Mesh(statusAuraGeo, wetAuraMat);
+    wetRing.position.y = 0.06;
+    wetRing.visible = false;
+    root.add(wetRing);
+
+    const poisonRing = new THREE.Mesh(statusAuraGeo, poisonAuraMat);
+    poisonRing.position.y = 0.07;
+    poisonRing.visible = false;
+    root.add(poisonRing);
 
     const skin = 0xFAD4B8;
     const suitMain = isHumanForm ? 0xE2E8F0 : (isSpecial ? 0xFACC15 : pSpec.main);
@@ -1364,33 +1444,37 @@
     weaponMesh.rotation.set(Math.PI * 0.35, 0, -0.18);
     rightArmPivot.add(weaponMesh);
 
-    // 羽翼（火鳥火焰雙翼 / 無聲鷹雙翼 / 天使翅膀裝備 / 特殊形態黃金光翼 / Z=1 飛行）
-    let wingPivot = null;
-    const hasWings = isSpecial || pSpec.back === "fire_wings" || pSpec.back === "eagle_wings" || armors.includes("angel_wings") || fighter.z_layer === 1;
+    // 左右獨立羽翼樞紐（支援真實高速振翅拍動動畫！火鳥/無聲鷹/天使翅膀/特殊形態皆具備）
+    let leftWingPivot = null, rightWingPivot = null;
+    const hasWings = isSpecial || pSpec.back === "fire_wings" || pSpec.back === "eagle_wings" || armors.includes("angel_wings");
     if (hasWings && !isHumanForm) {
-      wingPivot = new THREE.Group();
-      wingPivot.position.set(0, 0.88, 0.24);
-      const wVb = new VoxelMeshBuilder(0.05, 0.015);
       const isFireW = pSpec.back === "fire_wings" && !isSpecial;
       const wMain = isSpecial ? "!#FEF08A" : (isFireW ? "!#F97316" : (armors.includes("angel_wings") ? 0xF8FAFC : accent));
       const wTip  = isFireW ? "!#FEF08A" : "!#FFFFFF";
-      // 多層階梯羽毛展翼（每根羽毛獨立分叉！）
-      for (const side of [-1, 1]) {
-        wVb.fillBox(side * 4, 2, 0, side * 14, 7, 1, wMain);
-        wVb.fillBox(side * 10, 6, 0, side * 21, 11, 1, wMain);
-        wVb.fillBox(side * 17, 9, 0, side * 25, 13, 1, wTip);
-        wVb.fillBox(side * 14, 2, 0, side * 19, 4, 1, wTip);
-        wVb.fillBox(side * 8, -1, 0, side * 13, 1, 1, wTip);
-      }
-      wingPivot.add(wVb.buildMesh({ castShadow: true, receiveShadow: false, outline: true, matteMat }));
-      bodyTilt.add(wingPivot);
+      const makeWing = (side) => {
+        const piv = new THREE.Group();
+        piv.position.set(side * 0.16, 0.88, 0.24);
+        const wVb = new VoxelMeshBuilder(0.05, 0.015);
+        wVb.fillBox(side * 1, 2, 0, side * 12, 7, 1, wMain);
+        wVb.fillBox(side * 8, 6, 0, side * 19, 11, 1, wMain);
+        wVb.fillBox(side * 15, 9, 0, side * 23, 13, 1, wTip);
+        wVb.fillBox(side * 12, 2, 0, side * 17, 4, 1, wTip);
+        wVb.fillBox(side * 6, -1, 0, side * 11, 1, 1, wTip);
+        piv.add(wVb.buildMesh({ castShadow: true, receiveShadow: false, outline: true, matteMat }));
+        bodyTilt.add(piv);
+        return piv;
+      };
+      leftWingPivot = makeWing(-1);
+      rightWingPivot = makeWing(1);
     }
 
     root.userData = {
-      sig: `${fighter.form}|${pid}|${armors.join(",")}|${fighter.z_layer}`,
-      bodyTilt, headPivot, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot, wingPivot,
-      matteMat, footRing, ringMat, iceCage,
+      sig: `${fighter.form}|${pid}|${armors.join(",")}`,
+      bodyRoot, bodyTilt, headPivot, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot,
+      leftWingPivot, rightWingPivot, shadowDisc,
+      matteMat, footRing, ringMat, iceCage, stunRing, sleepZ, wetRing, poisonRing,
       prevX: fighter.x, prevY: fighter.y, prevHp: fighter.hp, prevEnergy: fighter.energy,
+      prevZ: fighter.z_layer || 0, visualElev: fighter.elev || 0, jumpSquash: 0, wasAirborne: false,
       walkPhase: 0, hitFlash: 0, knockTiltX: 0, knockTiltZ: 0,
     };
     return root;
@@ -1744,6 +1828,192 @@
     return mesh.clone();
   }
 
+  // 6 種元素動態地形：有機不規則鋸齒像素輪廓平面（告別硬切正圓與花格子！）+ 1:1 真實比例立體體素叢
+  const terrainDiscGeo = new THREE.PlaneGeometry(2.0, 2.0);
+  terrainDiscGeo.rotateX(-Math.PI / 2);
+  const terrainTexCache = new Map();
+  function getTerrainGroundTex(kind) {
+    if (terrainTexCache.has(kind)) return terrainTexCache.get(kind);
+    const cv = document.createElement("canvas");
+    cv.width = 96; cv.height = 96;
+    const g = cv.getContext("2d");
+    g.clearRect(0, 0, 96, 96);
+
+    const cx = 48, cy = 48, cell = 3;
+    for (let py = 0; py < 96; py += cell) {
+      for (let px = 0; px < 96; px += cell) {
+        const dx = (px + cell * 0.5 - cx) / 44;
+        const dy = (py + cell * 0.5 - cy) / 44;
+        const ang = Math.atan2(dy, dx);
+        // 有機不規則像素邊緣（自然起伏，不再是死板正圓！）
+        const edgeJitter = 0.84 + Math.sin(ang * 3 + 0.7) * 0.08 + Math.cos(ang * 5 - 1.2) * 0.06;
+        const dist = Math.hypot(dx, dy);
+        if (dist > edgeJitter) continue;
+        const n = voxHash(px, 0, py, 71);
+        const isRim = dist > edgeJitter - 0.13;
+
+        if (kind === "WATER") {
+          // 清澈乾淨的淺岸→深水藍（告別雜亂方格噪點！）
+          if (isRim) g.fillStyle = "rgba(186, 230, 253, 0.75)";
+          else if (dist > edgeJitter - 0.28) g.fillStyle = "rgba(56, 189, 248, 0.82)";
+          else g.fillStyle = (n > 0.86 ? "rgba(125, 211, 252, 0.88)" : "rgba(14, 165, 233, 0.86)");
+          g.fillRect(px, py, cell, cell);
+        } else if (kind === "GRASS") {
+          if (isRim) g.fillStyle = n > 0.45 ? "#4D9A4E" : "#65C157";
+          else g.fillStyle = n > 0.7 ? "#4D9A4E" : (n > 0.25 ? "#3F8F44" : "#357A39");
+          g.fillRect(px, py, cell, cell);
+        } else if (kind === "FIRE") {
+          if (isRim) g.fillStyle = "rgba(41, 37, 36, 0.88)";
+          else if (dist < 0.45 || n > 0.78) g.fillStyle = n > 0.88 ? "#F97316" : "#9A3412";
+          else g.fillStyle = "#292524";
+          g.fillRect(px, py, cell, cell);
+        } else if (kind === "ICE") {
+          if (isRim) g.fillStyle = "rgba(224, 242, 254, 0.85)";
+          else g.fillStyle = n > 0.75 ? "#BAE6FD" : "#67E8F9";
+          g.fillRect(px, py, cell, cell);
+        } else if (kind === "POISON_CLOUD") {
+          if (isRim) g.fillStyle = "rgba(88, 28, 135, 0.75)";
+          else g.fillStyle = n > 0.82 ? "#84CC16" : (n > 0.35 ? "#581C87" : "#3B0764");
+          g.fillRect(px, py, cell, cell);
+        }
+      }
+    }
+    if (kind === "WATER") {
+      // 柔和白色像素水波細線
+      g.fillStyle = "rgba(240, 249, 255, 0.72)";
+      for (const [wx, wy, ww] of [[24, 30, 12], [54, 42, 15], [33, 60, 12], [45, 24, 9], [27, 48, 9]]) {
+        g.fillRect(wx, wy, ww, 3);
+      }
+    } else if (kind === "ICE") {
+      g.strokeStyle = "rgba(255,255,255,0.85)"; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(22, 26); g.lineTo(48, 46); g.lineTo(72, 34); g.moveTo(30, 68); g.lineTo(56, 48); g.stroke();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+    terrainTexCache.set(kind, tex);
+    return tex;
+  }
+
+  // 真實 1:1 世界比例立體體素元素叢（全部共享單一幾何，渲染極快且永不變形！）
+  const terrainPropCache = new Map();
+  function getTerrainPropTemplate(kind) {
+    if (terrainPropCache.has(kind)) return terrainPropCache.get(kind);
+    const vb = new VoxelMeshBuilder(0.11, 0.015);
+    let mesh = null;
+    if (kind === "FIRE") {
+      // 1.7m 高三層發光立體體素火焰柱（赤紅外焰 → 亮橘中焰 → 白黃焰心）
+      vb.fillBox(-3, 0, -3, 3, 2, 3, "!#DC2626", true);
+      vb.fillBox(-2, 2, -2, 2, 7, 2, "!#F97316", true);
+      vb.fillBox(-1, 5, -1, 1, 12, 1, "!#FACC15", true);
+      vb.fillBox(0, 10, 0, 0, 15, 0, "!#FEF08A", true);
+      // 兩側躍動小火舌
+      vb.fillBox(-4, 1, 0, -3, 5, 1, "!#FF7A1E", true);
+      vb.put(-3, 6, 0, "!#FEF08A", true);
+      vb.fillBox(3, 1, -1, 4, 6, 0, "!#FF7A1E", true);
+      vb.put(3, 7, -1, "!#FEF08A", true);
+      vb.fillBox(0, 1, 3, 1, 5, 4, "!#EA580C", true);
+      mesh = vb.buildMesh({ castShadow: false, receiveShadow: false, outline: false });
+    } else if (kind === "GRASS") {
+      // 0.85m 高立體交叉草叢簇
+      vb.fillBox(-2, 0, -2, 2, 1, 2, 0x3F8F44);
+      vb.fillBox(-2, 1, 0, -2, 5, 0, 0x4D9A4E); vb.put(-3, 6, 0, 0x86EFAC);
+      vb.fillBox(2, 1, 0, 2, 6, 0, 0x65C157);  vb.put(3, 7, 0, 0xBBF7D0);
+      vb.fillBox(0, 1, -2, 0, 5, -2, 0x4D9A4E); vb.put(0, 6, -3, 0x86EFAC);
+      vb.fillBox(0, 1, 2, 0, 7, 2, 0x65C157);  vb.put(0, 8, 2, 0xBBF7D0);
+      mesh = vb.buildMesh({ castShadow: false, receiveShadow: true, outline: false });
+    } else if (kind === "ICE") {
+      // 1.6m 高立體多稜冰晶柱
+      vb.fillBox(-2, 0, -2, 2, 3, 2, 0x38BDF8);
+      vb.fillBox(-1, 3, -1, 1, 10, 1, 0x7DD3FC);
+      vb.fillBox(0, 10, 0, 0, 14, 0, "!#FFFFFF", true);
+      vb.fillBox(2, 0, 1, 3, 6, 2, 0xBAE6FD);
+      vb.put(3, 7, 2, "!#FFFFFF", true);
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.85, roughness: 0.12, metalness: 0.15 });
+      mesh = vb.buildMesh({ castShadow: false, receiveShadow: true, outline: false, matteMat: mat });
+    } else if (kind === "STEAM") {
+      // 寬 1.8m 立體純白蒸汽雲團
+      const vbS = new VoxelMeshBuilder(0.18, 0.015);
+      vbS.fillSphere(0, 4, 0, 3.2, (x, y, z, f) => (y > 4 ? 0xFFFFFF : (f < 0.65 ? 0xF1F5F9 : 0xCBD5E1)), false, 0.78, 0.3, 53);
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.64, roughness: 0.92 });
+      mesh = vbS.buildMesh({ castShadow: false, receiveShadow: false, outline: false, matteMat: mat });
+    } else if (kind === "POISON_CLOUD") {
+      // 0.85m 毒綠／深紫冒泡球
+      vb.fillBox(-2, 0, -2, 2, 2, 2, 0x6B21A8);
+      vb.fillBox(-1, 2, -1, 1, 5, 1, "!#84CC16", true);
+      vb.put(0, 6, 0, "!#D9F99D", true);
+      mesh = vb.buildMesh({ castShadow: false, receiveShadow: false, outline: false });
+    }
+    terrainPropCache.set(kind, mesh);
+    return mesh;
+  }
+
+  function buildTerrainPatchModel(kind, radius = 4.0) {
+    const grp = new THREE.Group();
+    const r = Math.max(1.5, radius || 4.0);
+    const baseTex = getTerrainGroundTex(kind);
+
+    // 1. 底層有機不規則像素邊緣平面（透明外圈，告別硬切正圓！STEAM 全由立體白雲構成）
+    if (kind !== "STEAM") {
+      const mat = new THREE.MeshStandardMaterial({
+        map: baseTex,
+        transparent: true,
+        alphaTest: kind === "GRASS" ? 0.45 : 0.05,
+        depthWrite: kind === "GRASS",
+        roughness: kind === "ICE" ? 0.14 : (kind === "WATER" ? 0.18 : 0.90),
+        emissive: kind === "FIRE" ? 0x7C2D12 : 0x000000,
+        emissiveIntensity: kind === "FIRE" ? 0.32 : 0,
+      });
+      const disc = new THREE.Mesh(terrainDiscGeo, mat);
+      disc.scale.set(r * 1.12, 1.0, r * 1.12);
+      disc.position.y = kind === "WATER" ? 0.06 : 0.05;
+      disc.receiveShadow = true;
+      grp.add(disc);
+      grp.userData.discMat = mat;
+    }
+
+    // 2. 依真實半徑 r 撒佈 1:1 真實比例立體體素叢（火海滿佈熊熊火焰柱、草地滿佈草叢、冰面滿佈冰晶！）
+    const propTpl = getTerrainPropTemplate(kind);
+    const props = [];
+    if (propTpl) {
+      const count = kind === "FIRE"
+        ? Math.min(28, Math.max(8, Math.round(r * 1.9)))
+        : (kind === "STEAM"
+          ? Math.min(18, Math.max(6, Math.round(r * 1.4)))
+          : Math.min(22, Math.max(6, Math.round(r * 1.3))));
+      for (let i = 0; i < count; i++) {
+        const pm = propTpl.clone();
+        // 黃金角螺旋均勻分佈（避免擠在一起或外圈空蕩）
+        const frac = (i + 0.5) / count;
+        const rr = kind === "ICE" ? r * (0.45 + 0.48 * Math.sqrt(frac)) : r * 0.86 * Math.sqrt(frac);
+        const ang = i * 2.39996 + voxHash(i, 1, 2, 97) * 0.35;
+        const px = Math.cos(ang) * rr;
+        const pz = Math.sin(ang) * rr;
+        const s = kind === "FIRE"
+          ? (0.85 + voxHash(i, 3, 4, 97) * 0.65)
+          : (kind === "STEAM" ? (0.9 + voxHash(i, 3, 4, 97) * 0.6) : (0.75 + voxHash(i, 3, 4, 97) * 0.55));
+        pm.position.set(px, kind === "STEAM" ? (0.3 + (i % 3) * 0.65) : 0.04, pz);
+        pm.rotation.y = voxHash(i, 5, 6, 97) * Math.PI * 2;
+        pm.scale.setScalar(s);
+        pm.userData.baseScale = s;
+        pm.userData.baseY = pm.position.y;
+        pm.userData.ph = i * 1.37;
+        grp.add(pm);
+        props.push(pm);
+      }
+    }
+    grp.userData.props = props;
+    grp.userData.radius = r;
+    return grp;
+  }
+
+  function disposeTerrainPatch(mesh) {
+    if (!mesh) return;
+    if (mesh.userData && mesh.userData.discMat) mesh.userData.discMat.dispose();
+    if (mesh.userData && mesh.userData.discTex) mesh.userData.discTex.dispose();
+  }
+
   // ============================================================================
   // 7. 主體 ArtEngine 類別（整合場景、燈光、體素世界、角色、特效與動態更新）
   // ============================================================================
@@ -1830,6 +2100,12 @@
       this.floatingTexts = [];
       this.lastProcessedVfxId = 0;
       this.onShake = null; // callback(amount, wx, wy)
+
+      // 預熱 6 種元素地形貼圖與立體體素叢模板，戰鬥中零卡頓
+      for (const tk of ["GRASS", "WATER", "FIRE", "ICE", "STEAM", "POISON_CLOUD"]) {
+        getTerrainGroundTex(tk);
+        getTerrainPropTemplate(tk);
+      }
     }
 
     resize(w, h) {
@@ -1853,6 +2129,13 @@
       this.floatingTexts.length = 0;
       this.pFlash.reset(); this.pFire.reset(); this.pSmoke.reset(); this.pPuff.reset();
       this.pSpark.reset(); this.pChip.reset(); this.pStar.reset(); this.pRing.reset();
+      // 上限保護：大混戰時最多保留 72 個瞬時 3D 特效，避免 draw call 暴衝
+      while (this.activeFx.length > 72) {
+        const old = this.activeFx.shift();
+        this.scene.remove(old.obj);
+        if (old.mats) old.mats.forEach(m => m.dispose());
+        if (old.geos) old.geos.forEach(g => g.dispose());
+      }
       for (let i = this.activeFx.length - 1; i >= 0; i--) {
         const ef = this.activeFx[i];
         this.scene.remove(ef.obj);
@@ -1860,6 +2143,24 @@
         if (ef.geos) ef.geos.forEach(g => g.dispose());
       }
       this.activeFx.length = 0;
+    }
+
+    // 完整重置整局場景（供「重開(選海克斯)」安全呼叫，不卡死、無殘留！）
+    resetMatch() {
+      this.resetVisualEffects();
+      this.staticBuilt = false;
+      this.staticGroup.clear();
+      this.gridTiles.length = 0;
+      this.fighterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });
+      this.fighterMeshes.clear();
+      this.monsterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });
+      this.monsterMeshes.clear();
+      this.terrainMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeTerrainPatch(m); });
+      this.terrainMeshes.clear();
+      [this.obstacleMeshes, this.deviceMeshes, this.dropMeshes, this.projMeshes].forEach(map => {
+        map.forEach(m => this.dynamicGroup.remove(m));
+        map.clear();
+      });
     }
 
     // ---- 實心體素特效發射配方（全部對齊 battle_fxsys.py 節奏與體量！）----
@@ -1981,39 +2282,35 @@
     }
 
     spawnLightning3D(wx, wy, wz, tx, ty) {
-      // 厚實實心體素方柱折線閃電（不是 1px 細線！）
+      // 零 GC 厚實實心體素方柱折線閃電（共用 unitBoxGeo + 共享材質，絕不重建 GPU buffer！）
       const grp = new THREE.Group();
-      const mats = [];
-      const geos = [];
-      const segs = 7;
+      const segs = 6;
       let px = wx, py = wz + 0.5, pz = wy;
-      const mYellow = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
-      const mWhite = new THREE.MeshBasicMaterial({ color: 0xFFFFFF });
-      mats.push(mYellow, mWhite);
       for (let i = 1; i <= segs; i++) {
         const t = i / segs;
         const env = Math.sin(t * Math.PI);
-        const nx = wx + (tx - wx) * t + (i === segs ? 0 : (Math.random() - 0.5) * 1.8 * env);
-        const ny = wz + 0.5 + (i === segs ? 0 : (Math.random() - 0.5) * 1.0 * env + 0.4 * env);
-        const nz = wy + (ty - wy) * t + (i === segs ? 0 : (Math.random() - 0.5) * 1.8 * env);
-        const len = Math.hypot(nx - px, ny - py, nz - pz);
-        const g1 = new THREE.BoxGeometry(0.28, 0.28, len);
-        const g2 = new THREE.BoxGeometry(0.14, 0.14, len);
-        geos.push(g1, g2);
+        const nx = wx + (tx - wx) * t + (i === segs ? 0 : (Math.random() - 0.5) * 1.6 * env);
+        const ny = wz + 0.5 + (i === segs ? 0 : (Math.random() - 0.5) * 0.9 * env + 0.35 * env);
+        const nz = wy + (ty - wy) * t + (i === segs ? 0 : (Math.random() - 0.5) * 1.6 * env);
+        const len = Math.max(0.05, Math.hypot(nx - px, ny - py, nz - pz));
         const seg = new THREE.Group();
         seg.position.set((px + nx) * 0.5, (py + ny) * 0.5, (pz + nz) * 0.5);
         seg.lookAt(nx, ny, nz);
-        seg.add(new THREE.Mesh(g1, mYellow), new THREE.Mesh(g2, mWhite));
+        const m1 = new THREE.Mesh(lightningUnitGeo, lightningYellowMat);
+        m1.scale.set(0.26, 0.26, len);
+        const m2 = new THREE.Mesh(lightningUnitGeo, lightningWhiteMat);
+        m2.scale.set(0.13, 0.13, len);
+        seg.add(m1, m2);
         grp.add(seg);
         px = nx; py = ny; pz = nz;
       }
       this.scene.add(grp);
       this.activeFx.push({
-        obj: grp, mats, geos, age: 0, life: 0.22,
+        obj: grp, age: 0, life: 0.22,
         update(u) { grp.visible = (Math.floor(u * 20) % 3 !== 2); },
       });
       this.pStar.emit({ x: tx, y: wz + 0.4, z: ty, life: 0.18, s0: 1.2, s1: 2.2, pop: 0.02 });
-      this.emitSparks(tx, ty, wz + 0.3, 8, 0xFACC15, 11);
+      this.emitSparks(tx, ty, wz + 0.3, 6, 0xFACC15, 10);
     }
 
     spawn3DBeam(wx, wy, radius, hexColor, life = 0.45) {
@@ -2173,13 +2470,180 @@
           if (this.onShake) this.onShake(2.2, v.x, v.y);
           this.floatingTexts.push({ x: v.x, y: v.y, z: 3.5, text: "☠ ELIMINATED!", color: "#ef4444", big: true, life: 48, maxLife: 48 });
         } else if (v.kind === "RING") {
-          const hex = parseHex(v.color, 0x38BDF8);
-          this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.42, s0: 0.3, s1: Math.max(1.2, (v.r || 4.0) * 0.48), color: hex, pop: 0.02 });
-          this.emitSparks(v.x, v.y, wz, 8, hex, 9);
-          if (this.onShake) this.onShake(0.8, v.x, v.y);
+          const elem = v.element || "NONE";
+          const pal = elementColors(elem);
+          const hex = elem !== "NONE" ? pal.main : parseHex(v.color, 0x38BDF8);
+          const rad = Math.max(2.0, v.r || 4.0);
+          this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.44, s0: 0.35, s1: Math.max(1.2, rad * 0.50), color: hex, pop: 0.02 });
+          if (elem === "FIRE") {
+            // 火元素標準積木：白閃 + 環狀爆衝體素烈焰 + 上升黑煙 + 餘燼火星
+            this.pFlash.emit({ x: v.x, y: wz + 0.3, z: v.y, life: 0.14, s0: 1.0, s1: 2.2, pop: 0.02 });
+            for (let i = 0; i < 12; i++) {
+              const a = (i / 12) * Math.PI * 2 + Math.random() * 0.25;
+              const sp = 2.8 + Math.random() * 4.2;
+              this.pFire.emit({
+                x: v.x + Math.cos(a) * rad * 0.32, y: wz * 0.4 + 0.3, z: v.y + Math.sin(a) * rad * 0.32,
+                vx: Math.cos(a) * sp, vy: 3.2 + Math.random() * 3.2, vz: Math.sin(a) * sp,
+                drag: 2.6, rise: 1.4, life: 0.48 + Math.random() * 0.22, s0: 1.05, s1: 0.25, pop: 0.03,
+              });
+            }
+            this.emitPuffs(v.x, v.y, 0.7, 6, 0x57534E, rad * 0.35, 2.8, 1.0);
+            this.emitSparks(v.x, v.y, wz, 12, 0xFEF08A, 12);
+          } else if (elem === "WATER") {
+            // 水元素標準積木：雙層擴散水波環 + 高濺藍白像素水滴 + 水霧
+            this.pRing.emit({ x: v.x, y: 0.24, z: v.y, life: 0.52, s0: 0.2, s1: rad * 0.38, color: 0xE0F2FE, pop: 0.02 });
+            this.emitChips(v.x, v.y, 0.4, 12, [0x0EA5E9, 0x38BDF8, 0xE0F2FE, 0xFFFFFF], 8.5);
+            this.emitPuffs(v.x, v.y, 0.4, 8, 0xBAE6FD, rad * 0.35, 3.0, 0.9);
+          } else if (elem === "ELECTRIC") {
+            // 電元素標準積木：3 道放射折線閃電弧 + 四角星 + 亮黃電花
+            for (let i = 0; i < 3; i++) {
+              const a = (i / 3) * Math.PI * 2 + Math.random() * 0.5;
+              this.spawnLightning3D(v.x, v.y, wz, v.x + Math.cos(a) * rad * 0.85, v.y + Math.sin(a) * rad * 0.85);
+            }
+            this.emitSparks(v.x, v.y, wz, 12, 0xFACC15, 12);
+          } else if (elem === "ICE") {
+            // 冰元素標準積木：飛濺實心冰晶碎塊 + 冰藍衝擊環 + 寒氣白霧
+            this.emitChips(v.x, v.y, wz * 0.5 + 0.3, 12, [0x38BDF8, 0x7DD3FC, 0xE0F2FE, 0xFFFFFF], 9.0);
+            this.emitPuffs(v.x, v.y, 0.4, 8, 0xE0F2FE, rad * 0.4, 2.5, 0.95);
+            this.emitSparks(v.x, v.y, wz, 10, 0xFFFFFF, 10);
+          } else if (elem === "WIND") {
+            // 風元素標準積木：白青雙氣流環 + 切線高速旋風火星與氣團
+            this.pRing.emit({ x: v.x, y: 0.45, z: v.y, life: 0.38, s0: 0.25, s1: rad * 0.42, color: 0xECFDF5, pop: 0.02 });
+            for (let i = 0; i < 10; i++) {
+              const a = (i / 10) * Math.PI * 2;
+              this.pPuff.emit({
+                x: v.x + Math.cos(a) * rad * 0.45, y: 0.5 + (i % 3) * 0.3, z: v.y + Math.sin(a) * rad * 0.45,
+                vx: -Math.sin(a) * 7.5 + Math.cos(a) * 2.0, vy: 1.8, vz: Math.cos(a) * 7.5 + Math.sin(a) * 2.0,
+                drag: 2.5, rise: 0.8, life: 0.42, s0: 0.7, s1: 0.2, color: i % 2 === 0 ? 0x4ADE80 : 0xECFDF5, pop: 0.03,
+              });
+            }
+            this.emitSparks(v.x, v.y, wz, 10, 0x4ADE80, 11);
+          } else {
+            this.emitSparks(v.x, v.y, wz, 8, hex, 9);
+          }
+          if (this.onShake) this.onShake(elem !== "NONE" ? 1.2 : 0.8, v.x, v.y);
+        } else if (v.kind === "ELEM_REACTION") {
+          this.spawnElemReaction(v, wz);
+        }
+        // 全 24 種 Power 主動技 / 武裝必殺技頭頂飄出招式名（按 Q / X 一目了然！）
+        if (v.label) {
+          this.floatingTexts.push({
+            x: v.x, y: v.y, z: wz + 2.3,
+            text: v.label, color: v.color || "#fef08a", big: true, life: 36, maxLife: 36,
+          });
         }
       }
       this.lastProcessedVfxId = maxId;
+    }
+
+    spawnElemReaction(v, wz) {
+      const rx = v.x, ry = v.y;
+      const rad = Math.max(2.4, v.r || 4.0);
+      const kind = v.reaction || "";
+      if (kind === "EVAPORATE") {
+        // 水火蒸發：橘白雙環 + 白閃 + 巨量高速升騰白蒸氣 + 火星
+        this.pFlash.emit({ x: rx, y: 1.0, z: ry, life: 0.16, s0: 1.4, s1: 2.8, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: 0.16, z: ry, life: 0.55, s0: 0.5, s1: rad * 0.58, color: 0xF97316, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: 0.32, z: ry, life: 0.65, s0: 0.3, s1: rad * 0.72, color: 0xF8FAFC, pop: 0.03 });
+        for (let i = 0; i < 16; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 2.0 + Math.random() * 4.5;
+          this.pPuff.emit({
+            x: rx + Math.cos(a) * rad * 0.35, y: 0.5 + Math.random() * 0.6, z: ry + Math.sin(a) * rad * 0.35,
+            vx: Math.cos(a) * sp, vy: 3.0 + Math.random() * 3.8, vz: Math.sin(a) * sp,
+            drag: 2.2, rise: 1.5, life: 0.85 + Math.random() * 0.45,
+            s0: 1.1 + Math.random() * 0.5, s1: 1.9, color: 0xF8FAFC, pop: 0.08,
+          });
+        }
+        this.emitSparks(rx, ry, 1.0, 12, 0xFDE047, 12);
+        if (this.onShake) this.onShake(1.6, rx, ry);
+        this.floatingTexts.push({ x: rx, y: ry, z: 3.1, text: "♨ 蒸發爆發!", color: "#fde047", big: true, life: 40, maxLife: 40 });
+      } else if (kind === "ELECTRO_WATER") {
+        // 水窪導電：4 道跳躍折線電弧 + 藍黃雙環 + 電火星
+        for (let i = 0; i < 4; i++) {
+          const a1 = (i / 4) * Math.PI * 2 + Math.random() * 0.6;
+          const a2 = a1 + 1.4 + Math.random() * 1.2;
+          this.spawnLightning3D(
+            rx + Math.cos(a1) * rad * 0.7, ry + Math.sin(a1) * rad * 0.7, 0.3,
+            rx + Math.cos(a2) * rad * 0.7, ry + Math.sin(a2) * rad * 0.7
+          );
+        }
+        this.pRing.emit({ x: rx, y: 0.15, z: ry, life: 0.42, s0: 0.35, s1: rad * 0.55, color: 0xFACC15, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: 0.22, z: ry, life: 0.50, s0: 0.25, s1: rad * 0.45, color: 0x38BDF8, pop: 0.02 });
+        this.emitSparks(rx, ry, 0.5, 14, 0xFACC15, 11);
+        if (this.onShake) this.onShake(1.1, rx, ry);
+        this.floatingTexts.push({ x: rx, y: ry, z: 2.8, text: "⚡ 感電傳導!", color: "#facc15", big: true, life: 36, maxLife: 36 });
+      } else if (kind === "ELECTRO_SHOCK") {
+        // 潮濕感電麻痺：2 道短電弧 + 四角星 + 黃藍電花
+        this.spawnLightning3D(rx - 0.8, ry - 0.6, wz + 0.5, rx + 0.8, ry + 0.6);
+        this.spawnLightning3D(rx + 0.7, ry - 0.7, wz + 0.2, rx - 0.7, ry + 0.7);
+        this.pStar.emit({ x: rx, y: wz + 0.6, z: ry, life: 0.22, s0: 1.3, s1: 2.3, pop: 0.02 });
+        this.emitSparks(rx, ry, wz + 0.4, 10, 0xFACC15, 10);
+        this.floatingTexts.push({ x: rx, y: ry, z: wz + 2.4, text: "⚡ 感電麻痺!", color: "#facc15", big: true, life: 34, maxLife: 34 });
+      } else if (kind === "WIND_FIRE") {
+        // 風助火勢：翠綠旋轉氣流環 + 火焰龍捲升騰
+        this.pRing.emit({ x: rx, y: 0.16, z: ry, life: 0.52, s0: 0.4, s1: rad * 0.62, color: 0x4ADE80, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: 0.35, z: ry, life: 0.46, s0: 0.3, s1: rad * 0.48, color: 0xFF7A1E, pop: 0.02 });
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r0 = rad * 0.45;
+          // 切線速度 + 向上速度 = 龍捲升騰感
+          this.pFire.emit({
+            x: rx + Math.cos(a) * r0, y: 0.4 + (i % 3) * 0.4, z: ry + Math.sin(a) * r0,
+            vx: -Math.sin(a) * 6.5 + Math.cos(a) * 1.5, vy: 4.5 + Math.random() * 3.0, vz: Math.cos(a) * 6.5 + Math.sin(a) * 1.5,
+            drag: 2.4, rise: 1.5, life: 0.55 + Math.random() * 0.25, s0: 1.0, s1: 0.25, pop: 0.03,
+          });
+        }
+        this.emitSparks(rx, ry, 1.0, 10, 0x4ADE80, 12);
+        if (this.onShake) this.onShake(1.2, rx, ry);
+        this.floatingTexts.push({ x: rx, y: ry, z: 3.0, text: "🌪 風助火勢!", color: "#fb923c", big: true, life: 38, maxLife: 38 });
+      } else if (kind === "FREEZE_WATER") {
+        // 水面凍結：冰藍擴散環 + 飛濺冰晶塊 + 寒氣白團
+        this.pRing.emit({ x: rx, y: 0.15, z: ry, life: 0.46, s0: 0.3, s1: rad * 0.58, color: 0x67E8F9, pop: 0.02 });
+        this.emitChips(rx, ry, 0.3, 10, [0x67E8F9, 0xBAE6FD, 0xFFFFFF], 7.5);
+        this.emitPuffs(rx, ry, 0.3, 8, 0xE0F2FE, rad * 0.4, 2.5, 0.95);
+        this.floatingTexts.push({ x: rx, y: ry, z: 2.7, text: "❄ 水面凍結!", color: "#67e8f9", big: true, life: 36, maxLife: 36 });
+      } else if (kind === "SHATTER") {
+        // 碎冰暴擊：白閃 + 冰藍衝擊環 + 14 塊飛濺碎冰塊！
+        this.pFlash.emit({ x: rx, y: wz + 0.5, z: ry, life: 0.14, s0: 1.2, s1: 2.4, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: wz + 0.2, z: ry, life: 0.38, s0: 0.3, s1: 1.5, color: 0x67E8F9, pop: 0.02 });
+        this.emitChips(rx, ry, wz + 0.6, 14, [0x38BDF8, 0x7DD3FC, 0xE0F2FE, 0xFFFFFF], 10.5);
+        this.emitSparks(rx, ry, wz + 0.5, 10, 0xE0F2FE, 12);
+        if (this.onShake) this.onShake(1.4, rx, ry);
+      } else if (kind === "WAKE_CRIT") {
+        // 驚醒暴擊：紫金像素環 + 大四角星
+        this.pRing.emit({ x: rx, y: wz + 0.2, z: ry, life: 0.36, s0: 0.3, s1: 1.4, color: 0xC084FC, pop: 0.02 });
+        this.pStar.emit({ x: rx, y: wz + 0.6, z: ry, life: 0.24, s0: 1.5, s1: 2.8, pop: 0.02 });
+        this.emitSparks(rx, ry, wz + 0.5, 10, 0xFACC15, 11);
+      } else if (kind === "IGNITE") {
+        // 草地著火：環狀火團 + 黑煙
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.pFire.emit({
+            x: rx + Math.cos(a) * rad * 0.45, y: 0.35, z: ry + Math.sin(a) * rad * 0.45,
+            vx: Math.cos(a) * 2.5, vy: 2.8 + Math.random() * 2.0, vz: Math.sin(a) * 2.5,
+            drag: 2.8, rise: 1.2, life: 0.45, s0: 0.9, s1: 0.25, pop: 0.04,
+          });
+        }
+        this.emitPuffs(rx, ry, 0.5, 6, 0x57534E, rad * 0.35, 2.5, 0.9);
+      } else if (kind === "HYDRANT_BURST") {
+        // 消防栓爆裂：高壓垂直水柱噴泉 + 雙道水波環
+        this.pRing.emit({ x: rx, y: 0.14, z: ry, life: 0.55, s0: 0.35, s1: rad * 0.55, color: 0x38BDF8, pop: 0.02 });
+        this.pRing.emit({ x: rx, y: 0.24, z: ry, life: 0.42, s0: 0.2, s1: rad * 0.35, color: 0xE0F2FE, pop: 0.02 });
+        for (let i = 0; i < 14; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 1.5 + Math.random() * 3.5;
+          this.pChip.emit({
+            x: rx + (Math.random() - 0.5) * 0.4, y: 0.8, z: ry + (Math.random() - 0.5) * 0.4,
+            vx: Math.cos(a) * sp, vy: 7.5 + Math.random() * 5.0, vz: Math.sin(a) * sp,
+            g: 18, drag: 0.4, life: 0.75 + Math.random() * 0.35,
+            s0: 1.2, s1: 0.6, color: i % 3 === 0 ? 0xFFFFFF : 0x38BDF8,
+            sx: 5, sy: 5, sz: 5, floor: 0.12, pop: 0.02,
+          });
+        }
+        this.emitPuffs(rx, ry, 0.6, 6, 0xE0F2FE, 0.8, 3.2, 0.95);
+        this.floatingTexts.push({ x: rx, y: ry, z: 2.9, text: "💦 消防栓爆裂!", color: "#38bdf8", big: true, life: 38, maxLife: 38 });
+      }
     }
 
     updateVfx(dt) {
@@ -2191,6 +2655,13 @@
       this.pChip.update(dt);
       this.pStar.update(dt);
       this.pRing.update(dt);
+      // 上限保護：大混戰時最多保留 72 個瞬時 3D 特效，避免 draw call 暴衝
+      while (this.activeFx.length > 72) {
+        const old = this.activeFx.shift();
+        this.scene.remove(old.obj);
+        if (old.mats) old.mats.forEach(m => m.dispose());
+        if (old.geos) old.geos.forEach(g => g.dispose());
+      }
       for (let i = this.activeFx.length - 1; i >= 0; i--) {
         const ef = this.activeFx[i];
         ef.age += dt;
@@ -2290,12 +2761,23 @@
         }
       }
 
-      // 5. 街道與生態微體素裝飾物（路燈、公園長椅、濕地荷葉群，增加生活感與空間層次）
+      // 5. 街道與生態微體素裝飾物（路燈、長椅、花圃、灌木、野花、濕地蘆葦/荷葉、廢墟三角錐，消除 500m 地圖空曠感！）
       const lampPostGeo = new THREE.BoxGeometry(0.28, 4.6, 0.28);
       const lampArmGeo = new THREE.BoxGeometry(1.1, 0.22, 0.25);
       const lampBulbGeo = new THREE.BoxGeometry(0.45, 0.3, 0.45);
       const lampPostMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
       const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xFEF08A });
+      const benchSeatGeo = new THREE.BoxGeometry(2.2, 0.25, 0.75);
+      const benchMat = new THREE.MeshStandardMaterial({ color: 0xB47B48, roughness: 0.88 });
+      const bushGeo = new THREE.BoxGeometry(1.5, 0.9, 1.5);
+      const bushMat = new THREE.MeshStandardMaterial({ color: 0x4D9A4E, roughness: 0.9 });
+      const flowerGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+      const flowerMatY = new THREE.MeshBasicMaterial({ color: 0xFDE047 });
+      const flowerMatP = new THREE.MeshBasicMaterial({ color: 0xF472B6 });
+      const coneGeoDeco = new THREE.ConeGeometry(0.38, 0.95, 4);
+      const coneMatDeco = new THREE.MeshStandardMaterial({ color: 0xF97316, roughness: 0.7 });
+      const reedGeo = new THREE.BoxGeometry(0.18, 1.5, 0.18);
+      const reedMat = new THREE.MeshStandardMaterial({ color: 0x65A30D, roughness: 0.9 });
       const padGeo = new THREE.CylinderGeometry(1.4, 1.4, 0.08, 8);
       const padMat = new THREE.MeshStandardMaterial({ color: 0x22C55E, roughness: 0.85 });
       for (let r = 0; r < 5; r++) {
@@ -2309,11 +2791,45 @@
               const bulb = new THREE.Mesh(lampBulbGeo, lampBulbMat); bulb.position.set(cx + lx + (lx < 0 ? 0.85 : -0.85), 4.3, cz + lz);
               this.staticGroup.add(p, arm, bulb);
             }
+            // 街角長椅與人行道植栽
+            for (const [bx, bz, ry] of [[-24, -14, 0], [24, 14, 0], [-14, 24, Math.PI / 2], [14, -24, Math.PI / 2]]) {
+              const b = new THREE.Mesh(benchSeatGeo, benchMat);
+              b.position.set(cx + bx, 0.45, cz + bz);
+              b.rotation.y = ry;
+              this.staticGroup.add(b);
+            }
+          } else if (zName === "FOREST") {
+            for (let k = 0; k < 10; k++) {
+              const a = (k / 10) * Math.PI * 2 + r * 0.5;
+              const dd = 16 + (k % 3) * 11;
+              const bx = cx + Math.cos(a) * dd, bz = cz + Math.sin(a) * dd;
+              const b = new THREE.Mesh(bushGeo, bushMat);
+              b.position.set(bx, 0.45, bz);
+              b.scale.set(0.8 + (k % 3) * 0.35, 0.7 + (k % 2) * 0.4, 0.8 + ((k + 1) % 3) * 0.35);
+              this.staticGroup.add(b);
+              const fl = new THREE.Mesh(flowerGeo, k % 2 === 0 ? flowerMatY : flowerMatP);
+              fl.position.set(bx + 0.4, 0.95, bz - 0.3);
+              this.staticGroup.add(fl);
+            }
           } else if (zName === "WETLAND") {
-            for (const [px, pz] of [[-12, -10], [10, 12], [-14, 11], [13, -12]]) {
+            for (const [px, pz] of [[-12, -10], [10, 12], [-14, 11], [13, -12], [0, 16], [-16, 0]]) {
               const pad = new THREE.Mesh(padGeo, padMat);
-              pad.position.set(cx + px, 0.14, cz + pz);
+              pad.position.set(cx + px, 0.12, cz + pz);
               this.staticGroup.add(pad);
+            }
+            for (let k = 0; k < 12; k++) {
+              const a = (k / 12) * Math.PI * 2;
+              const rx = cx + Math.cos(a) * 23, rz = cz + Math.sin(a) * 23;
+              const reed = new THREE.Mesh(reedGeo, reedMat);
+              reed.position.set(rx, 0.75, rz);
+              reed.rotation.z = (k % 2 === 0 ? 1 : -1) * 0.14;
+              this.staticGroup.add(reed);
+            }
+          } else if (zName === "SCRAPYARD" || zName === "HIGHGROUND") {
+            for (const [sx, sz] of [[-20, -18], [20, 18], [-18, 22], [22, -16], [0, -24], [0, 24]]) {
+              const cn = new THREE.Mesh(coneGeoDeco, coneMatDeco);
+              cn.position.set(cx + sx, 0.48, cz + sz);
+              this.staticGroup.add(cn);
             }
           }
         }
@@ -2395,53 +2911,146 @@
             this.dynamicGroup.add(m);
             this.deviceMeshes.set(dev.id, m);
           }
+          // 汽車點燃引信期間劇烈冒黑煙與火花警告！
+          if (dev.kind === "CAR" && dev.triggered && Math.random() < 0.55) {
+            this.pFire.emit({
+              x: dev.x + (Math.random() - 0.5) * 1.2, y: 1.1, z: dev.y + (Math.random() - 0.5) * 1.2,
+              vx: (Math.random() - 0.5) * 1.5, vy: 2.8, vz: (Math.random() - 0.5) * 1.5,
+              drag: 2.0, rise: 1.2, life: 0.32, s0: 0.8, s1: 0.2, pop: 0.03,
+            });
+            this.pSmoke.emit({
+              x: dev.x, y: 1.3, z: dev.y,
+              vx: (Math.random() - 0.5) * 0.8, vy: 1.8, vz: (Math.random() - 0.5) * 0.8,
+              drag: 1.5, rise: 1.4, life: 0.65, s0: 0.7, s1: 1.2, pop: 0.08,
+            });
+          }
         }
       }
       for (const [id, mesh] of this.deviceMeshes) {
         if (!seenDev.has(id)) { this.dynamicGroup.remove(mesh); this.deviceMeshes.delete(id); }
       }
 
-      // 4. 動態地形（水窪、火海、草叢、冰面、蒸汽）
+      // 4. 動態地形（草叢、水窪、火海、冰面、高熱蒸汽、毒雲 — 等比像素紋理＋1:1 真實比例立體體素叢！）
       const seenTer = new Set();
       if (st.terrains) {
         for (const t of st.terrains) {
           seenTer.add(t.id);
-          if (!this.terrainMeshes.has(t.id)) {
-            const col = t.kind === "WATER" ? 0x38BDF8 : (t.kind === "FIRE" ? 0xFF7A1E : (t.kind === "ICE" ? 0xA5F3FC : (t.kind === "STEAM" ? 0xE2E8F0 : 0x5AAE5C)));
-            const geo = new THREE.CylinderGeometry(t.r, t.r, t.kind === "STEAM" ? 2.4 : 0.14, 16);
-            const mat = new THREE.MeshStandardMaterial({
-              color: col,
-              transparent: t.kind === "STEAM" || t.kind === "WATER",
-              opacity: t.kind === "STEAM" ? 0.42 : (t.kind === "WATER" ? 0.78 : 0.95),
-              roughness: t.kind === "ICE" ? 0.25 : 0.85,
-              emissive: t.kind === "FIRE" ? 0xEA580C : 0x000000,
-              emissiveIntensity: t.kind === "FIRE" ? 0.6 : 0,
-            });
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.position.set(t.x, t.kind === "STEAM" ? 1.2 : 0.08, t.y);
-            this.dynamicGroup.add(mesh);
-            this.terrainMeshes.set(t.id, mesh);
+          let cur = this.terrainMeshes.get(t.id);
+          // 地形轉化（GRASS→FIRE、WATER→ICE）或半徑大幅變化（風助火勢）時重建正確比例的立體體素叢！
+          if (!cur || cur.userData.kind !== t.kind || Math.abs((cur.userData.radius || 0) - t.r) > 0.8) {
+            if (cur) {
+              this.dynamicGroup.remove(cur);
+              disposeTerrainPatch(cur);
+            }
+            cur = buildTerrainPatchModel(t.kind, t.r);
+            cur.position.set(t.x, 0.0, t.y);
+            cur.userData.kind = t.kind;
+            cur.userData.phase = (t.x * 0.7 + t.y * 1.1) % 6.28;
+            this.dynamicGroup.add(cur);
+            this.terrainMeshes.set(t.id, cur);
           }
-          // 火海與蒸汽實心體素塊動態升騰！
-          if (t.kind === "FIRE" && Math.random() < 0.35) {
-            const a = Math.random() * Math.PI * 2, r = Math.random() * t.r * 0.8;
-            this.pFire.emit({
-              x: t.x + Math.cos(a) * r, y: 0.3, z: t.y + Math.sin(a) * r,
-              vx: (Math.random() - 0.5) * 1.2, vy: 2.2 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 1.2,
-              drag: 2.0, rise: 1.0, life: 0.45, s0: 0.75, s1: 0.2, pop: 0.05,
+
+          // 每簇獨立微動畫（火海每根火焰柱各自翻騰跳動、蒸汽雲塊各自起伏公轉、草叢微風搖曳！）
+          const props = cur.userData.props || [];
+          if (t.kind === "FIRE") {
+            for (let i = 0; i < props.length; i++) {
+              const p = props[i];
+              const bs = p.userData.baseScale || 1.0;
+              const ph = p.userData.ph || 0;
+              const fy = 0.75 + Math.sin(st.tick * 0.55 + ph) * 0.35 + Math.cos(st.tick * 0.9 + ph * 1.7) * 0.15;
+              const fx = 0.92 + Math.cos(st.tick * 0.48 + ph) * 0.12;
+              p.scale.set(bs * fx, bs * fy, bs * fx);
+              p.rotation.y += 0.03;
+            }
+          } else if (t.kind === "STEAM") {
+            cur.rotation.y += 0.005;
+            for (let i = 0; i < props.length; i++) {
+              const p = props[i];
+              const bs = p.userData.baseScale || 1.0;
+              const ph = p.userData.ph || 0;
+              p.position.y = (p.userData.baseY || 0.5) + Math.sin(st.tick * 0.16 + ph) * 0.35;
+              p.scale.setScalar(bs * (0.9 + Math.sin(st.tick * 0.14 + ph) * 0.14));
+            }
+          } else if (t.kind === "POISON_CLOUD") {
+            for (let i = 0; i < props.length; i++) {
+              const p = props[i];
+              const bs = p.userData.baseScale || 1.0;
+              const ph = p.userData.ph || 0;
+              const pp = 0.75 + Math.sin(st.tick * 0.32 + ph) * 0.3;
+              p.scale.set(bs, bs * pp, bs);
+            }
+          } else if (t.kind === "GRASS") {
+            for (let i = 0; i < props.length; i++) {
+              const p = props[i];
+              p.rotation.z = Math.sin(st.tick * 0.10 + (p.userData.ph || 0)) * 0.10;
+            }
+          }
+
+          // 依地形半徑面積動態調整粒子密度（r=16m 的大火海每幀多簇烈焰＋黑煙＋餘燼！）
+          const areaFactor = Math.min(4, Math.max(1, Math.round(t.r / 4.2)));
+          if (t.kind === "FIRE") {
+            for (let k = 0; k < areaFactor; k++) {
+              if (Math.random() < 0.65) {
+                const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.85;
+                this.pFire.emit({
+                  x: t.x + Math.cos(a) * rr, y: 0.45 + Math.random() * 0.6, z: t.y + Math.sin(a) * rr,
+                  vx: (Math.random() - 0.5) * 1.4, vy: 2.8 + Math.random() * 2.2, vz: (Math.random() - 0.5) * 1.4,
+                  drag: 1.8, rise: 1.2, life: 0.48 + Math.random() * 0.2, s0: 0.95 + Math.random() * 0.45, s1: 0.25, pop: 0.04,
+                });
+              }
+            }
+            if (Math.random() < 0.28 * areaFactor) {
+              const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.75;
+              this.pSmoke.emit({
+                x: t.x + Math.cos(a) * rr, y: 1.4, z: t.y + Math.sin(a) * rr,
+                vx: (Math.random() - 0.5) * 0.7, vy: 1.8, vz: (Math.random() - 0.5) * 0.7,
+                drag: 1.4, rise: 1.3, life: 0.9, s0: 0.65, s1: 1.25, pop: 0.1,
+              });
+            }
+            if (Math.random() < 0.30 * areaFactor) {
+              const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.8;
+              this.pSpark.emit({
+                x: t.x + Math.cos(a) * rr, y: 1.0, z: t.y + Math.sin(a) * rr,
+                vx: (Math.random() - 0.5) * 2.2, vy: 4.5 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 2.2,
+                g: 2.5, drag: 1.2, life: 0.55, s0: 0.6, s1: 0.15, color: 0xFEF08A, pop: 0.02,
+              });
+            }
+          } else if (t.kind === "WATER" && Math.random() < 0.10 * areaFactor) {
+            const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.72;
+            this.pRing.emit({
+              x: t.x + Math.cos(a) * rr, y: 0.14, z: t.y + Math.sin(a) * rr,
+              life: 0.7, s0: 0.15, s1: 0.9, color: 0xE0F2FE, pop: 0.04,
             });
-          } else if (t.kind === "STEAM" && Math.random() < 0.28) {
-            const a = Math.random() * Math.PI * 2, r = Math.random() * t.r * 0.8;
+          } else if (t.kind === "ICE" && Math.random() < 0.16 * areaFactor) {
+            const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.78;
+            this.pSpark.emit({
+              x: t.x + Math.cos(a) * rr, y: 0.45, z: t.y + Math.sin(a) * rr,
+              vx: 0, vy: 1.6, vz: 0, g: 0, drag: 1.5, life: 0.35, s0: 0.65, s1: 0.12, color: 0xFFFFFF, pop: 0.03,
+            });
+          } else if (t.kind === "STEAM" && Math.random() < 0.45 * areaFactor) {
+            const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.82;
             this.pPuff.emit({
-              x: t.x + Math.cos(a) * r, y: 0.5, z: t.y + Math.sin(a) * r,
-              vx: (Math.random() - 0.5) * 0.8, vy: 1.0, vz: (Math.random() - 0.5) * 0.8,
-              drag: 1.8, rise: 1.1, life: 0.85, s0: 1.0, s1: 1.6, color: 0xF1F5F9, pop: 0.12,
+              x: t.x + Math.cos(a) * rr, y: 0.8 + Math.random() * 1.2, z: t.y + Math.sin(a) * rr,
+              vx: (Math.random() - 0.5) * 1.0, vy: 1.3, vz: (Math.random() - 0.5) * 1.0,
+              drag: 1.5, rise: 1.2, life: 1.0, s0: 1.25, s1: 2.1, color: 0xF8FAFC, pop: 0.12,
+            });
+          } else if (t.kind === "POISON_CLOUD" && Math.random() < 0.38 * areaFactor) {
+            const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.78;
+            this.pPuff.emit({
+              x: t.x + Math.cos(a) * rr, y: 0.4, z: t.y + Math.sin(a) * rr,
+              vx: (Math.random() - 0.5) * 0.7, vy: 1.2, vz: (Math.random() - 0.5) * 0.7,
+              drag: 1.7, rise: 0.9, life: 0.8, s0: 0.75, s1: 1.3,
+              color: Math.random() < 0.5 ? 0x84CC16 : 0x9333EA, pop: 0.08,
             });
           }
         }
       }
       for (const [id, mesh] of this.terrainMeshes) {
-        if (!seenTer.has(id)) { this.dynamicGroup.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); this.terrainMeshes.delete(id); }
+        if (!seenTer.has(id)) {
+          this.dynamicGroup.remove(mesh);
+          disposeTerrainPatch(mesh);
+          this.terrainMeshes.delete(id);
+        }
       }
 
       // 5. 掉落物與空投
@@ -2547,13 +3156,14 @@
         if (!seenMon.has(id)) { this.dynamicGroup.remove(mesh); disposeRig(mesh); this.monsterMeshes.delete(id); }
       }
 
-      // 7. 參戰者（0.05m 精細大頭角色 + 屋頂真實高度 + 全狀態動作同步 + 受擊閃白後仰）
+      // 7. 參戰者（0.05m 精細大頭角色 + 屋頂真實高度 + 起飛/滯空振翅/落地彈性完整動畫 + 受擊閃白後仰）
       const seenF = new Set();
       st.fighters.forEach((f, idx) => {
         if (f.form === "ELIMINATED") return;
         seenF.add(f.id);
         const armorList = f.armor_ids || f.armors || [];
-        const sig = `${f.form}|${f.power_id || ""}|${armorList.join(",")}|${f.z_layer}`;
+        // sig 不含 z_layer，確保起飛與落地絕不重建模型，動畫絲滑連貫！
+        const sig = `${f.form}|${f.power_id || ""}|${armorList.join(",")}`;
         let rig = this.fighterMeshes.get(f.id);
         if (!rig || rig.userData.sig !== sig) {
           if (rig) { this.dynamicGroup.remove(rig); disposeRig(rig); }
@@ -2562,9 +3172,74 @@
           this.fighterMeshes.set(f.id, rig);
         }
         const ud = rig.userData;
-        const wz = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.2 : 0.0);
-        rig.position.set(f.x, wz, f.y);
+        const groundElev = f.standing_elev || 0.0;
+        const targetElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : groundElev);
+
+        // 平滑垂直起飛/降落插值 + 起跳拉伸 & 落地壓縮彈性動畫！
+        const prevZ = ud.prevZ ?? 0;
+        if (prevZ === 0 && f.z_layer === 1) {
+          ud.jumpSquash = 0.28; // 起飛瞬間拉長衝天
+          this.pRing.emit({ x: f.x, y: groundElev + 0.14, z: f.y, life: 0.36, s0: 0.35, s1: 1.5, color: 0xE0F2FE, pop: 0.02 });
+          this.emitPuffs(f.x, f.y, groundElev + 0.2, 6, 0xE2E8F0, 0.7, 3.2, 0.75);
+        }
+        ud.prevZ = f.z_layer || 0;
+
+        const riseRate = targetElev > ud.visualElev ? 0.36 : 0.28;
+        ud.visualElev += (targetElev - ud.visualElev) * Math.min(1.0, riseRate * dtScale);
+        if (Math.abs(targetElev - ud.visualElev) < 0.03) ud.visualElev = targetElev;
+
+        const airH = Math.max(0, ud.visualElev - groundElev);
+        const isAirborne = airH > 0.22 || (f.z_layer === 1 && groundElev < 0.1);
+        if (ud.wasAirborne && airH <= 0.12 && f.z_layer === 0) {
+          // 落地瞬間壓縮蹲下 + 落地揚塵！
+          ud.jumpSquash = -0.26;
+          this.pRing.emit({ x: f.x, y: groundElev + 0.12, z: f.y, life: 0.30, s0: 0.3, s1: 1.25, color: 0xCBD5E1, pop: 0.02 });
+          this.emitPuffs(f.x, f.y, groundElev + 0.15, 5, 0xE4D4B0, 0.6, 2.8, 0.7);
+        }
+        ud.wasAirborne = isAirborne;
+        ud.jumpSquash *= Math.pow(0.76, dtScale);
+
+        // root 永遠站在真實地面（陰影與光環貼地！），bodyRoot 依 airH 垂直上浮！
+        const wz = ud.visualElev;
+        rig.position.set(f.x, groundElev, f.y);
         rig.rotation.y = Math.atan2(f.facing_x, f.facing_y) + Math.PI;
+
+        const hoverBob = isAirborne ? Math.sin(st.tick * 0.34 + idx) * 0.20 : 0;
+        if (ud.bodyRoot) {
+          ud.bodyRoot.position.y = airH + hoverBob;
+          const sy = 1.0 + ud.jumpSquash;
+          const sxz = 1.0 - ud.jumpSquash * 0.45;
+          ud.bodyRoot.scale.set(sxz, sy, sxz);
+        }
+        // 地面陰影依高度縮小（對齊 art-style-spec.md：陰影留於地面並依高度縮小！）
+        if (ud.shadowDisc) {
+          const shScale = Math.max(0.32, 1.0 / (1.0 + airH * 0.18));
+          ud.shadowDisc.scale.setScalar(shScale);
+        }
+
+        // 左右雙翼高速振翅拍動 + 滯空腳底噴氣/火焰尾跡！
+        if (ud.leftWingPivot && ud.rightWingPivot) {
+          const flapSpeed = isAirborne ? 0.68 : 0.14;
+          const flapAmp = isAirborne ? 0.62 : 0.12;
+          const flap = Math.sin(st.tick * flapSpeed + idx) * flapAmp;
+          const lift = Math.cos(st.tick * flapSpeed + idx) * (isAirborne ? 0.22 : 0.05);
+          ud.leftWingPivot.rotation.set(0, 0.28 + flap, 0.12 + lift);
+          ud.rightWingPivot.rotation.set(0, -(0.28 + flap), -(0.12 + lift));
+        }
+        if (isAirborne && Math.random() < 0.35) {
+          if (f.power_id === "fire_bird") {
+            this.pFire.emit({
+              x: f.x + (Math.random() - 0.5) * 0.5, y: wz - 0.1, z: f.y + (Math.random() - 0.5) * 0.5,
+              vx: 0, vy: -2.2, vz: 0, drag: 2.0, rise: -0.5, life: 0.32, s0: 0.6, s1: 0.15, pop: 0.02,
+            });
+          } else {
+            this.pPuff.emit({
+              x: f.x + (Math.random() - 0.5) * 0.5, y: wz - 0.1, z: f.y + (Math.random() - 0.5) * 0.5,
+              vx: (Math.random() - 0.5) * 0.8, vy: -1.8, vz: (Math.random() - 0.5) * 0.8,
+              drag: 2.5, rise: 0, life: 0.32, s0: 0.45, s1: 0.12, color: 0xE0F2FE, pop: 0.02,
+            });
+          }
+        }
 
         // 受擊檢測 → 暖白閃光（0.18s）+ 身體後仰 16° 彈性回正
         if (f.hp < ud.prevHp - 0.1 || f.energy < ud.prevEnergy - 2.0) {
@@ -2578,7 +3253,6 @@
         const statuses = f.statuses || [];
         const isStunned = statuses.includes("STUN") || statuses.includes("PARALYZE");
         const isSleeping = statuses.includes("SLEEP");
-        const isAirborne = f.z_layer === 1 && !(f.standing_elev > 0.1);
 
         // 走路/奔跑/空中/待機動作系統
         const moved = Math.hypot(f.x - ud.prevX, f.y - ud.prevY);
@@ -2715,8 +3389,9 @@
         }
 
         // 低血量紅閃 / 格擋微藍 / 隱身半透明 / 受擊暖白提亮
-        const lowFlash = f.low_energy_fx && Math.floor(st.tick / 3) % 2 === 0;
-        ud.matteMat.userData.uTint.value.setHex(lowFlash ? 0xFF4D4D : (f.defending ? 0x7DD3FC : 0xFFFFFF));
+        const lowPeriod = (f.energy < 15) ? 2 : 3;
+        const lowFlash = f.low_energy_fx && Math.floor(st.tick / lowPeriod) % 2 === 0;
+        ud.matteMat.userData.uTint.value.setHex(lowFlash ? 0xFF3B3B : (f.defending ? 0x7DD3FC : 0xFFFFFF));
         ud.matteMat.userData.uFlash.value = ud.hitFlash;
         const alpha = f.stealthed ? 0.35 : 1.0;
         ud.matteMat.transparent = alpha < 1.0;
@@ -2732,22 +3407,109 @@
           });
         }
 
-        // 異常狀態 3D 視覺回饋（冰凍冰塊、燃燒火團、麻痺電花、睡眠紫泡）
-        if (ud.iceCage) ud.iceCage.visible = statuses.includes("FREEZE") || statuses.includes("FROZEN");
-        if (statuses.includes("BURN") && Math.random() < 0.32) {
-          this.pFire.emit({
-            x: f.x + (Math.random() - 0.5) * 0.7, y: wz + 0.9, z: f.y + (Math.random() - 0.5) * 0.7,
-            vx: (Math.random() - 0.5) * 1.0, vy: 2.2, vz: (Math.random() - 0.5) * 1.0,
-            drag: 2.0, rise: 0.8, life: 0.35, s0: 0.55, s1: 0.15, pop: 0.03,
+        // 全 7 種異常狀態 3D 視覺回饋（FREEZE 冰晶牢籠、STUN 旋轉星環、SLEEP Zzz+紫泡、WET 水漬+滴水、BURN 火團+餘燼、PARALYZE 抽搐+電弧、POISON 毒環+毒泡）
+        const hasFreeze = statuses.includes("FREEZE") || statuses.includes("FROZEN");
+        const hasStun = statuses.includes("STUN");
+        const hasSleep = statuses.includes("SLEEP");
+        const hasWet = statuses.includes("WET");
+        const hasBurn = statuses.includes("BURN");
+        const hasParalyze = statuses.includes("PARALYZE") || statuses.includes("PARALYZED");
+        const hasPoison = statuses.includes("POISON");
+
+        if (ud.iceCage) {
+          ud.iceCage.visible = hasFreeze;
+          if (hasFreeze && Math.random() < 0.22) {
+            this.pPuff.emit({
+              x: f.x + (Math.random() - 0.5) * 1.0, y: wz + 0.7 + Math.random() * 0.8, z: f.y + (Math.random() - 0.5) * 1.0,
+              vx: (Math.random() - 0.5) * 0.5, vy: 0.6, vz: (Math.random() - 0.5) * 0.5,
+              drag: 2.0, rise: 0.4, life: 0.45, s0: 0.45, s1: 0.1, color: 0xE0F2FE, pop: 0.04,
+            });
+          }
+        }
+        if (ud.stunRing) {
+          ud.stunRing.visible = hasStun;
+          if (hasStun) {
+            ud.stunRing.rotation.y = st.tick * 0.28;
+            ud.stunRing.position.y = 2.45 + Math.sin(st.tick * 0.35) * 0.08;
+          }
+        }
+        if (ud.sleepZ) {
+          ud.sleepZ.visible = hasSleep;
+          if (hasSleep) {
+            const bob = Math.sin(st.tick * 0.16);
+            ud.sleepZ.position.set(0.45 + bob * 0.08, 2.35 + bob * 0.16, 0);
+            ud.sleepZ.rotation.y = Math.sin(st.tick * 0.1) * 0.4;
+          }
+        }
+        if (ud.wetRing) {
+          ud.wetRing.visible = hasWet;
+          if (hasWet) {
+            const wp = 1.0 + Math.sin(st.tick * 0.24) * 0.06;
+            ud.wetRing.scale.setScalar(wp);
+          }
+        }
+        if (ud.poisonRing) {
+          ud.poisonRing.visible = hasPoison;
+          if (hasPoison) {
+            const pp = 1.0 + Math.sin(st.tick * 0.3) * 0.08;
+            ud.poisonRing.scale.setScalar(pp);
+          }
+        }
+
+        // 麻痺高頻抽搐 + 迷你電弧 + 黃電花
+        if (hasParalyze) {
+          ud.bodyTilt.position.x = (Math.random() - 0.5) * 0.14;
+          ud.bodyTilt.position.z = (Math.random() - 0.5) * 0.14;
+          if (Math.random() < 0.36) {
+            this.emitSparks(f.x, f.y, wz + 1.0, 3, 0xFACC15, 7);
+          }
+          if (Math.random() < 0.10) {
+            const a = Math.random() * Math.PI * 2;
+            this.spawnLightning3D(f.x + Math.cos(a) * 0.65, f.y + Math.sin(a) * 0.65, wz + 0.3, f.x - Math.cos(a) * 0.65, f.y - Math.sin(a) * 0.65);
+          }
+        } else {
+          ud.bodyTilt.position.x = 0;
+          ud.bodyTilt.position.z = 0;
+        }
+
+        if (hasBurn) {
+          if (Math.random() < 0.40) {
+            this.pFire.emit({
+              x: f.x + (Math.random() - 0.5) * 0.75, y: wz + 0.85, z: f.y + (Math.random() - 0.5) * 0.75,
+              vx: (Math.random() - 0.5) * 1.1, vy: 2.4, vz: (Math.random() - 0.5) * 1.1,
+              drag: 2.0, rise: 0.9, life: 0.36, s0: 0.62, s1: 0.16, pop: 0.03,
+            });
+          }
+          if (Math.random() < 0.20) {
+            this.pSpark.emit({
+              x: f.x + (Math.random() - 0.5) * 0.7, y: wz + 1.2, z: f.y + (Math.random() - 0.5) * 0.7,
+              vx: (Math.random() - 0.5) * 1.8, vy: 3.5, vz: (Math.random() - 0.5) * 1.8,
+              g: 3, drag: 1.5, life: 0.38, s0: 0.5, s1: 0.12, color: 0xFEF08A, pop: 0.02,
+            });
+          }
+        }
+        if (hasWet && Math.random() < 0.28) {
+          // 潮濕：周身滴落水藍體素水滴
+          this.pChip.emit({
+            x: f.x + (Math.random() - 0.5) * 0.8, y: wz + 1.1 + Math.random() * 0.5, z: f.y + (Math.random() - 0.5) * 0.8,
+            vx: (Math.random() - 0.5) * 0.8, vy: 0.4, vz: (Math.random() - 0.5) * 0.8,
+            g: 14, drag: 0.5, life: 0.45, s0: 0.55, s1: 0.25, color: 0x38BDF8,
+            sx: 3, sy: 3, sz: 3, floor: wz + 0.08, pop: 0.02,
           });
         }
-        if ((statuses.includes("PARALYZE") || statuses.includes("PARALYZED")) && Math.random() < 0.3) {
-          this.emitSparks(f.x, f.y, wz + 1.0, 2, 0xFACC15, 6);
-        }
-        if (statuses.includes("SLEEP") && Math.random() < 0.18) {
+        if (hasPoison && Math.random() < 0.32) {
+          // 中毒：毒綠＋暗紫雙色泡泡升騰
           this.pPuff.emit({
-            x: f.x + 0.3, y: wz + 1.9, z: f.y,
-            vx: 0.2, vy: 0.8, vz: 0, drag: 1.0, rise: 0.9, life: 0.65, s0: 0.4, s1: 0.75, color: 0xC084FC, pop: 0.08,
+            x: f.x + (Math.random() - 0.5) * 0.8, y: wz + 0.85, z: f.y + (Math.random() - 0.5) * 0.8,
+            vx: (Math.random() - 0.5) * 0.6, vy: 1.5, vz: (Math.random() - 0.5) * 0.6,
+            drag: 1.5, rise: 0.8, life: 0.58, s0: 0.48, s1: 0.82,
+            color: Math.random() < 0.5 ? 0x84CC16 : 0xA855F7, pop: 0.06,
+          });
+        }
+        if (hasSleep && Math.random() < 0.20) {
+          this.pPuff.emit({
+            x: f.x + 0.3, y: wz + 2.0, z: f.y,
+            vx: 0.2, vy: 0.85, vz: 0, drag: 1.0, rise: 0.9, life: 0.68, s0: 0.42, s1: 0.78, color: 0xC084FC, pop: 0.08,
           });
         }
       });
@@ -2822,6 +3584,7 @@
     buildTreeModel,
     buildCrateOrRockModel,
     buildDeviceModel,
+    buildTerrainPatchModel,
     buildVendingMachineModel,
     buildAirdropModel,
     buildLootDropModel,

@@ -170,6 +170,78 @@ if (shot === "scene") {
   art.camera.position.set(0, 5.2, 13.4);
   art.camera.lookAt(0, 1.15, 0);
   art.updateSunFollow(0, 0);
+} else if (shot === "elements") {
+  banner.innerHTML = '元素地形、反應與 7 種異常狀態展示（實心體素特效）<small>後排：草叢 / 水窪 / 火海 / 冰面 / 蒸汽 / 毒雲 ＋ 反應爆發｜前排：凍結 / 暈眩 / 睡眠 / 潮濕 / 灼燒 / 麻痺 / 中毒</small>';
+  addFloor(36, 22, "CITY", 0, 0);
+
+  // 後排：6 種動態元素地形
+  const terrains = [
+    ["GRASS", "草叢 GRASS", -10.5],
+    ["WATER", "水窪 WATER", -6.3],
+    ["FIRE", "火海 FIRE", -2.1],
+    ["ICE", "冰面 ICE", 2.1],
+    ["STEAM", "高熱蒸汽 STEAM", 6.3],
+    ["POISON_CLOUD", "毒雲 POISON", 10.5],
+  ];
+  terrains.forEach(([kind, name, x]) => {
+    const rad = kind === "FIRE" ? 2.6 : 2.1;
+    const m = B.buildTerrainPatchModel(kind, rad);
+    m.position.set(x, 0.0, -4.5);
+    art.scene.add(m);
+    addLabel(name, x, kind === "STEAM" ? 2.6 : (kind === "FIRE" ? 2.4 : 1.5), -4.5);
+  });
+
+  // 觸發 3 種代表性元素反應特效（感電傳導、風助火勢、水火蒸發）
+  art.spawnElemReaction({ reaction: "ELECTRO_WATER", x: -6.3, y: -4.5, r: 2.2 }, 0.3);
+  art.spawnElemReaction({ reaction: "WIND_FIRE", x: -2.1, y: -4.5, r: 2.2 }, 0.3);
+  art.spawnElemReaction({ reaction: "FREEZE_WATER", x: 2.1, y: -4.5, r: 2.2 }, 0.3);
+
+  // 前排：7 種異常狀態角色展示
+  const statuses = [
+    ["FREEZE", "凍結 FREEZE", "water_dragon", 0],
+    ["STUN", "暈眩 STUN", "earth_dragon", 1],
+    ["SLEEP", "睡眠 SLEEP", "forest_cat", 2],
+    ["WET", "潮濕 WET", "silent_eagle", 3],
+    ["BURN", "灼燒 BURN", "fire_bird", 4],
+    ["PARALYZE", "麻痺 PARALYZE", "circuit", 5],
+    ["POISON", "中毒 POISON", "deadly_snake", 2],
+  ];
+  statuses.forEach(([stKey, name, pid, idx], i) => {
+    const x = -9.9 + i * 3.3;
+    const z = 2.6;
+    const f = {
+      id: `st_${i}`, form: "TRANSFORMED", power_id: pid, armors: [],
+      z_layer: 0, x, y: z, hp: 100, energy: 100,
+    };
+    const rig = B.buildFighterRig(f, idx);
+    rig.position.set(x, 0, z);
+    rig.rotation.y = Math.PI;
+    const ud = rig.userData;
+    if (stKey === "FREEZE") ud.iceCage.visible = true;
+    if (stKey === "STUN") ud.stunRing.visible = true;
+    if (stKey === "SLEEP") { ud.sleepZ.visible = true; ud.headPivot.rotation.x = 0.45; ud.bodyTilt.rotation.x = 0.25; }
+    if (stKey === "WET") {
+      ud.wetRing.visible = true;
+      for (let k = 0; k < 5; k++) art.pChip.emit({ x: x + (k - 2) * 0.22, y: 0.9 + (k % 2) * 0.4, z, vx: 0, vy: -1, vz: 0, g: 8, life: 0.5, s0: 0.65, s1: 0.3, color: 0x38BDF8, pop: 0.01 });
+    }
+    if (stKey === "BURN") {
+      for (let k = 0; k < 6; k++) art.pFire.emit({ x: x + (k - 2.5) * 0.2, y: 0.7 + (k % 3) * 0.35, z, vx: 0, vy: 1.5, vz: 0, drag: 1.5, life: 0.5, s0: 0.75, s1: 0.3, pop: 0.01 });
+    }
+    if (stKey === "PARALYZE") {
+      art.spawnLightning3D(x - 0.7, z - 0.3, 0.5, x + 0.7, z + 0.3);
+      art.emitSparks(x, z, 1.1, 8, 0xFACC15, 5);
+    }
+    if (stKey === "POISON") {
+      ud.poisonRing.visible = true;
+      for (let k = 0; k < 6; k++) art.pPuff.emit({ x: x + (k - 2.5) * 0.22, y: 0.8 + (k % 3) * 0.35, z, vx: 0, vy: 1.0, vz: 0, drag: 1.5, life: 0.6, s0: 0.6, s1: 0.85, color: k % 2 === 0 ? 0x84CC16 : 0xA855F7, pop: 0.01 });
+    }
+    art.scene.add(rig);
+    addLabel(name, x, 2.85, z);
+  });
+
+  art.camera.position.set(0, 8.8, 17.5);
+  art.camera.lookAt(0, 0.9, -0.8);
+  art.updateSunFollow(0, -1);
 } else {
   // powers: 100% 真實 5 大主題 Power 外觀差異對照
   banner.innerHTML = '5 大主題真實 Power 外觀差異（0.05m 精雕）<small>元素（火鳥/木龜） / PSY（讀心） / 機械（馬達） / 野獸（殺人兔） / T3（時間之力/絕對鐵御）</small>';

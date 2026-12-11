@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import secrets
 import threading
 import time
 import zlib
@@ -42,7 +43,7 @@ class SimulationController:
         self.paused = True
         self.speed_mult = 1.0
         self.schedule_mode = "STANDARD"
-        self.seed = 42
+        self.seed = secrets.randbits(31)
         self.match_id = 1
         self.draft_fighter_id = "f_1"
         self.replay_frames: list[bytes] = []
@@ -59,10 +60,10 @@ class SimulationController:
             skip_draft_ids={self.draft_fighter_id} if enter_draft else None,
         )
 
-    def reset(self, schedule_mode: str = "COMPACT", seed: int | None = None, enter_draft: bool = True) -> None:
+    def reset(self, schedule_mode: str = "STANDARD", seed: int | None = None, enter_draft: bool = True) -> None:
         with self.lock:
-            self.schedule_mode = schedule_mode if schedule_mode in ("COMPACT", "STANDARD") else "COMPACT"
-            self.seed = seed if seed is not None else self.seed + 1
+            self.schedule_mode = schedule_mode if schedule_mode in ("COMPACT", "STANDARD") else "STANDARD"
+            self.seed = seed if seed is not None else secrets.randbits(31)
             self.match_id += 1
             self.draft_fighter_id = "f_1"
             self.sim = self._new_sim(enter_draft=enter_draft)
@@ -143,8 +144,14 @@ class ArenaHandler(SimpleHTTPRequestHandler):
 
         if route == "/api/state":
             with CTRL.lock:
-                human_id = next((f.id for f in CTRL.sim.fighters if f.is_human_controlled), None)
-                viewer_id = human_id if CTRL.phase == "RUNNING" else None
+                human_f = next((f for f in CTRL.sim.fighters if f.is_human_controlled), None)
+                human_id = human_f.id if human_f else None
+                # 若接管角色已被淘汰，自動關閉戰爭迷霧讓玩家能自由全場觀戰
+                viewer_id = (
+                    human_id
+                    if (CTRL.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
+                    else None
+                )
                 snap = CTRL.sim.get_render_snapshot(viewer_id=viewer_id)
                 snap["match_id"] = CTRL.match_id
                 snap["phase"] = CTRL.phase
@@ -193,10 +200,10 @@ class ArenaHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self) -> None:
         route = urlsplit(self.path).path
-        if route.startswith("/api/") or route in ("/", "/index.html"):
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        if route.startswith("/vendor/"):
+            self.send_header("Cache-Control", "public, max-age=86400")
         else:
-            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         super().end_headers()
 
     def do_POST(self) -> None:
