@@ -1059,21 +1059,27 @@ class GameSimulation:
             f.action_timestamps.append(self.tick)
         self._execute_action(f, act)
 
-    def _apply_status(self, f: Fighter, status: StatusType, duration: int) -> None:
+    def _apply_status(self, f: Fighter, status: StatusType, duration: int, attacker: Fighter | None = None) -> None:
         p_def = POWER_POOL[f.driver.equipped_power]
         # 完美獅子特殊形態免疫低階控場
         if p_def.id == "perfect_lion" and f.driver.special_form_active and status in (StatusType.POISON, StatusType.STUN):
             return
-        # 聖潔盔甲自動淨化（消耗 0.5 必殺槽）
-        if (
-            status in (StatusType.PARALYZE, StatusType.FREEZE, StatusType.SLEEP, StatusType.POISON, StatusType.STUN)
-            and "holy_armor" in f.driver.equipped_armors
-            and f.finisher_slots_energy >= 0.5
-        ):
-            f.finisher_slots_energy -= 0.5
-            self.add_event("CLEANSE", f"{f.name} 聖潔盔甲淨化了 {status.value}！", f.x, f.y, "#fef08a")
-            return
-        adj_dur = max(1, int(duration * p_def.status_dur_mult))
+        # 聖潔盔甲等自動淨化（讀取 ArmorDef.auto_cleanse_cost）
+        cleanse_costs = [
+            ARMOR_POOL[aid].auto_cleanse_cost
+            for aid in f.driver.equipped_armors
+            if aid in ARMOR_POOL and ARMOR_POOL[aid].auto_cleanse_cost > 0.0
+        ]
+        if cleanse_costs and status in (StatusType.PARALYZE, StatusType.FREEZE, StatusType.SLEEP, StatusType.POISON, StatusType.STUN):
+            cost = min(cleanse_costs)
+            if f.finisher_slots_energy >= cost:
+                f.finisher_slots_energy -= cost
+                self.add_event("CLEANSE", f"{f.name} 聖潔盔甲淨化了 {status.value}！", f.x, f.y, "#fef08a")
+                return
+        out_mult = 1.0
+        if attacker and status in (StatusType.POISON, StatusType.SLEEP):
+            out_mult = POWER_POOL[attacker.driver.equipped_power].inflict_status_dur_mult
+        adj_dur = max(1, int(duration * p_def.status_dur_mult * out_mult))
         f.statuses[status] = max(f.statuses.get(status, 0), adj_dur)
 
     def _process_statuses(self, f: Fighter) -> None:
@@ -1310,6 +1316,13 @@ class GameSimulation:
             f.bag_armors.append(old)
         else:
             f.driver.equipped_armors.append(item_id)
+        if f.driver.equipped_power == "chaos_qilin":
+            f.enchant_charges = max(f.enchant_charges, 1)
+            f.enchant_element = self.rng.choice(NON_NONE_ELEMENTS)
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.6,
+                "element": f.enchant_element.value, "color": "#c084fc", "label": "✨ 混沌切換附魔!", "ttl": 10, "max_ttl": 10,
+            })
         self.add_event("EQUIP", f"{f.name} 裝備武裝「{ARMOR_POOL[item_id].name}」至槽位 {slot + 1}", f.x, f.y, "#38bdf8")
 
     def _trigger_power_active(self, f: Fighter) -> None:
@@ -1542,8 +1555,11 @@ class GameSimulation:
             mode = AttackMode.BASIC
 
         enchant_mult = 1.6 if f.enchant_charges > 0 and mode == AttackMode.ARMOR else 1.0
+        enchant_elem = f.enchant_element if enchant_mult > 1.0 else Element.NONE
         if enchant_mult > 1.0:
             f.enchant_charges -= 1
+            if f.enchant_charges <= 0:
+                f.enchant_element = Element.NONE
 
         crit_mult = 1.45 if f.crit_next_hit else 1.0
         f.crit_next_hit = False
@@ -1575,13 +1591,13 @@ class GameSimulation:
                 f.attack_anim_ticks = 11
                 f.attack_anim_max = 11
                 f.attack_anim_style = "SLASH"
-                f.attack_anim_range = p_def.special_attack_range + p_def.melee_range_bonus
+                f.attack_anim_range = p_def.special_attack_range * p_def.melee_range_mult + p_def.melee_range_bonus
                 self._melee_hit(f, f.attack_anim_range, dmg, elem, push=2.5 * p_def.push_mult, style="SLASH")
         elif mode == AttackMode.ARMOR and weapon_id:
             w = ARMOR_POOL[weapon_id]
             f.attack_cd = max(4, int(w.attack_cooldown * cd_scale))
             dmg = w.attack_damage * (p_def.atk_mult + a_stats["atk_bonus"]) * power_mult * enchant_mult * crit_mult
-            elem = w.attack_element if w.attack_element != Element.NONE else extra_elem
+            elem = enchant_elem if enchant_elem != Element.NONE else (w.attack_element if w.attack_element != Element.NONE else extra_elem)
             anim_len = 15 if w.attack_style in ("SLAM", "WHIP", "CANNON") else max(10, min(14, w.attack_cooldown + 1))
             f.attack_anim_ticks = anim_len
             f.attack_anim_max = anim_len
@@ -1625,9 +1641,11 @@ class GameSimulation:
                     self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 8, "max_ttl": 8})
                     extra_rng = 1.6
                     f.attack_cd += 4
+                melee_rng = w.attack_range * p_def.melee_range_mult + p_def.melee_range_bonus + extra_rng
+                f.attack_anim_range = melee_rng
                 self._melee_hit(
                     f,
-                    w.attack_range + p_def.melee_range_bonus + extra_rng,
+                    melee_rng,
                     dmg,
                     elem,
                     push=w.push_force * p_def.push_mult,
@@ -1643,7 +1661,7 @@ class GameSimulation:
             f.attack_anim_ticks = 10
             f.attack_anim_max = 10
             f.attack_anim_style = "STAB"
-            f.attack_anim_range = 3.2 + p_def.melee_range_bonus
+            f.attack_anim_range = 3.2 * p_def.melee_range_mult + p_def.melee_range_bonus
             dmg = 7.5 * (p_def.atk_mult + a_stats["atk_bonus"]) * power_mult * crit_mult
             self._melee_hit(f, f.attack_anim_range, dmg, extra_elem, push=1.5 * p_def.push_mult, style="STAB")
 
@@ -1721,22 +1739,34 @@ class GameSimulation:
 
         if fin.is_enchant and self._primary_weapon_armor(f):
             f.enchant_charges += 1
-            if fin.id == "final_impact":
-                # 最終衝擊（附魔類）：蓄力附魔下次武器普攻，若當前無敵手貼臉則純蓄力，給出明顯武器強化光效
+            if fin.id in ("final_impact", "blazing_strike", "tidal_surf", "thunder_circle", "permafrost_spin"):
+                f.enchant_element = fin.element
+                if fin.dash_distance > 0.0:
+                    ox, oy = f.x, f.y
+                    self._displace_fighter(f, f.facing_x * fin.dash_distance, f.facing_y * fin.dash_distance, slide=True)
+                    self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 10, "max_ttl": 10})
+                elem_colors = {
+                    Element.FIRE: "#f97316",
+                    Element.WATER: "#38bdf8",
+                    Element.ELECTRIC: "#fde047",
+                    Element.ICE: "#67e8f9",
+                    Element.NONE: "#facc15",
+                }
+                col = elem_colors.get(fin.element, "#facc15")
                 self._emit_vfx({
                     "kind": "RING",
                     "x": f.x,
                     "y": f.y,
                     "z": int(f.z_layer),
                     "r": 3.2,
-                    "element": "NONE",
+                    "element": fin.element.value,
                     "finisher_id": fin.id,
-                    "color": "#facc15",
+                    "color": col,
                     "label": f"⚔ {fin.name}・武器附魔!",
                     "ttl": 14,
                     "max_ttl": 14,
                 })
-                self.add_event("FINISHER", f"{f.name} 施放「{fin.name}」強化下一次武器攻擊！", f.x, f.y, "#facc15")
+                self.add_event("FINISHER", f"{f.name} 施放「{fin.name}」強化下一次武器攻擊！", f.x, f.y, col)
                 return
 
         ox, oy = f.x, f.y
@@ -2273,13 +2303,14 @@ class GameSimulation:
                     self._emit_vfx({"kind": "LIGHTNING_ARC", "x": cur.x, "y": cur.y, "tx": nxt.x, "ty": nxt.y, "z": 0, "color": "#facc15", "ttl": 10, "max_ttl": 10})
                     queue.append(nxt)
 
-    def _add_sleep_progress(self, target: Fighter, amount: float) -> None:
+    def _add_sleep_progress(self, target: Fighter, amount: float, attacker: Fighter | None = None) -> None:
         if target.form != FormState.TRANSFORMED:
             return
-        target.sleep_progress += amount
+        mult = POWER_POOL[attacker.driver.equipped_power].inflict_status_dur_mult if attacker else 1.0
+        target.sleep_progress += amount * mult
         if target.sleep_progress >= 100.0:
             target.sleep_progress = 0.0
-            self._apply_status(target, StatusType.SLEEP, 65)
+            self._apply_status(target, StatusType.SLEEP, 65, attacker=attacker)
 
     def _apply_damage(
         self,
@@ -2386,24 +2417,33 @@ class GameSimulation:
         elif element == Element.ICE:
             self._apply_status(target, StatusType.FREEZE, 28)
 
+        # 電路被動：所有攻擊附帶微弱感電
+        if attacker and attacker.driver.equipped_power == "circuit":
+            if StatusType.WET in target.statuses:
+                self._apply_status(target, StatusType.PARALYZE, 26, attacker=attacker)
+                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.4, "ttl": 12, "max_ttl": 12})
+            else:
+                self._apply_status(target, StatusType.PARALYZE, 10, attacker=attacker)
+
         # 致命蛇特殊形態攻擊附毒與睡眠
         if attacker and attacker.driver.equipped_power == "deadly_snake" and attacker.driver.special_form_active:
-            self._apply_status(target, StatusType.POISON, 70)
-            self._add_sleep_progress(target, 18.0)
+            self._apply_status(target, StatusType.POISON, 70, attacker=attacker)
+            self._add_sleep_progress(target, 18.0, attacker=attacker)
 
-        # 碰撞推擠位移（安全碰撞檢測 + 撞牆暈眩判定）
-        if abs(push_force) > 0.1 and p_def.id != "absolute_iron" and target.super_armor_ticks == 0:
+        # 碰撞推擠位移（安全碰撞檢測 + 撞牆暈眩判定，鐵甲等具抗推力減免）
+        eff_push_force = push_force * max(0.0, 1.0 - p_def.knockback_resist)
+        if abs(eff_push_force) > 0.1 and p_def.id != "absolute_iron" and target.super_armor_ticks == 0:
             dx = target.x - src_x
             dy = target.y - src_y
             dist = math.hypot(dx, dy)
             if dist > 1e-4:
                 hit_wall = self._displace_fighter(
                     target,
-                    (dx / dist) * push_force,
-                    (dy / dist) * push_force,
+                    (dx / dist) * eff_push_force,
+                    (dy / dist) * eff_push_force,
                     slide=False,
                 )
-                if hit_wall and push_force >= 3.5:
+                if hit_wall and eff_push_force >= 3.5:
                     wall_dmg = 8.0 if (attacker and attacker.driver.equipped_power == "giant_strength") else 4.0
                     target.energy = max(0.0, target.energy - wall_dmg)
                     self._apply_status(target, StatusType.STUN, 20)
@@ -2420,6 +2460,7 @@ class GameSimulation:
         # 閃現被動：進入肉身重置瞬移冷卻
         if f.driver.equipped_power == "blink":
             f.dodge_cd = 0
+            f.power_active_cd = 0
         self._emit_vfx({"kind": "REVERT_BURST", "x": f.x, "y": f.y, "z": 0, "r": 2.6, "color": "#ef4444", "ttl": 10, "max_ttl": 10})
         self.add_event("REVERT", f"{f.name} 退回肉身（{reason}）", f.x, f.y, "#ef4444")
 
@@ -2490,8 +2531,10 @@ class GameSimulation:
                     continue
                 hit_r = p.radius + 0.9
                 if (f.x - p.x) ** 2 + (f.y - p.y) ** 2 <= hit_r * hit_r:
-                    if "reflect_cloak" in f.driver.equipped_armors and f.form == FormState.TRANSFORMED:
-                        hit_target = True  # 反射斗篷：飛行道具無效
+                    if f.form == FormState.TRANSFORMED and any(
+                        ARMOR_POOL[aid].projectile_immune for aid in f.driver.equipped_armors if aid in ARMOR_POOL
+                    ):
+                        hit_target = True  # 反射斗篷等飛行道具免疫
                         break
                     owner = self.fighter_by_id.get(p.owner_id)
                     self._apply_damage(f, p.damage, owner, p.element, push_force=p.push_force, src_x=p.x, src_y=p.y)

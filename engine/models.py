@@ -86,6 +86,9 @@ class PowerDef:
     status_dur_mult: float = 1.0
     pickup_radius_bonus: float = 0.0
     melee_range_bonus: float = 0.0
+    melee_range_mult: float = 1.0
+    inflict_status_dur_mult: float = 1.0
+    knockback_resist: float = 0.0
     stealth_in_grass: bool = False
     grants_z_mobility: bool = False
     special_form_drain_mult: float = 2.5
@@ -193,6 +196,7 @@ class Fighter:
 
     attack_mode: AttackMode = AttackMode.ARMOR
     enchant_charges: int = 0
+    enchant_element: Element = Element.NONE
     invuln_ticks: int = 0
     defend_ticks: int = 0
     stealth_ticks: int = 0

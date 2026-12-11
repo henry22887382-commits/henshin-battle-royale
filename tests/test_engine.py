@@ -392,6 +392,70 @@ class TestGameEngine(unittest.TestCase):
         self.assertIn(elite.ai_state, ("CHASE", "ATTACK"))
         self.assertLess(f2.energy, init_energy)
 
+    def test_power_armor_finisher_wiring(self) -> None:
+        sim = GameSimulation(num_fighters=2, schedule_mode="COMPACT", seed=123)
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        f1.x, f1.y = 50.0, 50.0
+        f2.x, f2.y = 55.2, 50.0
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+
+        # 1. 伸縮近戰範圍倍率
+        f1.driver.equipped_power = "stretch"
+        f1.attack_mode = AttackMode.BASIC
+        sim._perform_attack(f1)
+        self.assertGreaterEqual(f1.attack_anim_range, 5.5)  # 3.2 * 1.5 + 1.0 = 5.8
+
+        # 2. 鐵甲抗推力 + 電路普攻感電 + 致命蛇異常延長
+        f2.driver.equipped_power = "iron_shell"
+        x_before = f2.x
+        sim._apply_damage(f2, 5.0, f1, Element.NONE, push_force=4.0, src_x=f1.x, src_y=f1.y)
+        self.assertLess(f2.x - x_before, 2.5)  # 4.0 * (1 - 0.55) = 1.8
+
+        f1.driver.equipped_power = "circuit"
+        f2.statuses.clear()
+        sim._apply_damage(f2, 5.0, f1, Element.NONE, push_force=0.0, src_x=f1.x, src_y=f1.y)
+        self.assertIn(StatusType.PARALYZE, f2.statuses)
+
+        f1.driver.equipped_power = "deadly_snake"
+        f2.statuses.clear()
+        f2.driver.equipped_power = "fire_bird"
+        sim._apply_status(f2, StatusType.POISON, 40, attacker=f1)
+        self.assertGreater(f2.statuses[StatusType.POISON], 40)
+
+        # 3. 閃現退回肉身重置 dodge_cd 與 power_active_cd
+        f1.driver.equipped_power = "blink"
+        f1.dodge_cd = 20
+        f1.power_active_cd = 30
+        sim._force_revert_to_human(f1, "測試")
+        self.assertEqual(f1.dodge_cd, 0)
+        self.assertEqual(f1.power_active_cd, 0)
+
+        # 4. 混沌麒麟切換 Armor 觸發附魔 + 聖潔盔甲自動淨化 + 附魔必殺統一
+        f1.form = FormState.TRANSFORMED
+        f1.energy = 100.0
+        f1.driver.equipped_power = "chaos_qilin"
+        f1.bag_armors.append("stretch_spear")
+        f1.enchant_charges = 0
+        sim._complete_switch_equip(f1, {"kind": "ARMOR", "slot": 0, "item_id": "stretch_spear"})
+        self.assertGreaterEqual(f1.enchant_charges, 1)
+
+        f2.driver.equipped_armors = ["holy_armor"]
+        f2.finisher_slots_energy = 1.0
+        f2.statuses.clear()
+        sim._apply_status(f2, StatusType.PARALYZE, 30)
+        self.assertNotIn(StatusType.PARALYZE, f2.statuses)
+        self.assertAlmostEqual(f2.finisher_slots_energy, 0.5, places=3)
+
+        f1.driver.equipped_finishers = ["blazing_strike"]
+        f1.finisher_slots_energy = 2.0
+        f1.enchant_charges = 0
+        f2.x, f2.y = 51.0, 50.0
+        e2_before = f2.energy
+        sim._perform_finisher(f1, 0)
+        self.assertEqual(f1.enchant_charges, 1)
+        self.assertEqual(f1.enchant_element, Element.FIRE)
+        self.assertEqual(f2.energy, e2_before)  # 純武器附魔，不直接 AoE
+
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
         sim = GameSimulation(num_fighters=len(roster), schedule_mode="COMPACT", seed=99, bot_factories=roster)
