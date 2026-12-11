@@ -220,6 +220,9 @@ class Fighter:
     attack_anim_style: str = "SLASH"
     attack_anim_range: float = 2.5
     xray_boost_ticks: int = 0
+    pending_finisher_id: str | None = None
+    pending_finisher_ticks: int = 0
+    pending_finisher_slot: int = 0
     action_timestamps: list[int] = field(default_factory=list)
     apm_throttled_count: int = 0
     last_decision: str = ""
@@ -357,4 +360,6 @@ class BotAction:
     slot_index: int = 0
     item_id: str = ""
     interact_kind: str = ""  # "DRAW_ITEM", "SELL_EXTRA", "UPGRADE_POWER", "UPGRADE_DRIVER", "PICKUP"
+    target_x: float | None = None
+    target_y: float | None = None
     reason: str = ""

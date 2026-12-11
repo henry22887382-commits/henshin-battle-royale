@@ -403,6 +403,10 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     slot_idx = int(payload.get("slot_index", 0))
                 except (TypeError, ValueError):
                     slot_idx = 0
+                tx_raw = payload.get("target_x")
+                ty_raw = payload.get("target_y")
+                tx_val = _finite_float(tx_raw, float("nan")) if tx_raw is not None else float("nan")
+                ty_val = _finite_float(ty_raw, float("nan")) if ty_raw is not None else float("nan")
                 act = BotAction(
                     move_x=_finite_float(payload.get("move_x", 0.0), 0.0),
                     move_y=_finite_float(payload.get("move_y", 0.0), 0.0),
@@ -412,6 +416,8 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     slot_index=max(0, min(5, slot_idx)),
                     item_id=str(payload.get("item_id", ""))[:48],
                     interact_kind=str(payload.get("interact_kind", ""))[:32],
+                    target_x=tx_val if math.isfinite(tx_val) else None,
+                    target_y=ty_val if math.isfinite(ty_val) else None,
                 )
                 with CTRL.lock:
                     CTRL.sim.submit_human_action(str(fid), act)

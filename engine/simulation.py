@@ -881,6 +881,8 @@ class GameSimulation:
                 "switching": f.switching_ticks > 0,
                 "switching_ticks": f.switching_ticks,
                 "invuln_ticks": f.invuln_ticks,
+                "pending_finisher_id": f.pending_finisher_id,
+                "pending_finisher_ticks": f.pending_finisher_ticks,
                 "apm_remaining": apm_remaining,
                 "vision_radius": round(vis_r, 1),
                 "xray_radius": round(xray_r, 1),
@@ -989,6 +991,20 @@ class GameSimulation:
         elif f.form == FormState.HUMAN:
             regen = (20.0 / TICK_RATE) * p_def.human_regen_mult
             f.energy = min(f.max_energy, f.energy + regen)
+
+        if f.pending_finisher_ticks > 0:
+            if f.form != FormState.TRANSFORMED:
+                f.pending_finisher_id = None
+                f.pending_finisher_ticks = 0
+            else:
+                f.pending_finisher_ticks -= 1
+                if f.pending_finisher_id == "divine_judgment":
+                    f.xray_boost_ticks = max(f.xray_boost_ticks, 4)
+                elif f.pending_finisher_id in ("fantasy_drop", "true_final_fantasy_drop"):
+                    f.z_layer = ZLayer.AIR
+                    f.z_air_timer = max(f.z_air_timer, 4)
+                if f.pending_finisher_ticks == 0:
+                    self._execute_finisher_stage2(f, None)
 
         # 檢查所在宮格是否已掉落
         r, c = self.arena.cell_of(f.x, f.y)
@@ -1287,7 +1303,7 @@ class GameSimulation:
 
         elif atype == ActionType.FINISHER and f.finisher_cd == 0:
             f.stealth_ticks = 0
-            self._perform_finisher(f, act.slot_index)
+            self._perform_finisher(f, act.slot_index, act)
 
     def _complete_switch_equip(self, f: Fighter, payload: dict[str, Any]) -> None:
         kind = payload.get("kind", "ARMOR")
@@ -1665,7 +1681,120 @@ class GameSimulation:
             dmg = 7.5 * (p_def.atk_mult + a_stats["atk_bonus"]) * power_mult * crit_mult
             self._melee_hit(f, f.attack_anim_range, dmg, extra_elem, push=1.5 * p_def.push_mult, style="STAB")
 
-    def _perform_finisher(self, f: Fighter, slot_idx: int) -> None:
+    def _resolve_aim_point(
+        self,
+        f: Fighter,
+        act: BotAction | None,
+        default_dist: float,
+        max_dist: float,
+        auto_lock_cone: bool = False,
+    ) -> tuple[float, float]:
+        if act is not None and act.target_x is not None and act.target_y is not None:
+            dx = act.target_x - f.x
+            dy = act.target_y - f.y
+            d = math.hypot(dx, dy)
+            if d > 1e-4:
+                clamped = min(max_dist, d)
+                tx = f.x + (dx / d) * clamped
+                ty = f.y + (dy / d) * clamped
+                return max(2.0, min(MAP_SIZE - 2.0, tx)), max(2.0, min(MAP_SIZE - 2.0, ty))
+        if auto_lock_cone:
+            best = None
+            best_score = 1e9
+            for other in self.fighters:
+                if other.id == f.id or other.form == FormState.ELIMINATED:
+                    continue
+                dx = other.x - f.x
+                dy = other.y - f.y
+                d = math.hypot(dx, dy)
+                if d <= max_dist and d > 1e-4:
+                    dot = (dx / d) * f.facing_x + (dy / d) * f.facing_y
+                    if dot >= 0.45 or (f.xray_boost_ticks > 0 and dot >= -0.2):
+                        score = d * (1.2 - dot * 0.5)
+                        if score < best_score:
+                            best_score = score
+                            best = other
+            if best is not None:
+                return max(2.0, min(MAP_SIZE - 2.0, best.x)), max(2.0, min(MAP_SIZE - 2.0, best.y))
+        tx = f.x + f.facing_x * default_dist
+        ty = f.y + f.facing_y * default_dist
+        return max(2.0, min(MAP_SIZE - 2.0, tx)), max(2.0, min(MAP_SIZE - 2.0, ty))
+
+    def _execute_finisher_stage2(self, f: Fighter, act: BotAction | None) -> None:
+        fid = f.pending_finisher_id
+        f.pending_finisher_id = None
+        f.pending_finisher_ticks = 0
+        fin = FINISHER_POOL.get(fid or "")
+        if not fin:
+            return
+        p_mult = self._effective_power_mult(f)
+        f.finisher_cd = max(20, int(fin.cooldown * self._cooldown_scale(f)))
+
+        if fin.id == "divine_judgment":
+            tx, ty = self._resolve_aim_point(f, act, 26.0, 65.0, auto_lock_cone=True)
+            self.pending_strikes.append({
+                "owner_id": f.id,
+                "x": tx,
+                "y": ty,
+                "r": fin.range_radius,
+                "damage": fin.damage * p_mult,
+                "element": fin.element,
+                "push": fin.push_force,
+                "ignores_defense": fin.ignores_defense,
+                "destruct": fin.destruct_obstacles,
+                "delay": 10,
+                "label": fin.name,
+            })
+            self._emit_vfx({
+                "kind": "WARNING_RING",
+                "x": tx,
+                "y": ty,
+                "z": 0,
+                "r": fin.range_radius,
+                "color": "#facc15",
+                "ttl": 10,
+                "max_ttl": 10,
+            })
+            self.add_event("FINISHER", f"{f.name} 二段鎖定降下「{fin.name}」天罰落雷！", tx, ty, "#facc15")
+            return
+
+        if fin.id in ("fantasy_drop", "true_final_fantasy_drop"):
+            tx, ty = self._resolve_aim_point(f, act, fin.dash_distance, fin.dash_distance, auto_lock_cone=True)
+            ox, oy = f.x, f.y
+            self._displace_fighter(f, tx - f.x, ty - f.y, ignore_low=True, slide=True)
+            self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 8, "max_ttl": 8})
+            col = "#f97316" if fin.id == "true_final_fantasy_drop" else "#facc15"
+            self.pending_strikes.append({
+                "kind": "DROP_SLAM",
+                "owner_id": f.id,
+                "x": tx,
+                "y": ty,
+                "r": fin.range_radius,
+                "damage": fin.damage * p_mult,
+                "element": Element.FIRE if fin.id == "true_final_fantasy_drop" else Element.WIND,
+                "push": fin.push_force,
+                "ignores_defense": fin.ignores_defense,
+                "destruct": fin.destruct_obstacles,
+                "delay": 6,
+                "label": fin.name,
+            })
+            self._emit_vfx({
+                "kind": "WARNING_RING",
+                "x": tx,
+                "y": ty,
+                "z": 0,
+                "r": fin.range_radius,
+                "color": col,
+                "label": f"⬇ {fin.name}",
+                "ttl": 6,
+                "max_ttl": 6,
+            })
+            self.add_event("FINISHER", f"{f.name} 二段墜擊「{fin.name}」！", tx, ty, col)
+
+    def _perform_finisher(self, f: Fighter, slot_idx: int, act: BotAction | None = None) -> None:
+        if f.pending_finisher_id:
+            self._execute_finisher_stage2(f, act)
+            return
         # 嚴格檢查：必須對應到已裝備的必殺槽位才能施放（多槽擴充並裝備後才能使用 2/3 號必殺）
         if not f.driver.equipped_finishers or slot_idx < 0 or slot_idx >= len(f.driver.equipped_finishers):
             return
@@ -1675,6 +1804,38 @@ class GameSimulation:
             return
 
         f.finisher_slots_energy -= fin.slot_cost
+
+        # 兩段式必殺一段：聖裁（先開 5× 透視 3.5 秒供瞄準）、幻想墜擊（先躍入高空走位）
+        if fin.id == "divine_judgment":
+            f.pending_finisher_id = fin.id
+            f.pending_finisher_slot = slot_idx
+            f.pending_finisher_ticks = 70
+            f.xray_boost_ticks = 70
+            f.finisher_cd = 4
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 5.5,
+                "element": "ELECTRIC", "color": "#facc15", "label": "👁 聖裁一段・5×透視瞄準中!", "ttl": 16, "max_ttl": 16,
+            })
+            self.add_event("FINISHER", f"{f.name} 開啟「{fin.name}」5× 透視瞄準（再按施放落雷）！", f.x, f.y, "#facc15")
+            return
+
+        if fin.id in ("fantasy_drop", "true_final_fantasy_drop"):
+            if fin.is_enchant and self._primary_weapon_armor(f):
+                f.enchant_charges += 1
+            f.pending_finisher_id = fin.id
+            f.pending_finisher_slot = slot_idx
+            f.pending_finisher_ticks = 45
+            f.z_layer = ZLayer.AIR
+            f.z_air_timer = 45
+            f.finisher_cd = 4
+            col = "#f97316" if fin.id == "true_final_fantasy_drop" else "#facc15"
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 4.2,
+                "element": "WIND", "color": col, "label": f"⬆ {fin.name}一段・躍空選點!", "ttl": 14, "max_ttl": 14,
+            })
+            self.add_event("FINISHER", f"{f.name} 躍入高空準備「{fin.name}」（再按墜地重砸）！", f.x, f.y, col)
+            return
+
         f.finisher_cd = max(20, int(fin.cooldown * self._cooldown_scale(f)))
         p_mult = self._effective_power_mult(f)
 
@@ -1696,10 +1857,10 @@ class GameSimulation:
             self.add_event("TIME_FREEZE", f"{f.name} 施放「{fin.name}」時間暫停 12.3 秒！", f.x, f.y, "#a855f7")
             return
 
-        # 規則奇襲：暗殺心法（嚴格檢查位於目標視線外才觸發瞬移背刺）
+        # 規則奇襲：暗殺心法（嚴格檢查位於目標視線外才觸發瞬移背刺，索敵半徑對齊基礎視野）
         if fin.id == "assassin_art":
             target = None
-            best_d = 18.0
+            best_d = fin.range_radius
             for other in self.fighters:
                 if other.id != f.id and other.form != FormState.ELIMINATED:
                     d = math.hypot(other.x - f.x, other.y - f.y)
@@ -1785,9 +1946,9 @@ class GameSimulation:
             if not fin.jumps_z:
                 self._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 10, "max_ttl": 10})
 
-        # 氣功拳：無前搖大型高推擠彈道
+        # 氣功拳：無前搖大型高推擠長射程氣功彈道
         if fin.id == "ki_fist":
-            self._spawn_projectile(f, fin.damage * p_mult, fin.element, True, push=fin.push_force, radius=1.5, style="KI_BLAST")
+            self._spawn_projectile(f, fin.damage * p_mult, fin.element, True, push=fin.push_force, radius=1.5, speed=2.2, max_range=fin.range_radius, style="KI_BLAST")
             self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 2.4, "element": "WIND", "color": "#38bdf8", "label": fin.name, "ttl": 10, "max_ttl": 10})
             self.add_event("FINISHER", f"{f.name} 施放「{fin.name}」！", f.x, f.y, "#38bdf8")
             return
@@ -1944,8 +2105,9 @@ class GameSimulation:
             self.add_event("FINISHER", f"{f.name} 發動「{fin.name}」高速四連亂舞！", f.x, f.y, "#f43f5e")
             return
 
-        # 惡毒投擲：拋物線投擲毒炸彈，10 Tick 落地後爆開毒霧
+        # 惡毒投擲：拋物線投擲毒炸彈（射程 14.0m），10 Tick 落地後爆開毒霧
         if fin.id == "venom_throw":
+            tx, ty = self._resolve_aim_point(f, act, 14.0, 14.0)
             self._emit_vfx({
                 "kind": "LOB_BOMB",
                 "x": f.x,
@@ -2457,6 +2619,8 @@ class GameSimulation:
         f.energy = 0.0
         f.z_layer = ZLayer.GROUND
         f.driver.special_form_active = False
+        f.pending_finisher_id = None
+        f.pending_finisher_ticks = 0
         # 閃現被動：進入肉身重置瞬移冷卻
         if f.driver.equipped_power == "blink":
             f.dodge_cd = 0
@@ -3235,6 +3399,8 @@ class GameSimulation:
                 "attack_anim_max": f.attack_anim_max,
                 "attack_anim_style": f.attack_anim_style,
                 "attack_mode": f.attack_mode.value,
+                "pending_finisher_id": f.pending_finisher_id,
+                "pending_finisher_ticks": f.pending_finisher_ticks,
                 "move_speed": round(self._compute_move_speed(f) * TICK_RATE, 1),
                 "finisher_slots_energy": round(f.finisher_slots_energy, 2),
                 "coins": f.coins,

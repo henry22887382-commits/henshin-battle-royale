@@ -295,13 +295,14 @@ class TestGameEngine(unittest.TestCase):
         # Bot 開局應已完成海克斯選卡
         self.assertIn(f1.driver.equipped_power, sim.draft_options.get(f1.id, [f1.driver.equipped_power]))
 
-        # 聖裁應建立延遲落雷預警並賦予 5x 透視倒數
+        # 聖裁兩段式：一段賦予 5x 透視倒數，二段建立延遲落雷預警
         f1.driver.equipped_finishers = ["divine_judgment"]
         f1.finisher_slots_energy = 2.0
         sim._perform_finisher(f1, 0)
-        self.assertEqual(f1.xray_boost_ticks, 60)
-        self.assertEqual(len(sim.pending_strikes), 1)
+        self.assertEqual(f1.xray_boost_ticks, 70)
         self.assertGreaterEqual(sim._has_xray(f1), sim._vision_radius(f1) * 5.0 - 1e-6)
+        sim._perform_finisher(f1, 0)
+        self.assertEqual(len(sim.pending_strikes), 1)
         # 背後視野應小於身前視野
         self.assertLess(sim._directional_vision(f1, -f1.facing_x, -f1.facing_y, 26.0), 20.0)
 
@@ -455,6 +456,50 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(f1.enchant_charges, 1)
         self.assertEqual(f1.enchant_element, Element.FIRE)
         self.assertEqual(f2.energy, e2_before)  # 純武器附魔，不直接 AoE
+
+    def test_two_stage_finishers_and_recalibrated_ranges(self) -> None:
+        sim = GameSimulation(num_fighters=2, schedule_mode="COMPACT", seed=202)
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        f1.x, f1.y = 20.0, 20.0
+        f2.x, f2.y = 65.0, 20.0  # 45m away (within 65m divine_judgment X-ray snipe range)
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+        f1.finisher_slots_energy = 2.0
+
+        # 1. 聖裁兩段式：一段開 5× 透視，二段依瞄準點降下天罰落雷
+        f1.driver.equipped_finishers = ["divine_judgment"]
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER))
+        self.assertEqual(f1.pending_finisher_id, "divine_judgment")
+        self.assertGreater(f1.xray_boost_ticks, 0)
+        self.assertEqual(len(sim.pending_strikes), 0)
+
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER, target_x=65.0, target_y=20.0))
+        self.assertIsNone(f1.pending_finisher_id)
+        self.assertEqual(len(sim.pending_strikes), 1)
+        self.assertAlmostEqual(sim.pending_strikes[0]["x"], 65.0, places=1)
+        self.assertAlmostEqual(sim.pending_strikes[0]["r"], 8.5, places=1)
+
+        # 2. 幻想墜擊兩段式：一段躍空，二段位移重砸
+        sim.pending_strikes.clear()
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+        f1.z_layer = ZLayer.GROUND
+        f1.driver.equipped_finishers = ["fantasy_drop"]
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER))
+        self.assertEqual(f1.pending_finisher_id, "fantasy_drop")
+        self.assertEqual(f1.z_layer, ZLayer.AIR)
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER, target_x=28.0, target_y=20.0))
+        self.assertIsNone(f1.pending_finisher_id)
+        self.assertEqual(len(sim.pending_strikes), 1)
+        self.assertEqual(sim.pending_strikes[0]["kind"], "DROP_SLAM")
+
+        # 3. 氣功拳射程提升至 28m、必殺・拔刀傷害提升至 42 且無視防禦
+        sim.projectiles.clear()
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+        f1.driver.equipped_finishers = ["ki_fist"]
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER))
+        self.assertEqual(len(sim.projectiles), 1)
+        self.assertGreater(sim.projectiles[0].ttl_ticks, 10)  # 28 / 2.2 = 13 ticks
 
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
