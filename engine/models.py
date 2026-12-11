@@ -280,6 +280,7 @@ class TerrainPatch:
     y: float
     radius: float
     ttl_ticks: int = -1  # -1 = 永久
+    owner_id: str = ""
 
 
 @dataclass

@@ -1209,11 +1209,15 @@ class GameSimulation:
                 if ter.kind == "WATER":
                     self._apply_status(f, StatusType.WET, 60)
                 elif ter.kind == "FIRE":
-                    self._apply_status(f, StatusType.BURN, 50)
-                    self._apply_damage(f, 0.35, None, Element.FIRE)
+                    is_own = bool(ter.owner_id and ter.owner_id == f.id)
+                    if not is_own:
+                        self._apply_status(f, StatusType.BURN, 50)
+                    self._apply_damage(f, 0.35 * (0.30 if is_own else 1.0), None, Element.FIRE)
                 elif ter.kind == "POISON_CLOUD":
-                    self._apply_status(f, StatusType.POISON, 60)
-                    self._apply_damage(f, 0.25, None, Element.NONE)
+                    is_own = bool(ter.owner_id and ter.owner_id == f.id)
+                    if not is_own:
+                        self._apply_status(f, StatusType.POISON, 60)
+                    self._apply_damage(f, 0.25 * (0.30 if is_own else 1.0), None, Element.NONE)
 
     def _execute_action(self, f: Fighter, act: BotAction) -> None:
         atype = act.action
@@ -2363,7 +2367,7 @@ class GameSimulation:
         poison_build: float = 0.0,
     ) -> None:
         # 1. 元素與地形互動 + 可破壞掩體傷害
-        self._trigger_element_on_area(cx, cy, radius, element)
+        self._trigger_element_on_area(cx, cy, radius, element, owner_id=attacker.id if attacker else None)
         self._damage_obstacles_in_area(cx, cy, radius, dmg, destruct_mult=destruct_mult, force_destroy=force_destroy_obstacles)
 
         # 風元素增強推擠
@@ -2419,13 +2423,14 @@ class GameSimulation:
             if (m.x - cx) ** 2 + (m.y - cy) ** 2 <= mr2:
                 self._damage_monster(m, dmg, attacker, element, push_force=eff_push, src_x=cx, src_y=cy)
 
-    def _trigger_element_on_area(self, cx: float, cy: float, radius: float, element: Element) -> None:
+    def _trigger_element_on_area(self, cx: float, cy: float, radius: float, element: Element, owner_id: str | None = None) -> None:
         if element == Element.FIRE:
             for ter in list(self.arena.terrains):
                 if math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
                     if ter.kind == "GRASS":
                         ter.kind = "FIRE"
                         ter.ttl_ticks = 120
+                        ter.owner_id = owner_id or ""
                         self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "IGNITE", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 14, "max_ttl": 14})
                     elif ter.kind == "WATER":
                         self.arena.terrains.remove(ter)
@@ -2434,7 +2439,8 @@ class GameSimulation:
                         self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
                         for victim in self.fighters:
                             if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
-                                self._apply_damage(victim, 12.0, None, Element.FIRE, push_force=2.5, src_x=ter.x, src_y=ter.y)
+                                is_self = (owner_id is not None and victim.id == owner_id)
+                                self._apply_damage(victim, 12.0 * (0.30 if is_self else 1.0), None, Element.NONE if is_self else Element.FIRE, push_force=0.0 if is_self else 2.5, src_x=ter.x, src_y=ter.y)
                         self.add_event("EVAPORATE", "水火蒸發爆發！高熱蒸汽遮蔽視野", ter.x, ter.y, "#fde047")
             for dev in self.arena.devices:
                 if dev.kind == "CAR" and not dev.triggered and math.hypot(dev.x - cx, dev.y - cy) <= radius + dev.radius:
@@ -2442,21 +2448,23 @@ class GameSimulation:
                     dev.fuse_ticks = 12  # 短引信後爆炸
 
         elif element == Element.ELECTRIC:
-            # 導通水窪與電線，觸發範圍麻痺
+            # 導通水窪與電線，觸發範圍麻痺（觸發者自身免控）
             for ter in self.arena.terrains:
                 if ter.kind == "WATER" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
                     self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_WATER", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 16, "max_ttl": 16})
                     for f in self.fighters:
                         if f.form == FormState.TRANSFORMED and f.z_layer == ZLayer.GROUND:
+                            if owner_id is not None and f.id == owner_id:
+                                continue
                             if math.hypot(f.x - ter.x, f.y - ter.y) <= ter.radius:
                                 self._apply_status(f, StatusType.PARALYZE, 35)
                                 self._emit_vfx({"kind": "LIGHTNING_ARC", "x": ter.x, "y": ter.y, "tx": f.x, "ty": f.y, "z": 0, "color": "#facc15", "ttl": 10, "max_ttl": 10})
             for dev in self.arena.devices:
                 if dev.kind == "WIRE" and math.hypot(dev.x - cx, dev.y - cy) <= radius + dev.radius:
-                    self._conduct_wire(dev)
+                    self._conduct_wire(dev, owner_id=owner_id)
 
         elif element == Element.WATER:
-            # 水遇火滅火並蒸發：生成遮蔽視野的蒸汽煙霧並造成爆發傷害
+            # 水遇火滅火並蒸發：生成遮蔽視野的蒸汽煙霧並造成爆發傷害（觸發者低自傷且免擊退）
             for ter in list(self.arena.terrains):
                 if ter.kind == "FIRE" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
                     self.arena.terrains.remove(ter)
@@ -2465,7 +2473,8 @@ class GameSimulation:
                     self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
                     for victim in self.fighters:
                         if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
-                            self._apply_damage(victim, 12.0, None, Element.FIRE, push_force=2.5, src_x=ter.x, src_y=ter.y)
+                            is_self = (owner_id is not None and victim.id == owner_id)
+                            self._apply_damage(victim, 12.0 * (0.30 if is_self else 1.0), None, Element.NONE if is_self else Element.FIRE, push_force=0.0 if is_self else 2.5, src_x=ter.x, src_y=ter.y)
                     self.add_event("EVAPORATE", "水熄火海觸發蒸發！蒸汽遮蔽視野", ter.x, ter.y, "#fde047")
             self._add_dynamic_terrain("WATER", cx, cy, 3.0, ttl_ticks=140)
 
@@ -2503,7 +2512,7 @@ class GameSimulation:
                     self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "HYDRANT_BURST", "x": dev.x, "y": dev.y, "z": 0, "r": 4.8, "ttl": 18, "max_ttl": 18})
                     self.add_event("HYDRANT", "消防栓破裂噴出大量水窪！", dev.x, dev.y, "#38bdf8")
 
-    def _conduct_wire(self, start_wire: Device) -> None:
+    def _conduct_wire(self, start_wire: Device, owner_id: str | None = None) -> None:
         visited = {start_wire.id}
         queue = deque([start_wire])
         dev_map = {d.id: d for d in self.arena.devices}
@@ -2511,6 +2520,8 @@ class GameSimulation:
             cur = queue.popleft()
             for f in self.fighters:
                 if f.form == FormState.TRANSFORMED and f.z_layer == ZLayer.GROUND:
+                    if owner_id is not None and f.id == owner_id:
+                        continue
                     if math.hypot(f.x - cur.x, f.y - cur.y) <= cur.radius + 1.5:
                         self._apply_status(f, StatusType.PARALYZE, 40)
             for nid in cur.linked_ids:
@@ -2625,7 +2636,7 @@ class GameSimulation:
 
         # 元素附帶異常與地形反應（限由角色/怪物發動的攻擊，避免蒸發環境傷害遞迴）
         if attacker is not None and element != Element.NONE:
-            self._trigger_element_on_area(target.x, target.y, 2.0, element)
+            self._trigger_element_on_area(target.x, target.y, 2.0, element, owner_id=attacker.id)
         if element == Element.FIRE:
             self._apply_status(target, StatusType.BURN, 60)
         elif element == Element.WATER:
@@ -2638,7 +2649,7 @@ class GameSimulation:
 
         # 電路被動：所有攻擊附帶微弱感電（並導通目標腳下水窪/電線）
         if attacker and attacker.driver.equipped_power == "circuit":
-            self._trigger_element_on_area(target.x, target.y, 2.0, Element.ELECTRIC)
+            self._trigger_element_on_area(target.x, target.y, 2.0, Element.ELECTRIC, owner_id=attacker.id)
             if StatusType.WET in target.statuses:
                 self._apply_status(target, StatusType.PARALYZE, 26, attacker=attacker)
                 self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.4, "ttl": 12, "max_ttl": 12})
@@ -2732,7 +2743,7 @@ class GameSimulation:
             p.ttl_ticks -= 1
             if p.ttl_ticks <= 0:
                 if p.element != Element.NONE:
-                    self._trigger_element_on_area(p.x, p.y, max(1.8, p.radius + 1.0), p.element)
+                    self._trigger_element_on_area(p.x, p.y, max(1.8, p.radius + 1.0), p.element, owner_id=p.owner_id)
                 continue
             p.x += p.vx
             p.y += p.vy
@@ -2741,7 +2752,7 @@ class GameSimulation:
 
             # 飛行道具沿途與地形／場地裝置元素互動（如噴火槍點燃草地、火球引爆汽車、冰彈凍水、電彈導通電線/水窪、擊破消防栓）
             if p.element != Element.NONE or p.z_layer == ZLayer.GROUND:
-                self._trigger_element_on_area(p.x, p.y, max(1.5, p.radius + 0.7), p.element)
+                self._trigger_element_on_area(p.x, p.y, max(1.5, p.radius + 0.7), p.element, owner_id=p.owner_id)
 
             # 掩體阻擋判定（若為可破壞掩體則扣血）
             hit_obs = False
@@ -2757,7 +2768,7 @@ class GameSimulation:
                         break
             if hit_obs:
                 if p.element != Element.NONE:
-                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element, owner_id=p.owner_id)
                 continue
 
             hit_target = False
@@ -2784,7 +2795,7 @@ class GameSimulation:
 
             if hit_target:
                 if p.element != Element.NONE:
-                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element, owner_id=p.owner_id)
                 continue
 
             for m in self.arena.monsters:
@@ -2797,7 +2808,7 @@ class GameSimulation:
 
             if hit_target:
                 if p.element != Element.NONE:
-                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element)
+                    self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element, owner_id=p.owner_id)
                 continue
 
             alive_projs.append(p)

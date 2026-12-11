@@ -581,6 +581,27 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(fire_mob.hp, fire_mob.max_hp)
         self.assertEqual(fire_mob.spawn_anim_ticks, 20)
 
+        # 10. 方案三：觸發者自身對自己引發的水火蒸發只吃 30% 低自傷且免擊退、對電水導通免自麻
+        f1.driver.equipped_power = "fire_bird"
+        f2.driver.equipped_power = "fire_bird"
+        f1.form = FormState.TRANSFORMED
+        f2.form = FormState.TRANSFORMED
+        f1.z_layer = ZLayer.GROUND
+        f2.z_layer = ZLayer.GROUND
+        f1.x, f1.y = 60.0, 60.0
+        f2.x, f2.y = 61.0, 60.0
+        f1.energy = 100.0
+        f2.energy = 100.0
+        f1.statuses.clear()
+        f2.statuses.clear()
+        sim.arena.terrains.append(TerrainPatch("t_water_self", "WATER", 60.5, 60.0, 3.0))
+        sim._trigger_element_on_area(60.5, 60.0, 2.5, Element.ELECTRIC, owner_id=f1.id)
+        self.assertNotIn(StatusType.PARALYZE, f1.statuses)
+        self.assertIn(StatusType.PARALYZE, f2.statuses)
+        sim._trigger_element_on_area(60.5, 60.0, 2.5, Element.FIRE, owner_id=f1.id)
+        self.assertGreater(f1.energy, 95.0)  # 30% 低自傷 (3.6)
+        self.assertLess(f2.energy, 90.0)     # 敵方吃滿 12.0 蒸發傷
+
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()
         sim = GameSimulation(num_fighters=len(roster), schedule_mode="COMPACT", seed=99, bot_factories=roster)
