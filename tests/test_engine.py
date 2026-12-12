@@ -10,6 +10,7 @@ from engine.models import (
     BotAction,
     Element,
     FormState,
+    Monster,
     Obstacle,
     StatusType,
     TerrainPatch,
@@ -166,6 +167,8 @@ class TestGameEngine(unittest.TestCase):
         f1.driver.equipped_finishers = ["god_time_count"]
         f1.finisher_slots_energy = 2.0
         sim._execute_action(f1, BotAction(action=ActionType.FINISHER, slot_index=0))
+        self.assertEqual(f1.pending_finisher_id, "god_time_count")
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
         self.assertEqual(sim.time_freeze_owner, f1.id)
         self.assertEqual(sim.time_freeze_ticks, 246)
 
@@ -300,23 +303,27 @@ class TestGameEngine(unittest.TestCase):
         f1.finisher_slots_energy = 2.0
         sim._perform_finisher(f1, 0)
         self.assertEqual(f1.xray_boost_ticks, 70)
-        self.assertGreaterEqual(sim._has_xray(f1), sim._vision_radius(f1) * 5.0 - 1e-6)
+        self.assertGreaterEqual(sim._vision_radius(f1), 120.0)
+        self.assertGreaterEqual(sim._has_xray(f1), sim._vision_radius(f1) - 1e-6)
         sim._perform_finisher(f1, 0)
         self.assertEqual(len(sim.pending_strikes), 1)
         # 背後視野應小於身前視野
         self.assertLess(sim._directional_vision(f1, -f1.facing_x, -f1.facing_y, 26.0), 20.0)
 
-        # 暗殺心法：敵人背對我方（視線外）時觸發瞬移背刺
+        # 暗殺心法：敵人背對我方（視線外）時觸發瞬移背刺（兩段式：E 裝備 → 左鍵釋放）
         sim.arena.obstacles.clear()
         f1.x, f1.y = 250.0, 250.0
         f2.x, f2.y = 258.0, 250.0
         f2.facing_x, f2.facing_y = 1.0, 0.0  # f2 面向右，f1 在其身後
         f1.driver.equipped_finishers = ["assassin_art"]
         f1.finisher_slots_energy = 2.0
+        f1.finisher_cd = 0
         e_before = f2.energy
         sim._perform_finisher(f1, 0)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
         self.assertLess(f2.energy, e_before)
         self.assertLess(math.hypot(f1.x - f2.x, f1.y - f2.y), 4.0)
+        self.assertEqual(f1.dash_kind, "BLINK")
 
     def test_player_mode_render_snapshot_fog_of_war(self) -> None:
         from bots.sample_bots import SimpleTacticalBot
@@ -453,6 +460,7 @@ class TestGameEngine(unittest.TestCase):
         f2.x, f2.y = 51.0, 50.0
         e2_before = f2.energy
         sim._perform_finisher(f1, 0)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
         self.assertEqual(f1.enchant_charges, 1)
         self.assertEqual(f1.enchant_element, Element.FIRE)
         self.assertEqual(f2.energy, e2_before)  # 純武器附魔，不直接 AoE
@@ -492,17 +500,67 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(len(sim.pending_strikes), 1)
         self.assertEqual(sim.pending_strikes[0]["kind"], "DROP_SLAM")
 
-        # 3. 氣功拳射程提升至 28m、必殺・拔刀傷害提升至 42 且無視防禦
+        # 3. 氣功拳射程提升至 28m、必殺・拔刀（亂舞圈＋低血斬殺）、神聖之舞（指定圓圈多段亂舞）、流水衝浪（推動＋位移）
         sim.projectiles.clear()
         f1.finisher_cd = 0
         f1.finisher_slots_energy = 2.0
         f1.driver.equipped_finishers = ["ki_fist"]
         sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER))
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
         self.assertEqual(len(sim.projectiles), 1)
         self.assertGreater(sim.projectiles[0].ttl_ticks, 10)  # 28 / 2.2 = 13 ticks
 
+        # 必殺・拔刀：單段高速突進揮刀，打倒範圍內敵人（強制退回肉身，非多段亂舞）
+        sim.pending_strikes.clear()
+        f1.z_layer = ZLayer.GROUND
+        f1.z_air_timer = 0
+        f1.standing_elev = 0.0
+        f1.x, f1.y = 50.0, 50.0
+        f2.x, f2.y = 58.0, 50.0
+        f2.form = FormState.TRANSFORMED
+        f2.energy = 85.0
+        f2.invuln_ticks = 0
+        mob = Monster(id="test_mob_iaido", is_boss=False, x=59.0, y=50.0, hp=72.0, max_hp=72.0, atk=10.0, reward_coins=12, home_x=59.0, home_y=50.0)
+        boss = Monster(id="test_boss_iaido", is_boss=True, kind="BOSS", x=60.0, y=50.0, hp=360.0, max_hp=360.0, atk=22.0, reward_coins=180, home_x=60.0, home_y=50.0)
+        sim.arena.monsters.extend([mob, boss])
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+        f1.driver.equipped_finishers = ["iaido_finisher"]
+        sim._perform_finisher(f1, 0)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, target_x=58.0, target_y=50.0))
+        self.assertEqual(len(sim.pending_strikes), 0)
+        self.assertGreater(f1.x, 54.0)
+        self.assertEqual(f2.form, FormState.HUMAN)  # 命中即強制解除變身退回肉身
+        self.assertLessEqual(mob.hp, 0.0)  # 一般怪物直接斬殺
+        self.assertLess(boss.hp, 270.0)    # Boss 受到基礎傷 + 15% 最大生命額外傷害
+        self.assertGreater(boss.hp, 0.0)   # 滿血 Boss 不會被一刀秒殺
+
+        # 神聖之舞：指定圓圈多段亂舞
+        sim.pending_strikes.clear()
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+        f1.driver.equipped_finishers = ["sacred_dance"]
+        sim._perform_finisher(f1, 0)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, target_x=60.0, target_y=50.0))
+        self.assertEqual(len(sim.pending_strikes), 4)
+        self.assertAlmostEqual(sim.pending_strikes[0]["x"], 60.0, places=1)
+
+        # 流水衝浪：持武器時仍保留位移與推動效果
+        f1.x, f1.y = 50.0, 50.0
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+        f1.driver.equipped_armors = ["finisher_sword"]
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+        f1.driver.equipped_finishers = ["tidal_surf"]
+        sim._perform_finisher(f1, 0)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, target_x=56.0, target_y=50.0))
+        self.assertGreater(f1.x, 53.0)
+        self.assertEqual(f1.dash_kind, "DASH")
+
         # 4. 元素盔甲不應把普攻改成發波，而是直接為普攻與武器附帶對應元素
         sim.projectiles.clear()
+        f2.form = FormState.TRANSFORMED
+        f2.energy = 100.0
         f1.z_layer = ZLayer.GROUND
         f1.x, f1.y = 50.0, 50.0
         f2.x, f2.y = 52.5, 50.0
@@ -563,7 +621,6 @@ class TestGameEngine(unittest.TestCase):
         self.assertAlmostEqual(f1.x, bld.x, places=1)
 
         # 9. 怪物吃元素異常、具備多樣生態與元素掉落、受擊防風箏與重生動畫
-        from engine.models import Monster
         fire_mob = Monster(id="test_fire_mob", is_boss=False, kind="ELEMENTAL", element=Element.FIRE, x=50.0, y=50.0, hp=60.0, max_hp=60.0, atk=10.0, reward_coins=20, home_x=50.0, home_y=50.0)
         sim.arena.monsters.append(fire_mob)
         sim._damage_monster(fire_mob, 10.0, f1, Element.ICE, push_force=2.0, src_x=48.0, src_y=50.0)
@@ -601,6 +658,70 @@ class TestGameEngine(unittest.TestCase):
         sim._trigger_element_on_area(60.5, 60.0, 2.5, Element.FIRE, owner_id=f1.id)
         self.assertGreater(f1.energy, 95.0)  # 30% 低自傷 (3.6)
         self.assertLess(f2.energy, 90.0)     # 敵方吃滿 12.0 蒸發傷
+
+        # 11. 伸縮槍 / 靈動鞭 / 必殺鐮刀應走近戰判定而非發波（靈動鞭可把空中敵人拉下）
+        sim.projectiles.clear()
+        f1.driver.equipped_armors = ["agile_whip"]
+        f1.attack_mode = AttackMode.ARMOR
+        f1.x, f1.y = 50.0, 50.0
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+        f2.x, f2.y = 55.0, 50.0
+        f2.z_layer = ZLayer.AIR
+        f2.z_air_timer = 20
+        sim._perform_attack(f1)
+        self.assertEqual(len(sim.projectiles), 0)
+        self.assertEqual(f2.z_layer, ZLayer.GROUND)
+
+    def test_lullaby_sleeps_monster_and_ice_freeze_buildup_prevents_infinite_freeze(self) -> None:
+        from engine.models import Monster
+        sim = GameSimulation(num_fighters=2, seed=61)
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        for f in (f1, f2):
+            f.form = FormState.TRANSFORMED
+            f.energy = 100.0
+            f.driver.equipped_power = "fire_bird"
+            f.driver.equipped_armors = []
+            f.statuses.clear()
+        f1.x, f1.y = 80.0, 80.0
+        f2.x, f2.y = 200.0, 200.0
+        f1.driver.equipped_finishers = ["requiem_lullaby"]
+        f1.finisher_cd = 0
+        f1.finisher_slots_energy = 2.0
+
+        mob = Monster(id="test_sleep_mob", is_boss=False, kind="ELEMENTAL", element=Element.FIRE, x=83.0, y=80.0, hp=100.0, max_hp=100.0, atk=10.0, reward_coins=20, home_x=83.0, home_y=80.0)
+        sim.arena.monsters.append(mob)
+
+        # 1. 安魂搖籃曲應使怪物進入睡眠（兩段式：E 裝備 → 左鍵釋放），且睡眠期間不可移動／攻擊
+        sim._perform_finisher(f1, 0, BotAction(action=ActionType.FINISHER))
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK))
+        self.assertIn(StatusType.SLEEP, mob.statuses)
+        mx0, my0 = mob.x, mob.y
+        sim._update_monsters()
+        self.assertEqual((mob.x, mob.y), (mx0, my0))
+
+        # 2. 受擊驚醒暴擊（1.6x）並移除睡眠
+        hp_before = mob.hp
+        sim._damage_monster(mob, 10.0, f1, Element.NONE)
+        self.assertNotIn(StatusType.SLEEP, mob.statuses)
+        self.assertAlmostEqual(hp_before - mob.hp, 16.0, places=2)
+
+        # 3. 冰凍值累積：單次 ICE 攻擊不會直接凍結，累積 3 次才凍結，碎冰後獲短暫抗凍結防止無限連凍
+        sim._apply_damage(f2, 10.0, None, Element.ICE)
+        self.assertNotIn(StatusType.FREEZE, f2.statuses)
+        self.assertGreater(f2.freeze_progress, 0.0)
+        sim._apply_damage(f2, 10.0, None, Element.ICE)
+        self.assertNotIn(StatusType.FREEZE, f2.statuses)
+        sim._apply_damage(f2, 10.0, None, Element.ICE)
+        self.assertIn(StatusType.FREEZE, f2.statuses)
+        # 碎冰後立即再吃冰傷，應處於抗凍結期而不會瞬間再凍
+        sim._apply_damage(f2, 10.0, None, Element.ICE)
+        self.assertNotIn(StatusType.FREEZE, f2.statuses)
+        self.assertGreater(f2.freeze_immune_ticks, 0)
+
+        # 4. 風屬性菁英震地不應附加燃燒
+        sim.pending_strikes.append({"owner_id": "ELITE", "x": f2.x, "y": f2.y, "r": 5.0, "damage": 5.0, "element": Element.WIND, "delay": 1})
+        sim._update_terrains_and_devices()
+        self.assertNotIn(StatusType.BURN, f2.statuses)
 
     def test_headless_full_match_with_sample_bots(self) -> None:
         roster = create_default_bot_roster()

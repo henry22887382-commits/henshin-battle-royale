@@ -625,11 +625,12 @@
   function buildCrateOrRockModel(obs, zone = "SCRAPYARD") {
     const isWall = obs.kind === "WALL";
     const isStonePlatform = isWall && (zone === "HIGHGROUND" || zone === "BOSS_PLAZA");
+    const isIronCrate = !isWall && zone === "SCRAPYARD";
     const u = isWall ? 0.10 : 0.05; // 可破壞掩體箱直接用真 0.05m 精雕木板凹槽與斜撐！
     const vw = Math.max(8, Math.round(obs.w / u));
     const vd = Math.max(8, Math.round(obs.d / u));
     const vh = Math.max(8, Math.round(obs.h / u));
-    const key = `obs2_${obs.kind}_${isStonePlatform ? zone : "DEF"}_${vw}_${vd}_${vh}`;
+    const key = `obs2_${obs.kind}_${isStonePlatform ? zone : (isIronCrate ? "IRON" : "DEF")}_${vw}_${vd}_${vh}`;
     if (propTemplateCache.has(key)) return propTemplateCache.get(key).clone();
 
     const vb = new VoxelMeshBuilder(u, 0.03);
@@ -675,8 +676,11 @@
         }
       }
     } else {
-      // 真 0.05m 精雕戰術木箱：外框厚 3 格、內層木板凹陷 2 格 + 對角斜撐木條 + 角落鐵包角！
-      const plank = 0xC89052, groove = 0x9C6A38, frame = 0x8A5A2E, iron = 0x475569;
+      // 真 0.05m 精雕戰術箱（廢料場為鉚釘鐵箱，其他區域為木板凹槽與斜撐）
+      const plank = isIronCrate ? 0x64748B : 0xC89052;
+      const groove = isIronCrate ? 0x475569 : 0x9C6A38;
+      const frame = isIronCrate ? 0x334155 : 0x8A5A2E;
+      const iron = isIronCrate ? 0x94A3B8 : 0x475569;
       for (let x = 0; x < vw; x++) {
         for (let z = 0; z < vd; z++) {
           for (let y = 0; y < vh; y++) {
@@ -1177,10 +1181,29 @@
     return specs[pid] || { main: fallbackPal.main, sub: fallbackPal.sub, accent: fallbackPal.accent, visor: fallbackPal.glow, crest: "v_crest", back: "none" };
   }
 
+  const WEAPON_ID_SET = new Set([
+    "finisher_sword", "reaper_scythe", "stretch_spear", "bounce_staff", "agile_whip",
+    "stun_baton", "mole_claws", "poison_dagger", "impact_shield", "immortal_rock_shield",
+    "breaker_hammer", "creation_gauntlet", "hypnosis_flute", "pew_bow", "shotgun_arm",
+    "laser_gun", "flamethrower", "triple_cannon", "energy_gun",
+  ]);
+  const PASSIVE_ARMOR_ACCENTS = {
+    fire_armor: 0xF97316,
+    water_armor: 0x38BDF8,
+    electric_armor: 0xFACC15,
+    wind_armor: 0x4ADE80,
+    ice_armor: 0x67E8F9,
+    holy_armor: 0xFEF08A,
+    reinforce_armor: 0x94A3B8,
+    blink_boots: 0x38BDF8,
+    clairvoyance: 0xC084FC,
+    reflect_cloak: 0xA855F7,
+  };
+
   function buildFighterRig(fighter, idx) {
     const pal = FIGHTER_PALETTES[idx % FIGHTER_PALETTES.length];
     const isHumanForm = fighter.form === "HUMAN";
-    const isSpecial = fighter.form === "SPECIAL";
+    const isSpecial = Boolean(fighter.special_form || fighter.form === "SPECIAL");
     const pid = fighter.power_id || "";
     const armors = fighter.armor_ids || fighter.armors || [];
     const pSpec = getPowerVisualSpec(pid, pal);
@@ -1237,6 +1260,18 @@
     poisonRing.position.y = 0.07;
     poisonRing.visible = false;
     root.add(poisonRing);
+
+    const xrayMat = new THREE.MeshBasicMaterial({ color: 0xC084FC, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+    const xrayRing = new THREE.Mesh(statusAuraGeo, xrayMat);
+    xrayRing.position.y = 0.09;
+    xrayRing.visible = false;
+    root.add(xrayRing);
+
+    const invulnMat = new THREE.MeshBasicMaterial({ color: 0xFACC15, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+    const invulnRing = new THREE.Mesh(statusAuraGeo, invulnMat);
+    invulnRing.position.y = 0.11;
+    invulnRing.visible = false;
+    bodyRoot.add(invulnRing);
 
     const skin = 0xFAD4B8;
     const suitMain = isHumanForm ? 0xE2E8F0 : (isSpecial ? 0xFACC15 : pSpec.main);
@@ -1466,12 +1501,26 @@
     rightArmPivot.add(makeLimb(2, 9, suitMain, suitSub, true));
     bodyTilt.add(leftArmPivot, rightArmPivot);
 
-    // 手持武器掛載在右手末端（稍微外展朝前，正面清晰不被大頭擋住！）
-    const weaponId = armors.length > 0 ? armors[0] : "";
+    // 手持武器掛載在右手末端（掃描已裝備武裝中的第一把武器，避免 0 號槽是防具時漏掉武器！）
+    const weaponId = armors.find(a => WEAPON_ID_SET.has(a)) || (armors.length > 0 ? armors[0] : "");
     const weaponMesh = buildWeaponMesh(weaponId, matteMat);
     weaponMesh.position.set(0.10, -0.40, -0.14);
     weaponMesh.rotation.set(Math.PI * 0.35, 0, -0.18);
     rightArmPivot.add(weaponMesh);
+
+    // 被動防具肩甲/護靴光飾（火/水/電/風/冰/聖潔/強化/瞬移靴/千里眼/反射斗篷）
+    const passiveAccentId = armors.find(a => PASSIVE_ARMOR_ACCENTS[a]);
+    if (passiveAccentId && !isHumanForm) {
+      const aVb = new VoxelMeshBuilder(0.05, 0.015);
+      const ac = PASSIVE_ARMOR_ACCENTS[passiveAccentId];
+      aVb.fillBox(-12, 17, -3, -9, 20, 3, ac);
+      aVb.fillBox(9, 17, -3, 12, 20, 3, ac);
+      if (passiveAccentId === "blink_boots") {
+        aVb.fillBox(-6, 1, -4, -2, 4, 4, "!#38BDF8");
+        aVb.fillBox(2, 1, -4, 6, 4, 4, "!#38BDF8");
+      }
+      bodyTilt.add(aVb.buildMesh({ castShadow: false, receiveShadow: false, outline: true, matteMat }));
+    }
 
     // 左右獨立羽翼樞紐（支援真實高速振翅拍動動畫！火鳥/無聲鷹/天使翅膀/特殊形態皆具備）
     let leftWingPivot = null, rightWingPivot = null;
@@ -1498,10 +1547,10 @@
     }
 
     root.userData = {
-      sig: `${fighter.form}|${pid}|${armors.join(",")}`,
+      sig: `${fighter.form}|${isSpecial ? 1 : 0}|${pid}|${armors.join(",")}`,
       bodyRoot, bodyTilt, headPivot, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot,
       leftWingPivot, rightWingPivot, shadowDisc,
-      matteMat, footRing, ringMat, iceCage, stunRing, sleepZ, wetRing, poisonRing,
+      matteMat, footRing, ringMat, iceCage, stunRing, sleepZ, wetRing, poisonRing, xrayRing, xrayMat, invulnRing, invulnMat,
       prevX: fighter.x, prevY: fighter.y, prevHp: fighter.hp, prevEnergy: fighter.energy,
       prevZ: fighter.z_layer || 0, visualElev: fighter.elev || 0, jumpSquash: 0, wasAirborne: false,
       walkPhase: 0, hitFlash: 0, knockTiltX: 0, knockTiltZ: 0,
@@ -1595,12 +1644,53 @@
     bodyTilt.add(leftLegPivot, rightLegPivot);
 
     const sh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-    sh.scale.setScalar(isBoss ? 2.8 : (isElite ? 1.8 : 1.2));
+    const monScale = isBoss ? 2.8 : (isElite ? 1.8 : 1.2);
+    sh.scale.setScalar(monScale);
     sh.position.y = 0.04;
     grp.add(sh);
+
+    const iceCage = new THREE.Mesh(frozenBlockGeo, frozenBlockMat);
+    iceCage.position.y = 0.02;
+    iceCage.scale.setScalar(monScale * 0.85);
+    iceCage.visible = false;
+    grp.add(iceCage);
+
+    const stunRing = new THREE.Group();
+    stunRing.position.y = 30 * u;
+    stunRing.visible = false;
+    for (let si = 0; si < 3; si++) {
+      const ang = (si * Math.PI * 2) / 3;
+      const sm = new THREE.Mesh(statusStarGeo, statusStarMat);
+      sm.position.set(Math.cos(ang) * 0.55 * monScale, 0, Math.sin(ang) * 0.55 * monScale);
+      stunRing.add(sm);
+    }
+    grp.add(stunRing);
+
+    const sleepZ = new THREE.Mesh(sleepZGeo, sleepZMat);
+    sleepZ.position.set(0.45 * monScale, 28 * u, 0);
+    sleepZ.visible = false;
+    grp.add(sleepZ);
+
+    const wetRing = new THREE.Mesh(statusAuraGeo, wetAuraMat);
+    wetRing.position.y = 0.06;
+    wetRing.scale.setScalar(monScale);
+    wetRing.visible = false;
+    grp.add(wetRing);
+
+    const poisonRing = new THREE.Mesh(statusAuraGeo, poisonAuraMat);
+    poisonRing.position.y = 0.07;
+    poisonRing.scale.setScalar(monScale);
+    poisonRing.visible = false;
+    grp.add(poisonRing);
+
     grp.userData = {
       matteMat, bodyTilt, headPivot, leftArmPivot, rightArmPivot, leftLegPivot, rightLegPivot,
+      iceCage, stunRing, sleepZ, wetRing, poisonRing,
       prevHp: m.hp, prevX: m.x, prevY: m.y, hitFlash: 0, stepPhase: 0,
+      visualX: m.x, visualY: m.y, targetX: m.x, targetY: m.y,
+      visualYaw: (m.facing_x !== undefined && m.facing_y !== undefined) ? (Math.atan2(m.facing_x, m.facing_y) + Math.PI) : 0,
+      targetYaw: (m.facing_x !== undefined && m.facing_y !== undefined) ? (Math.atan2(m.facing_x, m.facing_y) + Math.PI) : 0,
+      moveBlend: 0, lastSnap: m,
     };
     return grp;
   }
@@ -1736,7 +1826,8 @@
     }
 
     emit(p) {
-      const slot = this.pool[this.cursor];
+      const slotIdx = this.cursor;
+      const slot = this.pool[slotIdx];
       this.cursor = (this.cursor + 1) % this.max;
       if (!slot.alive) this.aliveCount++;
       slot.alive = true;
@@ -1753,6 +1844,8 @@
       slot.rz = p.rz ?? Math.random() * 6.28;
       slot.sx = p.sx ?? 0; slot.sy = p.sy ?? 0; slot.sz = p.sz ?? 0;
       slot.color.setHex(p.color ?? 0xffffff);
+      this.mesh.setColorAt(slotIdx, slot.color);
+      this.colorDirty = true;
     }
 
     reset() {
@@ -1818,11 +1911,13 @@
         }
         this.dummy.updateMatrix();
         this.mesh.setMatrixAt(i, this.dummy.matrix);
-        this.mesh.setColorAt(i, p.color);
       }
       if (dirty) {
         this.mesh.instanceMatrix.needsUpdate = true;
-        if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+      }
+      if (this.colorDirty && this.mesh.instanceColor) {
+        this.mesh.instanceColor.needsUpdate = true;
+        this.colorDirty = false;
       }
     }
   }
@@ -2072,13 +2167,13 @@
 
       this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 950);
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       if ("SRGBColorSpace" in THREE) this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       else if ("sRGBEncoding" in THREE) this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.08;
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(this.renderer.domElement);
 
       // 天空穹頂
@@ -2091,7 +2186,7 @@
 
       this.sun = new THREE.DirectionalLight(0xfff4df, 2.35);
       this.sun.castShadow = true;
-      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.mapSize.set(1024, 1024);
       this.sun.shadow.bias = -0.0005;
       this.sun.shadow.normalBias = 0.03;
       const sc = this.sun.shadow.camera;
@@ -2142,6 +2237,20 @@
       this.coneGeo.rotateX(Math.PI / 2);
       this.beamGeo = new THREE.CylinderGeometry(1, 1, 32, 8, 1, true);
       this.runeGeo = buildPixelRingGeo(0.25);
+      this.lobBombGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
+      this.fighterAnimState = new Map();
+      this.dyingRigs = [];
+      this.timeFreezeActive = false;
+      this.animClock = 0;
+      this.lastSnapTick = -1;
+      this._seenObs = new Set();
+      this._seenDev = new Set();
+      this._seenTer = new Set();
+      this._seenDrop = new Set();
+      this._seenAir = new Set();
+      this._seenMon = new Set();
+      this._seenF = new Set();
+      this._seenProj = new Set();
 
       this.floatingTexts = [];
       this.lastProcessedVfxId = 0;
@@ -2162,7 +2271,8 @@
 
     // 讓太陽陰影視錐跟著相機目標走並做 Texel Snapping（消除 500m 大地圖陰影糊與閃爍！）
     updateSunFollow(cx, cz) {
-      const texel = (96.0) / 2048.0;
+      const mapW = this.sun.shadow.mapSize.width || 1024.0;
+      const texel = 96.0 / mapW;
       const sx = Math.round(cx / texel) * texel;
       const sz = Math.round(cz / texel) * texel;
       this.sun.target.position.set(sx, 0, sz);
@@ -2199,6 +2309,9 @@
       this.gridTiles.length = 0;
       this.fighterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });
       this.fighterMeshes.clear();
+      this.fighterAnimState.clear();
+      for (const dr of this.dyingRigs) { this.dynamicGroup.remove(dr.rig); disposeRig(dr.rig); }
+      this.dyingRigs.length = 0;
       this.monsterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });
       this.monsterMeshes.clear();
       this.terrainMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeTerrainPatch(m); });
@@ -2394,10 +2507,14 @@
       grp.add(outer, inner);
       this.scene.add(grp);
       this.activeFx.push({
-        obj: grp, mats: [mOut, mIn], age: 0, life,
+        obj: grp, mats: [mOut, mIn], age: 0, life, isWarning: true,
         update(u, dt) {
           outer.rotation.y += 1.6 * dt;
           inner.scale.set(sc * Math.max(0.1, u), 1, sc * Math.max(0.1, u));
+          if (u > 0.72) {
+            const pulse = 0.75 + 0.35 * Math.sin(u * 40.0);
+            mOut.opacity = Math.min(1.0, pulse);
+          }
         },
       });
     }
@@ -2455,7 +2572,8 @@
           this.emitSparks(v.x, v.y, wz, 14, hex, 12);
           this.emitPuffs(v.x, v.y, 0.3, 8, hex, 1.4, 4.0, 1.0);
           if (this.onShake) this.onShake(1.4, v.x, v.y);
-          this.floatingTexts.push({ x: v.x, y: v.y, z: wz + 2.5, text: v.color === "#facc15" ? "★ 特殊形態覺醒 ★" : "⚡ 變身無敵!", color: v.color || "#38bdf8", big: true, life: 42, maxLife: 42 });
+          const burstLabel = v.label || (v.color === "#facc15" ? "★ 特殊形態覺醒 ★" : "⚡ 變身無敵!");
+          this.floatingTexts.push({ x: v.x, y: v.y, z: wz + 2.5, text: burstLabel, color: v.color || "#38bdf8", big: true, life: 42, maxLife: 42 });
         } else if (v.kind === "REVERT_BURST") {
           const col = parseHex(v.color, 0xFACC15);
           this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.35, s0: 0.3, s1: 1.3, color: col, pop: 0.02 });
@@ -2526,7 +2644,7 @@
           const life = Math.max(0.25, (v.max_ttl || 10) / 20);
           const col = parseHex(v.color, 0xA855F7);
           const bombMat = new THREE.MeshBasicMaterial({ color: col });
-          const bomb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), bombMat);
+          const bomb = new THREE.Mesh(this.lobBombGeo, bombMat);
           bomb.position.set(sx, wz + 0.4, sy);
           this.scene.add(bomb);
           this.activeFx.push({
@@ -2741,7 +2859,9 @@
       }
       for (let i = this.activeFx.length - 1; i >= 0; i--) {
         const ef = this.activeFx[i];
-        ef.age += dt;
+        if (!(ef.isWarning && this.timeFreezeActive)) {
+          ef.age += dt;
+        }
         if (ef.age >= ef.life) {
           this.scene.remove(ef.obj);
           if (ef.mats) ef.mats.forEach(m => m.dispose());
@@ -2749,6 +2869,20 @@
           this.activeFx.splice(i, 1);
         } else {
           ef.update(ef.age / ef.life, dt);
+        }
+      }
+      for (let i = this.dyingRigs.length - 1; i >= 0; i--) {
+        const dr = this.dyingRigs[i];
+        dr.age += dt;
+        const u = Math.min(1.0, dr.age / dr.life);
+        dr.rig.rotation.x = -u * (Math.PI * 0.48);
+        const s = Math.max(0.05, 1.0 - u * 0.72);
+        dr.rig.scale.set(s, s * (1.0 - u * 0.4), s);
+        dr.rig.position.y = dr.baseY - u * 0.45;
+        if (dr.age >= dr.life) {
+          this.dynamicGroup.remove(dr.rig);
+          disposeRig(dr.rig);
+          this.dyingRigs.splice(i, 1);
         }
       }
     }
@@ -2778,24 +2912,23 @@
         }
       }
 
-      // 區域交界自然錯落過渡小物（碎石、草叢簇、木樁跨線交錯，取代生硬矩形長條）
+      // 區域交界自然錯落過渡小物（InstancedMesh 批次渲染，大幅降低 Draw Calls）
       const matStone = new THREE.MeshStandardMaterial({ color: 0x94A3B8, roughness: 0.90 });
       const matGrass = new THREE.MeshStandardMaterial({ color: 0x5E9B3B, roughness: 0.92 });
       const matWood = new THREE.MeshStandardMaterial({ color: 0x9A6B3F, roughness: 0.86 });
+      const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+      const seamBatches = { stone: [], grass: [], wood: [] };
       const scatterSeam = (bx, bz, horizontal, zA, zB, seedBase) => {
         const isWet = zA === "WETLAND" || zB === "WETLAND";
         const isForest = zA === "FOREST" || zB === "FOREST";
-        const mat = isWet ? matWood : (isForest ? matGrass : matStone);
+        const bucket = isWet ? seamBatches.wood : (isForest ? seamBatches.grass : seamBatches.stone);
         for (let i = 0; i < 12; i++) {
           const t = -44 + i * 8 + (((seedBase + i * 17) % 5) - 2);
           const off = (((seedBase + i * 29) % 7) - 3) * 0.65;
           const sx = 1.2 + ((seedBase + i) % 3) * 0.55;
           const sz = 1.0 + ((seedBase + i * 3) % 3) * 0.5;
           const sy = 0.22 + ((seedBase + i * 7) % 3) * 0.12;
-          const p = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
-          p.position.set(horizontal ? bx + t : bx + off, sy * 0.5, horizontal ? bz + off : bz + t);
-          p.receiveShadow = true;
-          this.staticGroup.add(p);
+          bucket.push([horizontal ? bx + t : bx + off, sy * 0.5, horizontal ? bz + off : bz + t, sx, sy, sz, 0]);
         }
       };
       for (let r = 0; r < 5; r++) {
@@ -2809,6 +2942,26 @@
           }
         }
       }
+      const addInstanced = (geo, mat, items, castShadow = false, receiveShadow = false) => {
+        if (!items.length) return;
+        const im = new THREE.InstancedMesh(geo, mat, items.length);
+        im.castShadow = castShadow;
+        im.receiveShadow = receiveShadow;
+        const dum = new THREE.Object3D();
+        for (let i = 0; i < items.length; i++) {
+          const [x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rz = 0] = items[i];
+          dum.position.set(x, y, z);
+          dum.scale.set(sx, sy, sz);
+          dum.rotation.set(0, ry, rz);
+          dum.updateMatrix();
+          im.setMatrixAt(i, dum.matrix);
+        }
+        im.instanceMatrix.needsUpdate = true;
+        this.staticGroup.add(im);
+      };
+      addInstanced(unitBoxGeo, matStone, seamBatches.stone, false, true);
+      addInstanced(unitBoxGeo, matGrass, seamBatches.grass, false, true);
+      addInstanced(unitBoxGeo, matWood, seamBatches.wood, false, true);
 
       // 1. 浮島下方遠景碧藍海面（y = -18m，與地平線霧氣自然融接）
       const seaGeo = new THREE.PlaneGeometry(1800, 1800);
@@ -2839,38 +2992,39 @@
       foamRing.position.set(mapSize * 0.5, -17.6, mapSize * 0.5);
       this.staticGroup.add(foamRing);
 
-      // 3. 競技場四邊警示邊界護欄柱（每 25m 一根，清晰標示安全邊界）
+      // 3. 競技場四邊警示邊界護欄柱（InstancedMesh 批次渲染）
       const postGeo = new THREE.BoxGeometry(0.9, 2.2, 0.9);
       const capGeo = new THREE.BoxGeometry(1.1, 0.5, 1.1);
       const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
       const capMat = new THREE.MeshBasicMaterial({ color: 0xFACC15 });
+      const postItems = [], capItems = [];
       for (let i = 0; i <= mapSize; i += 25) {
         for (const [px, pz] of [[i, 1.2], [i, mapSize - 1.2], [1.2, i], [mapSize - 1.2, i]]) {
-          const p = new THREE.Mesh(postGeo, postMat); p.position.set(px, 1.1, pz);
-          const cap = new THREE.Mesh(capGeo, capMat); cap.position.set(px, 2.35, pz);
-          this.staticGroup.add(p, cap);
+          postItems.push([px, 1.1, pz]);
+          capItems.push([px, 2.35, pz]);
         }
       }
+      addInstanced(postGeo, postMat, postItems);
+      addInstanced(capGeo, capMat, capItems);
 
-      // 4. 島外遠景環繞體素白雲團與海上礁石柱（營造浮島世界感）
+      // 4. 島外遠景環繞體素白雲團與海上礁石柱（InstancedMesh 批次渲染）
       const cloudMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.95 });
       const rockMat = new THREE.MeshStandardMaterial({ color: 0x7E7896, roughness: 0.92 });
+      const cloudItems = [], rockItems = [];
       for (let i = 0; i < 20; i++) {
         const ang = (i / 20) * Math.PI * 2;
         const dist = 395 + (i % 3) * 45;
         const cx = mapSize * 0.5 + Math.cos(ang) * dist;
         const cz = mapSize * 0.5 + Math.sin(ang) * dist;
-        const cloud = new THREE.Mesh(new THREE.BoxGeometry(24 + (i % 4) * 8, 5, 14 + (i % 3) * 5), cloudMat);
-        cloud.position.set(cx, -5 - (i % 3) * 3, cz);
-        this.staticGroup.add(cloud);
+        cloudItems.push([cx, -5 - (i % 3) * 3, cz, 24 + (i % 4) * 8, 5, 14 + (i % 3) * 5]);
         if (i % 2 === 0) {
-          const stack = new THREE.Mesh(new THREE.BoxGeometry(12, 14 + (i % 5) * 4, 12), rockMat);
-          stack.position.set(cx * 0.92 + mapSize * 0.04, -12, cz * 0.92 + mapSize * 0.04);
-          this.staticGroup.add(stack);
+          rockItems.push([cx * 0.92 + mapSize * 0.04, -12, cz * 0.92 + mapSize * 0.04, 12, 14 + (i % 5) * 4, 12]);
         }
       }
+      addInstanced(unitBoxGeo, cloudMat, cloudItems);
+      addInstanced(unitBoxGeo, rockMat, rockItems);
 
-      // 5. 街道與生態微體素裝飾物（路燈、長椅、花圃、灌木、野花、濕地蘆葦/荷葉、廢墟三角錐，消除 500m 地圖空曠感！）
+      // 5. 街道與生態微體素裝飾物（InstancedMesh 批次渲染 + 修正 CONTEST/HIGHGROUND 錯置）
       const lampPostGeo = new THREE.BoxGeometry(0.28, 4.6, 0.28);
       const lampArmGeo = new THREE.BoxGeometry(1.1, 0.22, 0.25);
       const lampBulbGeo = new THREE.BoxGeometry(0.45, 0.3, 0.45);
@@ -2889,60 +3043,53 @@
       const reedMat = new THREE.MeshStandardMaterial({ color: 0x65A30D, roughness: 0.9 });
       const padGeo = new THREE.CylinderGeometry(1.4, 1.4, 0.08, 8);
       const padMat = new THREE.MeshStandardMaterial({ color: 0x22C55E, roughness: 0.85 });
+      const lampPosts = [], lampArms = [], lampBulbs = [], benches = [], bushes = [], flowersY = [], flowersP = [], cones = [], reeds = [], pads = [];
       for (let r = 0; r < 5; r++) {
         for (let c = 0; c < 5; c++) {
           const zName = zones[r][c];
           const cx = c * cell + cell * 0.5, cz = r * cell + cell * 0.5;
-          if (zName === "CITY" || zName === "CONTEST") {
+          if (zName === "CITY") {
             for (const [lx, lz] of [[-16, -16], [16, 16], [-16, 16], [16, -16]]) {
-              const p = new THREE.Mesh(lampPostGeo, lampPostMat); p.position.set(cx + lx, 2.3, cz + lz);
-              const arm = new THREE.Mesh(lampArmGeo, lampPostMat); arm.position.set(cx + lx + (lx < 0 ? 0.45 : -0.45), 4.5, cz + lz);
-              const bulb = new THREE.Mesh(lampBulbGeo, lampBulbMat); bulb.position.set(cx + lx + (lx < 0 ? 0.85 : -0.85), 4.3, cz + lz);
-              this.staticGroup.add(p, arm, bulb);
+              lampPosts.push([cx + lx, 2.3, cz + lz]);
+              lampArms.push([cx + lx + (lx < 0 ? 0.45 : -0.45), 4.5, cz + lz]);
+              lampBulbs.push([cx + lx + (lx < 0 ? 0.85 : -0.85), 4.3, cz + lz]);
             }
-            // 街角長椅與人行道植栽
             for (const [bx, bz, ry] of [[-24, -14, 0], [24, 14, 0], [-14, 24, Math.PI / 2], [14, -24, Math.PI / 2]]) {
-              const b = new THREE.Mesh(benchSeatGeo, benchMat);
-              b.position.set(cx + bx, 0.45, cz + bz);
-              b.rotation.y = ry;
-              this.staticGroup.add(b);
+              benches.push([cx + bx, 0.45, cz + bz, 1, 1, 1, ry]);
             }
           } else if (zName === "FOREST") {
             for (let k = 0; k < 10; k++) {
               const a = (k / 10) * Math.PI * 2 + r * 0.5;
               const dd = 16 + (k % 3) * 11;
               const bx = cx + Math.cos(a) * dd, bz = cz + Math.sin(a) * dd;
-              const b = new THREE.Mesh(bushGeo, bushMat);
-              b.position.set(bx, 0.45, bz);
-              b.scale.set(0.8 + (k % 3) * 0.35, 0.7 + (k % 2) * 0.4, 0.8 + ((k + 1) % 3) * 0.35);
-              this.staticGroup.add(b);
-              const fl = new THREE.Mesh(flowerGeo, k % 2 === 0 ? flowerMatY : flowerMatP);
-              fl.position.set(bx + 0.4, 0.95, bz - 0.3);
-              this.staticGroup.add(fl);
+              bushes.push([bx, 0.45, bz, 0.8 + (k % 3) * 0.35, 0.7 + (k % 2) * 0.4, 0.8 + ((k + 1) % 3) * 0.35]);
+              (k % 2 === 0 ? flowersY : flowersP).push([bx + 0.4, 0.95, bz - 0.3]);
             }
           } else if (zName === "WETLAND") {
-            for (const [px, pz] of [[-12, -10], [10, 12], [-14, 11], [13, -12], [0, 16], [-16, 0]]) {
-              const pad = new THREE.Mesh(padGeo, padMat);
-              pad.position.set(cx + px, 0.12, cz + pz);
-              this.staticGroup.add(pad);
+            for (const [px, pz] of [[-12, -10], [10, 12], [-14, 11], [13, -12], [0, 16], [-22, 20]]) {
+              pads.push([cx + px, 0.12, cz + pz]);
             }
             for (let k = 0; k < 12; k++) {
               const a = (k / 12) * Math.PI * 2;
-              const rx = cx + Math.cos(a) * 23, rz = cz + Math.sin(a) * 23;
-              const reed = new THREE.Mesh(reedGeo, reedMat);
-              reed.position.set(rx, 0.75, rz);
-              reed.rotation.z = (k % 2 === 0 ? 1 : -1) * 0.14;
-              this.staticGroup.add(reed);
+              reeds.push([cx + Math.cos(a) * 24, 0.75, cz + Math.sin(a) * 24, 1, 1, 1, 0, (k % 2 === 0 ? 1 : -1) * 0.14]);
             }
-          } else if (zName === "SCRAPYARD" || zName === "HIGHGROUND") {
+          } else if (zName === "SCRAPYARD") {
             for (const [sx, sz] of [[-20, -18], [20, 18], [-18, 22], [22, -16], [0, -24], [0, 24]]) {
-              const cn = new THREE.Mesh(coneGeoDeco, coneMatDeco);
-              cn.position.set(cx + sx, 0.48, cz + sz);
-              this.staticGroup.add(cn);
+              cones.push([cx + sx, 0.48, cz + sz]);
             }
           }
         }
       }
+      addInstanced(lampPostGeo, lampPostMat, lampPosts);
+      addInstanced(lampArmGeo, lampPostMat, lampArms);
+      addInstanced(lampBulbGeo, lampBulbMat, lampBulbs);
+      addInstanced(benchSeatGeo, benchMat, benches);
+      addInstanced(bushGeo, bushMat, bushes);
+      addInstanced(flowerGeo, flowerMatY, flowersY);
+      addInstanced(flowerGeo, flowerMatP, flowersP);
+      addInstanced(coneGeoDeco, coneMatDeco, cones);
+      addInstanced(reedGeo, reedMat, reeds);
+      addInstanced(padGeo, padMat, pads);
 
       // 交換所販賣機（0.05m 精細建模 + 地面亮金標示）
       const vmRingGeo = new THREE.RingGeometry(2.6, 3.0, 24);
@@ -2984,14 +3131,20 @@
         }
       }
 
-      // 2. 建築物與障礙物
-      const seenObs = new Set();
+      this.timeFreezeActive = (st.time_freeze_ticks || 0) > 0;
+      this.lastSnapTick = st.tick ?? 0;
+
+      // 2. 建築物與障礙物（含視野外距離剔除，降低 Draw Calls）
+      const camCx = this.sun.target.position.x || (st.map_size || 500) * 0.5;
+      const camCz = this.sun.target.position.z || (st.map_size || 500) * 0.5;
+      const cullDist = 195;
+      const seenObs = this._seenObs; seenObs.clear();
       if (st.obstacles) {
         let obsIdx = 0;
         for (const obs of st.obstacles) {
           seenObs.add(obs.id);
-          if (!this.obstacleMeshes.has(obs.id)) {
-            let m;
+          let m = this.obstacleMeshes.get(obs.id);
+          if (!m) {
             if (obs.kind === "BUILDING") m = buildBuildingModel(obs.w, obs.d, obs.h, obsIdx);
             else if (obs.kind === "TREE") m = buildTreeModel(obs.h, obsIdx);
             else {
@@ -3006,6 +3159,7 @@
             this.dynamicGroup.add(m);
             this.obstacleMeshes.set(obs.id, m);
           }
+          m.visible = Math.abs(obs.x - camCx) <= cullDist && Math.abs(obs.y - camCz) <= cullDist;
           obsIdx++;
         }
       }
@@ -3014,7 +3168,7 @@
       }
 
       // 3. 場景互動裝置（汽車、消防栓、電線桿）
-      const seenDev = new Set();
+      const seenDev = this._seenDev; seenDev.clear();
       if (st.devices) {
         for (const dev of st.devices) {
           seenDev.add(dev.id);
@@ -3047,7 +3201,7 @@
       }
 
       // 4. 動態地形（草叢、水窪、火海、冰面、高熱蒸汽、毒雲 — 等比像素紋理＋1:1 真實比例立體體素叢！）
-      const seenTer = new Set();
+      const seenTer = this._seenTer; seenTer.clear();
       if (st.terrains) {
         for (const t of st.terrains) {
           seenTer.add(t.id);
@@ -3065,6 +3219,8 @@
             this.dynamicGroup.add(cur);
             this.terrainMeshes.set(t.id, cur);
           }
+          cur.visible = Math.abs(t.x - camCx) <= cullDist && Math.abs(t.y - camCz) <= cullDist;
+          if (!cur.visible) continue;
 
           // 每簇獨立微動畫（火海每根火焰柱各自翻騰跳動、蒸汽雲塊各自起伏公轉、草叢微風搖曳！）
           const props = cur.userData.props || [];
@@ -3170,7 +3326,7 @@
       }
 
       // 5. 掉落物與空投
-      const seenDrop = new Set();
+      const seenDrop = this._seenDrop; seenDrop.clear();
       for (const d of st.drops) {
         seenDrop.add(d.id);
         if (!this.dropMeshes.has(d.id)) {
@@ -3186,7 +3342,7 @@
         if (!seenDrop.has(id)) { this.dynamicGroup.remove(mesh); this.dropMeshes.delete(id); }
       }
 
-      const seenAir = new Set();
+      const seenAir = this._seenAir; seenAir.clear();
       for (const a of st.airdrops) {
         seenAir.add(a.id);
         const cur = this.airdropMeshes.get(a.id);
@@ -3205,8 +3361,8 @@
         if (!seenAir.has(id)) { this.dynamicGroup.remove(mesh); this.airdropMeshes.delete(id); }
       }
 
-      // 6. 怪物（分節骨骼動畫：追擊大步邁腿 + 前搖高舉蓄力 → 猛力下劈 → 後搖收勢 + 受擊暖白閃光）
-      const seenMon = new Set();
+      // 6. 怪物（資料同步 + 狀態紀錄；實際位移/旋轉/骨骼動作由 60fps updateAnimations(dt) 驅動）
+      const seenMon = this._seenMon; seenMon.clear();
       for (const m of st.monsters) {
         seenMon.add(m.id);
         if (!this.monsterMeshes.has(m.id)) {
@@ -3218,455 +3374,135 @@
         const ud = rig.userData;
         if (m.hp < ud.prevHp) ud.hitFlash = 1.0;
         ud.prevHp = m.hp;
-        ud.hitFlash = Math.max(0, ud.hitFlash - 0.14 * dtScale);
-        ud.matteMat.userData.uFlash.value = ud.hitFlash;
-
-        const mMoved = Math.hypot(m.x - (ud.prevX ?? m.x), m.y - (ud.prevY ?? m.y));
-        ud.prevX = m.x; ud.prevY = m.y;
-        if (mMoved > 0.01) ud.stepPhase = (ud.stepPhase || 0) + 0.36;
-        else ud.stepPhase *= 0.85;
-        const mSwing = mMoved > 0.01 ? Math.sin(ud.stepPhase) * 0.65 : 0;
-        const stomp = mMoved > 0.01 ? Math.abs(Math.sin(ud.stepPhase)) * (m.is_boss ? 0.24 : 0.14) : Math.sin(st.tick * 0.12) * 0.04;
-
-        const spawnT = m.spawn_anim_ticks || 0;
-        if (spawnT > 0) {
-          const sp = 1.0 - Math.min(1.0, spawnT / 20);
-          const sc = 0.15 + 0.85 * sp;
-          rig.scale.set(sc, sc, sc);
-          rig.position.set(m.x, -1.2 * (1.0 - sp), m.y);
-          rig.rotation.y = (sp * Math.PI * 2.5);
-        } else {
-          rig.scale.set(1, 1, 1);
-          rig.position.set(m.x, 0, m.y);
-          if (m.facing_x !== undefined && m.facing_y !== undefined) {
-            rig.rotation.y = Math.atan2(m.facing_x, m.facing_y) + Math.PI;
-          }
+        ud.prevX = ud.targetX; ud.prevY = ud.targetY;
+        ud.targetX = m.x; ud.targetY = m.y;
+        if (Math.hypot(m.x - ud.visualX, m.y - ud.visualY) > 12.0) {
+          ud.visualX = m.x; ud.visualY = m.y;
         }
+        if (m.facing_x !== undefined && m.facing_y !== undefined) {
+          ud.targetYaw = Math.atan2(m.facing_x, m.facing_y) + Math.PI;
+        }
+        ud.lastSnap = m;
+        ud.animTime = 0;
+
         const mSts = m.statuses || [];
-        if (mSts.includes("FREEZE")) {
-          ud.matteMat.emissive.setHex(0x22D3EE);
-          ud.matteMat.emissiveIntensity = 0.45;
-        } else if (mSts.includes("BURN")) {
-          ud.matteMat.emissive.setHex(0xF97316);
-          ud.matteMat.emissiveIntensity = 0.38;
-        } else if (mSts.includes("PARALYZE")) {
-          ud.matteMat.emissive.setHex(0xFACC15);
-          ud.matteMat.emissiveIntensity = 0.40;
-        } else {
-          ud.matteMat.emissive.setHex(0x000000);
-          ud.matteMat.emissiveIntensity = 0.0;
-        }
-        ud.bodyTilt.position.y = stomp;
-        ud.leftLegPivot.rotation.x = mSwing;
-        ud.rightLegPivot.rotation.x = -mSwing;
-
-        if (m.attack_anim_ticks > 0) {
-          const maxT = Math.max(8, m.attack_anim_max || 14);
-          const p = 1.0 - (m.attack_anim_ticks / maxT); // 0→1
-          if (p < 0.35) {
-            // 明顯前搖蓄力：雙巨臂高舉過頭 + 身體後仰 + 抬頭怒吼！
-            const w = p / 0.35;
-            ud.bodyTilt.rotation.x = -0.32 * w;
-            ud.headPivot.rotation.x = -0.25 * w;
-            ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.35 * w);
-            ud.rightArmPivot.rotation.set(-2.7 * w, 0, -0.35 * w);
-          } else if (p < 0.65) {
-            // 爆發下劈：雙巨臂極速砸地 + 身體大幅前撲！
-            const a = (p - 0.35) / 0.30;
-            ud.bodyTilt.rotation.x = -0.32 + 0.72 * a;
-            ud.headPivot.rotation.x = -0.25 + 0.45 * a;
-            ud.leftArmPivot.rotation.set(-2.7 + 3.1 * a, 0, 0.35 * (1 - a));
-            ud.rightArmPivot.rotation.set(-2.7 + 3.1 * a, 0, -0.35 * (1 - a));
-          } else {
-            // 後搖收勢緩衝回位
-            const r = (p - 0.65) / 0.35;
-            ud.bodyTilt.rotation.x = 0.40 * (1 - r);
-            ud.headPivot.rotation.x = 0.20 * (1 - r);
-            ud.leftArmPivot.rotation.set(0.40 * (1 - r), 0, 0);
-            ud.rightArmPivot.rotation.set(0.40 * (1 - r), 0, 0);
-          }
-        } else {
-          ud.bodyTilt.rotation.x = mMoved > 0.01 ? 0.14 : 0;
-          ud.headPivot.rotation.x = 0;
-          ud.leftArmPivot.rotation.set(-mSwing * 0.85, 0, 0.12);
-          ud.rightArmPivot.rotation.set(mSwing * 0.85, 0, -0.12);
+        if (mSts.includes("SLEEP") && Math.random() < 0.14) {
+          this.pPuff.emit({
+            x: ud.visualX + (Math.random() - 0.5) * 0.4, y: 2.2, z: ud.visualY + (Math.random() - 0.5) * 0.4,
+            vx: 0, vy: 0.85, vz: 0, drag: 1.0, rise: 0.7, life: 0.55, s0: 0.35, s1: 0.65, color: 0xDDD6FE, pop: 0.06,
+          });
         }
       }
       for (const [id, mesh] of this.monsterMeshes) {
-        if (!seenMon.has(id)) { this.dynamicGroup.remove(mesh); disposeRig(mesh); this.monsterMeshes.delete(id); }
+        if (!seenMon.has(id)) {
+          this.emitChips(mesh.position.x, mesh.position.z, 0.8, 10, [0x94A3B8, 0xF97316, 0x475569], 6.5);
+          this.dyingRigs.push({ rig: mesh, age: 0, life: 0.45, baseY: mesh.position.y });
+          this.monsterMeshes.delete(id);
+        }
       }
 
-      // 7. 參戰者（0.05m 精細大頭角色 + 屋頂真實高度 + 起飛/滯空振翅/落地彈性完整動畫 + 受擊閃白後仰）
-      const seenF = new Set();
+      // 7. 參戰者（保留跨重建動畫狀態 + 隱藏不可見/潛行目標不堆疊於原點 + 60fps 目標同步）
+      const seenF = this._seenF; seenF.clear();
       st.fighters.forEach((f, idx) => {
-        if (f.form === "ELIMINATED") return;
+        if (f.form === "ELIMINATED") {
+          const oldRig = this.fighterMeshes.get(f.id);
+          if (oldRig) {
+            this.emitChips(oldRig.position.x, oldRig.position.z, oldRig.position.y + 0.9, 14, [0xEF4444, 0xFACC15, 0xCBD5E1], 8.0);
+            this.dyingRigs.push({ rig: oldRig, age: 0, life: 0.55, baseY: oldRig.position.y });
+            this.fighterMeshes.delete(f.id);
+          }
+          this.fighterAnimState.delete(f.id);
+          return;
+        }
+        if (f.visible === false) {
+          const oldRig = this.fighterMeshes.get(f.id);
+          if (oldRig) { oldRig.visible = false; }
+          return;
+        }
         seenF.add(f.id);
         const armorList = f.armor_ids || f.armors || [];
-        // sig 不含 z_layer，確保起飛與落地絕不重建模型，動畫絲滑連貫！
-        const sig = `${f.form}|${f.power_id || ""}|${armorList.join(",")}`;
+        const sig = `${f.form}|${f.special_form ? 1 : 0}|${f.power_id || ""}|${armorList.join(",")}`;
+        let animSt = this.fighterAnimState.get(f.id);
+        if (!animSt) {
+          animSt = {
+            visualX: f.x, visualY: f.y,
+            visualYaw: Math.atan2(f.facing_x || 0, f.facing_y || 1) + Math.PI,
+            visualElev: f.elev ?? (f.standing_elev || 0),
+            visualAlpha: f.stealthed ? 0.28 : 1.0,
+            moveBlend: 0, leanPitch: 0, bankRoll: 0, walkPhase: 0, wingAirBlend: 0,
+            jumpSquash: 0, wasAirborne: false, prevZ: f.z_layer || 0, prevEnergy: f.energy,
+            hitFlash: 0, knockTiltX: 0, knockTiltZ: 0, transformPop: 0, blinkPop: 0,
+            prevForm: f.form, prevSpecial: Boolean(f.special_form), prevDashKind: "DASH",
+          };
+          this.fighterAnimState.set(f.id, animSt);
+        }
         let rig = this.fighterMeshes.get(f.id);
         if (!rig || rig.userData.sig !== sig) {
           if (rig) { this.dynamicGroup.remove(rig); disposeRig(rig); }
           rig = buildFighterRig(f, idx);
           this.dynamicGroup.add(rig);
           this.fighterMeshes.set(f.id, rig);
+          if (animSt.prevForm !== f.form || animSt.prevSpecial !== Boolean(f.special_form)) {
+            animSt.transformPop = 1.0;
+            animSt.prevForm = f.form;
+            animSt.prevSpecial = Boolean(f.special_form);
+          }
         }
+        rig.visible = true;
         const ud = rig.userData;
-        const groundElev = f.standing_elev || 0.0;
-        const targetElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : groundElev);
+        ud.anim = animSt;
+        ud.idx = idx;
+        ud.lastSnap = f;
+        ud.tickAge = 0;
 
-        // 平滑垂直起飛/降落插值 + 起跳拉伸 & 落地壓縮彈性動畫！
-        const prevZ = ud.prevZ ?? 0;
+        // 瞬移(BLINK) vs 衝刺(DASH)分離：瞬移為空間折躍消失→閃現彈出，衝刺為高速前傾滑行
+        const isBlinkNow = (f.dash_anim_ticks || 0) > 0 && f.dash_kind === "BLINK";
+        const distJump = Math.hypot(f.x - animSt.visualX, f.y - animSt.visualY);
+        if (isBlinkNow && distJump > 0.8) {
+          this.pRing.emit({ x: animSt.visualX, y: (f.standing_elev || 0) + 0.25, z: animSt.visualY, life: 0.28, s0: 0.9, s1: 0.2, color: 0x67E8F9, pop: 0.02 });
+          this.emitSparks(animSt.visualX, animSt.visualY, (f.standing_elev || 0) + 0.9, 6, 0x818CF8, 9);
+          animSt.visualX = f.x;
+          animSt.visualY = f.y;
+          animSt.blinkPop = 1.0;
+          this.pRing.emit({ x: f.x, y: (f.standing_elev || 0) + 0.25, z: f.y, life: 0.30, s0: 0.2, s1: 1.3, color: 0x67E8F9, pop: 0.02 });
+          this.emitSparks(f.x, f.y, (f.standing_elev || 0) + 0.9, 8, 0x67E8F9, 10);
+        } else if (distJump > 18.0 && !(f.dash_anim_ticks > 0)) {
+          animSt.visualX = f.x;
+          animSt.visualY = f.y;
+        }
+        const groundElev = f.standing_elev || 0.0;
+        const prevZ = animSt.prevZ ?? 0;
         if (prevZ === 0 && f.z_layer === 1) {
-          ud.jumpSquash = 0.28; // 起飛瞬間拉長衝天
+          animSt.jumpSquash = 0.28;
           this.pRing.emit({ x: f.x, y: groundElev + 0.14, z: f.y, life: 0.36, s0: 0.35, s1: 1.5, color: 0xE0F2FE, pop: 0.02 });
           this.emitPuffs(f.x, f.y, groundElev + 0.2, 6, 0xE2E8F0, 0.7, 3.2, 0.75);
         }
-        ud.prevZ = f.z_layer || 0;
+        animSt.prevZ = f.z_layer || 0;
 
-        const riseRate = targetElev > ud.visualElev ? 0.52 : 0.45;
-        ud.visualElev += (targetElev - ud.visualElev) * Math.min(1.0, riseRate * dtScale);
-        if (Math.abs(targetElev - ud.visualElev) < 0.03) ud.visualElev = targetElev;
-
-        const airH = Math.max(0, ud.visualElev - groundElev);
-        const isAirborne = airH > 0.22 || (f.z_layer === 1 && groundElev < 0.1);
-        const isJumpMob = isAirborne && (f.z_mobility_kind === "JUMP");
-        if (ud.wasAirborne && airH <= 0.12 && f.z_layer === 0) {
-          // 落地瞬間壓縮蹲下 + 落地揚塵！
-          ud.jumpSquash = -0.26;
-          this.pRing.emit({ x: f.x, y: groundElev + 0.12, z: f.y, life: 0.30, s0: 0.3, s1: 1.25, color: 0xCBD5E1, pop: 0.02 });
-          this.emitPuffs(f.x, f.y, groundElev + 0.15, 5, 0xE4D4B0, 0.6, 2.8, 0.7);
+        // 受擊檢測（使用後端 hit_react_ticks + 實際受擊方向向量，移除不存在的 f.hp）
+        if ((f.hit_react_ticks || 0) >= 5 || f.energy < animSt.prevEnergy - 2.0) {
+          animSt.hitFlash = 1.0;
+          const yaw = animSt.visualYaw;
+          const hx = f.hit_dir_x ?? -f.facing_x;
+          const hy = f.hit_dir_y ?? -f.facing_y;
+          const forwardDot = -(hx * Math.sin(yaw) + hy * Math.cos(yaw));
+          const sideDot = (hx * Math.cos(yaw) - hy * Math.sin(yaw));
+          animSt.knockTiltX = -0.28 * (0.5 + 0.5 * Math.abs(forwardDot));
+          animSt.knockTiltZ = 0.22 * sideDot;
         }
-        ud.wasAirborne = isAirborne;
-        ud.jumpSquash *= Math.pow(0.76, dtScale);
-
-        // root 永遠站在真實地面（陰影與光環貼地！），bodyRoot 依 airH 垂直上浮！
-        const wz = ud.visualElev;
-        rig.position.set(f.x, groundElev, f.y);
-        rig.rotation.y = Math.atan2(f.facing_x, f.facing_y) + Math.PI;
-
-        const hoverBob = (isAirborne && !isJumpMob) ? Math.sin(st.tick * 0.25 + idx) * 0.12 : 0;
-        if (ud.bodyRoot) {
-          ud.bodyRoot.position.y = airH + hoverBob;
-          const sy = 1.0 + ud.jumpSquash;
-          const sxz = 1.0 - ud.jumpSquash * 0.45;
-          ud.bodyRoot.scale.set(sxz, sy, sxz);
-        }
-        // 地面陰影依高度縮小（對齊 art-style-spec.md：陰影留於地面並依高度縮小！）
-        if (ud.shadowDisc) {
-          const shScale = Math.max(0.32, 1.0 / (1.0 + airH * 0.18));
-          ud.shadowDisc.scale.setScalar(shScale);
-        }
-
-        // 左右雙翼高速振翅拍動 + 滯空腳底噴氣/火焰尾跡！
-        if (ud.leftWingPivot && ud.rightWingPivot) {
-          const flapSpeed = isAirborne ? 0.68 : 0.14;
-          const flapAmp = isAirborne ? 0.62 : 0.12;
-          const flap = Math.sin(st.tick * flapSpeed + idx) * flapAmp;
-          const lift = Math.cos(st.tick * flapSpeed + idx) * (isAirborne ? 0.22 : 0.05);
-          ud.leftWingPivot.rotation.set(0, 0.28 + flap, 0.12 + lift);
-          ud.rightWingPivot.rotation.set(0, -(0.28 + flap), -(0.12 + lift));
-        }
-        if (isAirborne && Math.random() < 0.35) {
-          if (f.power_id === "fire_bird") {
-            this.pFire.emit({
-              x: f.x + (Math.random() - 0.5) * 0.5, y: wz - 0.1, z: f.y + (Math.random() - 0.5) * 0.5,
-              vx: 0, vy: -2.2, vz: 0, drag: 2.0, rise: -0.5, life: 0.32, s0: 0.6, s1: 0.15, pop: 0.02,
-            });
-          } else {
-            this.pPuff.emit({
-              x: f.x + (Math.random() - 0.5) * 0.5, y: wz - 0.1, z: f.y + (Math.random() - 0.5) * 0.5,
-              vx: (Math.random() - 0.5) * 0.8, vy: -1.8, vz: (Math.random() - 0.5) * 0.8,
-              drag: 2.5, rise: 0, life: 0.32, s0: 0.45, s1: 0.12, color: 0xE0F2FE, pop: 0.02,
-            });
-          }
-        }
-
-        // 受擊檢測 → 暖白閃光（0.18s）+ 身體後仰 16° 彈性回正
-        if (f.hp < ud.prevHp - 0.1 || f.energy < ud.prevEnergy - 2.0) {
-          ud.hitFlash = 1.0;
-          ud.knockTiltX = -0.28;
-        }
-        ud.prevHp = f.hp; ud.prevEnergy = f.energy;
-        ud.hitFlash = Math.max(0, ud.hitFlash - 0.16 * dtScale);
-        ud.knockTiltX *= Math.pow(0.76, dtScale);
-
-        const statuses = f.statuses || [];
-        const isStunned = statuses.includes("STUN") || statuses.includes("PARALYZE");
-        const isSleeping = statuses.includes("SLEEP");
-
-        // 走路/奔跑/空中/待機動作系統
-        const moved = Math.hypot(f.x - ud.prevX, f.y - ud.prevY);
-        ud.prevX = f.x; ud.prevY = f.y;
-        if (moved > 0.02 && !isAirborne) ud.walkPhase += Math.min(0.65, 0.25 + moved * 0.45);
-        else ud.walkPhase *= 0.82;
-
-        const idleBreath = Math.sin(st.tick * 0.14 + idx) * 0.03;
-        const swing = (moved > 0.02 && !isAirborne) ? Math.sin(ud.walkPhase) * Math.min(0.85, 0.45 + moved * 0.45) : 0;
-        const bob = (moved > 0.02 && !isAirborne) ? Math.abs(Math.sin(ud.walkPhase)) * 0.14 : idleBreath;
-
-        ud.bodyTilt.position.y = bob - (f.defending ? 0.08 : 0) - ((f.casting || f.switching) ? 0.06 : 0);
-        ud.bodyTilt.rotation.y = 0;
-        ud.bodyTilt.rotation.z = isStunned ? Math.sin(st.tick * 0.6) * 0.22 : 0;
-        ud.headPivot.rotation.x = isSleeping ? 0.45 : ((f.casting || f.switching) ? 0.28 : 0);
-        ud.headPivot.rotation.z = isStunned ? Math.cos(st.tick * 0.5) * 0.18 : 0;
-
-        if (isJumpMob) {
-          // 跳躍拋物線姿態：前傾屈膝收腿、落地前張開雙腿緩衝
-          const airMax = Math.max(1, f.z_air_max || 18);
-          const jp = 1.0 - ((f.z_air_timer || 0) / airMax);
-          ud.bodyTilt.rotation.x = (jp < 0.5 ? 0.28 : 0.10) + ud.knockTiltX;
-          ud.leftLegPivot.rotation.x = jp < 0.65 ? 0.78 : -0.32;
-          ud.rightLegPivot.rotation.x = jp < 0.65 ? -0.62 : 0.32;
-        } else if (isAirborne) {
-          // 空中飛行俯衝姿態：身體前傾、雙腿向後收攏流線型
-          ud.bodyTilt.rotation.x = 0.38 + ud.knockTiltX;
-          ud.leftLegPivot.rotation.x = 0.52;
-          ud.rightLegPivot.rotation.x = 0.44;
-        } else if (f.defending) {
-          // 格擋防禦：微蹲扎馬步
-          ud.bodyTilt.rotation.x = -0.06 + ud.knockTiltX;
-          ud.leftLegPivot.rotation.x = -0.22;
-          ud.rightLegPivot.rotation.x = 0.22;
-        } else {
-          ud.bodyTilt.rotation.x = (moved > 0.02 ? Math.min(0.24, 0.08 + moved * 0.18) : 0) + (isSleeping ? 0.3 : 0) + ud.knockTiltX;
-          ud.leftLegPivot.rotation.x = swing;
-          ud.rightLegPivot.rotation.x = -swing;
-        }
-
-        // 手臂與武器三段式前後搖動作（前搖 Windup 蓄力 → 擊發 Active 爆發 → 後搖 Recovery 收勢！）
-        if (f.attack_anim_ticks > 0) {
-          const aStyle = f.attack_anim_style || "SLASH";
-          const maxT = Math.max(8, f.attack_anim_max || 12);
-          const p = 1.0 - (f.attack_anim_ticks / maxT); // 0 → 1 完整動作進度
-
-          if (aStyle === "SLAM") {
-            if (p < 0.34) {
-              const w = p / 0.34;
-              ud.bodyTilt.rotation.x = -0.28 * w; // 明顯後仰高舉重鎚！
-              ud.rightArmPivot.rotation.set(-2.9 * w, 0, -0.2);
-              ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.2);
-            } else if (p < 0.62) {
-              const a = (p - 0.34) / 0.28;
-              ud.bodyTilt.rotation.x = -0.28 + 0.68 * a; // 全力前撲砸地！
-              ud.rightArmPivot.rotation.set(-2.9 + 3.25 * a, 0, -0.15);
-              ud.leftArmPivot.rotation.set(-2.7 + 3.0 * a, 0, 0.15);
-            } else {
-              const r = (p - 0.62) / 0.38;
-              ud.bodyTilt.rotation.x = 0.40 * (1 - r);
-              ud.rightArmPivot.rotation.set(0.35 * (1 - r), 0, -0.1 * (1 - r));
-              ud.leftArmPivot.rotation.set(0.30 * (1 - r), 0, 0.1 * (1 - r));
-            }
-          } else if (aStyle === "THRUST" || aStyle === "STAB") {
-            if (p < 0.30) {
-              const w = p / 0.30;
-              ud.bodyTilt.rotation.y = 0.48 * w; // 側身蓄力拉槍！
-              ud.bodyTilt.rotation.x = -0.12 * w;
-              ud.rightArmPivot.rotation.set(-0.35 - 0.5 * w, 0, -0.35 * w);
-              ud.leftArmPivot.rotation.set(-0.8 * w, 0, 0.2);
-            } else if (p < 0.58) {
-              const a = (p - 0.30) / 0.28;
-              ud.bodyTilt.rotation.y = 0.48 - 0.98 * a; // 極速前刺過衝！
-              ud.bodyTilt.rotation.x = -0.12 + 0.40 * a;
-              ud.rightArmPivot.rotation.set(-1.65, 0, 0);
-              ud.leftArmPivot.rotation.set(0.55 * a, 0, 0.25);
-            } else {
-              const r = (p - 0.58) / 0.42;
-              ud.bodyTilt.rotation.y = -0.50 * (1 - r);
-              ud.bodyTilt.rotation.x = 0.28 * (1 - r);
-              ud.rightArmPivot.rotation.set(-1.65 * (1 - r), 0, 0);
-              ud.leftArmPivot.rotation.set(0.55 * (1 - r), 0, 0.25 * (1 - r));
-            }
-          } else if (aStyle === "WHIP" || aStyle === "SLASH") {
-            if (p < 0.30) {
-              const w = p / 0.30;
-              ud.bodyTilt.rotation.y = 0.55 * w; // 明顯扭腰蓄力舉刀！
-              ud.bodyTilt.rotation.x = -0.15 * w;
-              ud.rightArmPivot.rotation.set(-1.7 * w, 0, -1.25 * w);
-              ud.leftArmPivot.rotation.set(-0.6 * w, 0, 0.3);
-            } else if (p < 0.58) {
-              const a = (p - 0.30) / 0.28;
-              ud.bodyTilt.rotation.y = 0.55 - 1.25 * a; // 橫掃爆發甩斬！
-              ud.bodyTilt.rotation.x = -0.15 + 0.42 * a;
-              ud.rightArmPivot.rotation.set(-1.25, 0, -1.25 + 2.65 * a);
-              ud.leftArmPivot.rotation.set(0.45 * a, 0, 0.25);
-            } else {
-              const r = (p - 0.58) / 0.42;
-              ud.bodyTilt.rotation.y = -0.70 * (1 - r); // 順勢停頓收勢！
-              ud.bodyTilt.rotation.x = 0.27 * (1 - r);
-              ud.rightArmPivot.rotation.set(-1.25 * (1 - r), 0, 1.40 * (1 - r));
-              ud.leftArmPivot.rotation.set(0.45 * (1 - r), 0, 0.2 * (1 - r));
-            }
-          } else {
-            // SHOOT / ARROW / SPREAD / FLAME / CANNON / WAVE：舉槍瞄準前搖 → 後座力上揚 → 回穩
-            if (p < 0.25) {
-              const w = p / 0.25;
-              ud.bodyTilt.rotation.x = 0.10 * w;
-              ud.rightArmPivot.rotation.set(-1.55, 0, 0);
-              ud.leftArmPivot.rotation.set(-1.35, 0, -0.2);
-            } else if (p < 0.55) {
-              const a = (p - 0.25) / 0.30;
-              ud.bodyTilt.rotation.x = 0.10 - 0.32 * Math.sin(a * Math.PI); // 明顯槍口後座力後仰！
-              ud.rightArmPivot.rotation.set(-1.55 - 0.45 * Math.sin(a * Math.PI), 0, 0);
-              ud.leftArmPivot.rotation.set(-1.35 - 0.25 * Math.sin(a * Math.PI), 0, -0.2);
-            } else {
-              const r = (p - 0.55) / 0.45;
-              ud.bodyTilt.rotation.x = 0.05 * (1 - r);
-              ud.rightArmPivot.rotation.set(-1.55 * (1 - r), 0, 0);
-              ud.leftArmPivot.rotation.set(-1.35 * (1 - r), 0, -0.2 * (1 - r));
-            }
-          }
-        } else if (f.defending) {
-          // 格擋姿勢：左手橫胸護盾、右手收力
-          ud.leftArmPivot.rotation.set(-1.15, 0, -0.65);
-          ud.rightArmPivot.rotation.set(-0.65, 0, 0.35);
-        } else if (f.casting || f.switching) {
-          // 販賣機讀條 / 換裝操作姿勢：雙手前伸微動
-          const w = Math.sin(st.tick * 0.55) * 0.18;
-          ud.leftArmPivot.rotation.set(-0.95 + w, 0, -0.25);
-          ud.rightArmPivot.rotation.set(-0.95 - w, 0, 0.25);
-        } else if (isAirborne) {
-          ud.leftArmPivot.rotation.set(-0.35, 0, 0.55);
-          ud.rightArmPivot.rotation.set(-0.45, 0, -0.45);
-        } else {
-          ud.leftArmPivot.rotation.set(-swing * 0.85, 0, 0.05);
-          ud.rightArmPivot.rotation.set(swing * 0.85, 0, -0.05);
-        }
-        if (ud.wingPivot) {
-          ud.wingPivot.rotation.z = Math.sin(st.tick * (isAirborne ? 0.55 : 0.25)) * (isAirborne ? 0.42 : 0.08);
-        }
-
-        // 低血量紅閃 / 格擋微藍 / 隱身半透明 / 受擊暖白提亮
-        const lowPeriod = (f.energy < 15) ? 2 : 3;
-        const lowFlash = f.low_energy_fx && Math.floor(st.tick / lowPeriod) % 2 === 0;
-        ud.matteMat.userData.uTint.value.setHex(lowFlash ? 0xFF3B3B : (f.defending ? 0x7DD3FC : 0xFFFFFF));
-        ud.matteMat.userData.uFlash.value = ud.hitFlash;
-        const alpha = f.stealthed ? 0.35 : 1.0;
-        ud.matteMat.transparent = alpha < 1.0;
-        ud.matteMat.opacity = alpha;
-
-        // 腳底光環呼吸動畫（特殊形態更明顯）
-        const pulse = 1.0 + Math.sin(st.tick * 0.22 + idx) * (f.form === "SPECIAL" ? 0.08 : 0.035);
-        ud.footRing.scale.setScalar(pulse);
-        if (f.form === "SPECIAL" && Math.random() < 0.25) {
-          this.pSpark.emit({
-            x: f.x + (Math.random() - 0.5) * 1.1, y: wz + 0.3, z: f.y + (Math.random() - 0.5) * 1.1,
-            vx: 0, vy: 2.8, vz: 0, g: 0, drag: 1.5, life: 0.35, s0: 0.65, s1: 0.15, color: 0xFEF08A, pop: 0.03,
-          });
-        }
-
-        // 全 7 種異常狀態 3D 視覺回饋（FREEZE 冰晶牢籠、STUN 旋轉星環、SLEEP Zzz+紫泡、WET 水漬+滴水、BURN 火團+餘燼、PARALYZE 抽搐+電弧、POISON 毒環+毒泡）
-        const hasFreeze = statuses.includes("FREEZE") || statuses.includes("FROZEN");
-        const hasStun = statuses.includes("STUN");
-        const hasSleep = statuses.includes("SLEEP");
-        const hasWet = statuses.includes("WET");
-        const hasBurn = statuses.includes("BURN");
-        const hasParalyze = statuses.includes("PARALYZE") || statuses.includes("PARALYZED");
-        const hasPoison = statuses.includes("POISON");
-
-        if (ud.iceCage) {
-          ud.iceCage.visible = hasFreeze;
-          if (hasFreeze && Math.random() < 0.22) {
-            this.pPuff.emit({
-              x: f.x + (Math.random() - 0.5) * 1.0, y: wz + 0.7 + Math.random() * 0.8, z: f.y + (Math.random() - 0.5) * 1.0,
-              vx: (Math.random() - 0.5) * 0.5, vy: 0.6, vz: (Math.random() - 0.5) * 0.5,
-              drag: 2.0, rise: 0.4, life: 0.45, s0: 0.45, s1: 0.1, color: 0xE0F2FE, pop: 0.04,
-            });
-          }
-        }
-        if (ud.stunRing) {
-          ud.stunRing.visible = hasStun;
-          if (hasStun) {
-            ud.stunRing.rotation.y = st.tick * 0.28;
-            ud.stunRing.position.y = 2.45 + Math.sin(st.tick * 0.35) * 0.08;
-          }
-        }
-        if (ud.sleepZ) {
-          ud.sleepZ.visible = hasSleep;
-          if (hasSleep) {
-            const bob = Math.sin(st.tick * 0.16);
-            ud.sleepZ.position.set(0.45 + bob * 0.08, 2.35 + bob * 0.16, 0);
-            ud.sleepZ.rotation.y = Math.sin(st.tick * 0.1) * 0.4;
-          }
-        }
-        if (ud.wetRing) {
-          ud.wetRing.visible = hasWet;
-          if (hasWet) {
-            const wp = 1.0 + Math.sin(st.tick * 0.24) * 0.06;
-            ud.wetRing.scale.setScalar(wp);
-          }
-        }
-        if (ud.poisonRing) {
-          ud.poisonRing.visible = hasPoison;
-          if (hasPoison) {
-            const pp = 1.0 + Math.sin(st.tick * 0.3) * 0.08;
-            ud.poisonRing.scale.setScalar(pp);
-          }
-        }
-
-        // 麻痺高頻抽搐 + 迷你電弧 + 黃電花
-        if (hasParalyze) {
-          ud.bodyTilt.position.x = (Math.random() - 0.5) * 0.14;
-          ud.bodyTilt.position.z = (Math.random() - 0.5) * 0.14;
-          if (Math.random() < 0.36) {
-            this.emitSparks(f.x, f.y, wz + 1.0, 3, 0xFACC15, 7);
-          }
-          if (Math.random() < 0.10) {
-            const a = Math.random() * Math.PI * 2;
-            this.spawnLightning3D(f.x + Math.cos(a) * 0.65, f.y + Math.sin(a) * 0.65, wz + 0.3, f.x - Math.cos(a) * 0.65, f.y - Math.sin(a) * 0.65);
-          }
-        } else {
-          ud.bodyTilt.position.x = 0;
-          ud.bodyTilt.position.z = 0;
-        }
-
-        if (hasBurn) {
-          if (Math.random() < 0.40) {
-            this.pFire.emit({
-              x: f.x + (Math.random() - 0.5) * 0.75, y: wz + 0.85, z: f.y + (Math.random() - 0.5) * 0.75,
-              vx: (Math.random() - 0.5) * 1.1, vy: 2.4, vz: (Math.random() - 0.5) * 1.1,
-              drag: 2.0, rise: 0.9, life: 0.36, s0: 0.62, s1: 0.16, pop: 0.03,
-            });
-          }
-          if (Math.random() < 0.20) {
-            this.pSpark.emit({
-              x: f.x + (Math.random() - 0.5) * 0.7, y: wz + 1.2, z: f.y + (Math.random() - 0.5) * 0.7,
-              vx: (Math.random() - 0.5) * 1.8, vy: 3.5, vz: (Math.random() - 0.5) * 1.8,
-              g: 3, drag: 1.5, life: 0.38, s0: 0.5, s1: 0.12, color: 0xFEF08A, pop: 0.02,
-            });
-          }
-        }
-        if (hasWet && Math.random() < 0.28) {
-          // 潮濕：周身滴落水藍體素水滴
-          this.pChip.emit({
-            x: f.x + (Math.random() - 0.5) * 0.8, y: wz + 1.1 + Math.random() * 0.5, z: f.y + (Math.random() - 0.5) * 0.8,
-            vx: (Math.random() - 0.5) * 0.8, vy: 0.4, vz: (Math.random() - 0.5) * 0.8,
-            g: 14, drag: 0.5, life: 0.45, s0: 0.55, s1: 0.25, color: 0x38BDF8,
-            sx: 3, sy: 3, sz: 3, floor: wz + 0.08, pop: 0.02,
-          });
-        }
-        if (hasPoison && Math.random() < 0.32) {
-          // 中毒：毒綠＋暗紫雙色泡泡升騰
-          this.pPuff.emit({
-            x: f.x + (Math.random() - 0.5) * 0.8, y: wz + 0.85, z: f.y + (Math.random() - 0.5) * 0.8,
-            vx: (Math.random() - 0.5) * 0.6, vy: 1.5, vz: (Math.random() - 0.5) * 0.6,
-            drag: 1.5, rise: 0.8, life: 0.58, s0: 0.48, s1: 0.82,
-            color: Math.random() < 0.5 ? 0x84CC16 : 0xA855F7, pop: 0.06,
-          });
-        }
-        if (hasSleep && Math.random() < 0.20) {
-          this.pPuff.emit({
-            x: f.x + 0.3, y: wz + 2.0, z: f.y,
-            vx: 0.2, vy: 0.85, vz: 0, drag: 1.0, rise: 0.9, life: 0.68, s0: 0.42, s1: 0.78, color: 0xC084FC, pop: 0.08,
-          });
-        }
+        animSt.prevEnergy = f.energy;
       });
       for (const [id, rig] of this.fighterMeshes) {
-        if (!seenF.has(id)) { this.dynamicGroup.remove(rig); disposeRig(rig); this.fighterMeshes.delete(id); }
+        if (!seenF.has(id)) {
+          const fObj = st.fighters.find(x => x.id === id);
+          if (!fObj || fObj.form === "ELIMINATED") {
+            this.dynamicGroup.remove(rig); disposeRig(rig); this.fighterMeshes.delete(id);
+          }
+        }
       }
 
-      // 8. 0.05m 精細體素投射物 + 實心點陣體素拖尾塊
-      const seenProj = new Set();
+      // 8. 0.05m 精細體素投射物（目標同步，由 updateAnimations 做 60fps 外插）
+      const seenProj = this._seenProj; seenProj.clear();
       for (const p of st.projectiles) {
         seenProj.add(p.id);
         const wz = p.z === 1 ? 4.8 : 1.25;
@@ -3675,18 +3511,23 @@
           m.userData.style = p.style || "SHOOT";
           m.userData.element = p.element;
           m.userData.lastX = p.x; m.userData.lastY = p.y; m.userData.lastZ = wz;
+          m.userData.spawnAge = 0;
+          m.position.set(p.x, wz, p.y);
+          m.scale.setScalar(0.3);
           this.dynamicGroup.add(m);
           this.projMeshes.set(p.id, m);
         }
         const m = this.projMeshes.get(p.id);
         const vx = p.vx ?? (p.x - m.userData.lastX);
         const vy = p.vy ?? (p.y - m.userData.lastY);
-        m.position.set(p.x, wz, p.y);
+        m.userData.vx = vx;
+        m.userData.vy = vy;
+        m.userData.targetX = p.x;
+        m.userData.targetY = p.y;
+        m.userData.targetZ = wz;
         if (Math.hypot(vx, vy) > 0.001) m.rotation.y = Math.atan2(vx, vy);
-        if (p.style === "FLAME" || p.style === "CANNON") m.rotation.z += 0.25;
         m.userData.lastX = p.x; m.userData.lastY = p.y; m.userData.lastZ = wz;
 
-        // 實心點陣體素尾跡（Minecraft Dungeons 風格！）
         const pal = elementColors(p.element);
         if (p.style === "FLAME" || p.style === "CANNON") {
           this.pFire.emit({
@@ -3720,6 +3561,474 @@
       }
 
       this.processNewVfx(st.vfx, replayMode);
+    }
+
+    getInterpolatedEntityPos(kind, id) {
+      if (kind === "fighter") {
+        const st = this.fighterAnimState.get(id);
+        if (st) return { x: st.visualX, y: st.visualY, elev: st.visualElev, yaw: st.visualYaw };
+      } else if (kind === "monster") {
+        const rig = this.monsterMeshes.get(id);
+        if (rig) return { x: rig.userData.visualX, y: rig.userData.visualY, elev: 0, yaw: rig.userData.visualYaw };
+      }
+      return null;
+    }
+
+    updateAnimations(dt) {
+      this.animClock += dt;
+      const dtScale = Math.min(3.0, dt * 20.0);
+      const posLerp = 1.0 - Math.exp(-22.0 * dt);
+      const yawLerp = 1.0 - Math.exp(-18.0 * dt);
+
+      // 1. 怪物 60fps 平滑位移、轉向、重生、睡眠/控場與攻擊分型動畫
+      for (const [, rig] of this.monsterMeshes) {
+        const ud = rig.userData;
+        const m = ud.lastSnap;
+        if (!m) continue;
+        ud.animTime = (ud.animTime || 0) + dt;
+        ud.visualX += (ud.targetX - ud.visualX) * posLerp;
+        ud.visualY += (ud.targetY - ud.visualY) * posLerp;
+        let dYaw = ud.targetYaw - ud.visualYaw;
+        dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+        ud.visualYaw += dYaw * yawLerp;
+
+        ud.hitFlash = Math.max(0, ud.hitFlash - 2.8 * dt);
+        ud.matteMat.userData.uFlash.value = ud.hitFlash;
+
+        const mMoved = Math.hypot(ud.targetX - ud.visualX, ud.targetY - ud.visualY) + Math.hypot(m.x - (ud.prevX ?? m.x), m.y - (ud.prevY ?? m.y));
+        const isMoving = mMoved > 0.03;
+        ud.moveBlend = (ud.moveBlend || 0) + ((isMoving ? 1.0 : 0.0) - (ud.moveBlend || 0)) * (1.0 - Math.exp(-14.0 * dt));
+        if (ud.moveBlend > 0.02) ud.stepPhase = (ud.stepPhase || 0) + (6.5 + ud.moveBlend * 5.0) * dt;
+        const mSwing = Math.sin(ud.stepPhase || 0) * 0.68 * ud.moveBlend;
+        const stomp = Math.abs(Math.sin(ud.stepPhase || 0)) * (m.is_boss ? 0.24 : 0.14) * ud.moveBlend + Math.sin(this.animClock * 2.8) * 0.035 * (1 - ud.moveBlend);
+
+        const spawnT = m.spawn_anim_ticks || 0;
+        const spawnMax = Math.max(1, m.spawn_anim_max || (m.is_boss ? 24 : 20));
+        if (spawnT > 0) {
+          const sp = 1.0 - Math.min(1.0, spawnT / spawnMax);
+          const sc = 0.15 + 0.85 * sp;
+          rig.scale.set(sc, sc, sc);
+          rig.position.set(ud.visualX, -1.2 * (1.0 - sp), ud.visualY);
+          rig.rotation.y = sp * Math.PI * 2.5;
+        } else {
+          rig.scale.set(1, 1, 1);
+          rig.position.set(ud.visualX, 0, ud.visualY);
+          rig.rotation.y = ud.visualYaw;
+        }
+
+        const mSts = m.statuses || [];
+        const hasFreeze = mSts.includes("FREEZE");
+        const hasSleep = mSts.includes("SLEEP");
+        const hasStun = mSts.includes("STUN");
+        const hasBurn = mSts.includes("BURN");
+        const hasParalyze = mSts.includes("PARALYZE");
+        const hasPoison = mSts.includes("POISON");
+        const hasWet = mSts.includes("WET");
+
+        if (hasFreeze) { ud.matteMat.emissive.setHex(0x22D3EE); ud.matteMat.emissiveIntensity = 0.45; }
+        else if (hasSleep) { ud.matteMat.emissive.setHex(0xA855F7); ud.matteMat.emissiveIntensity = 0.35; }
+        else if (hasStun) { ud.matteMat.emissive.setHex(0xFBBF24); ud.matteMat.emissiveIntensity = 0.35; }
+        else if (hasBurn) { ud.matteMat.emissive.setHex(0xF97316); ud.matteMat.emissiveIntensity = 0.38; }
+        else if (hasParalyze) { ud.matteMat.emissive.setHex(0xFACC15); ud.matteMat.emissiveIntensity = 0.40; }
+        else if (hasPoison) { ud.matteMat.emissive.setHex(0x7E22CE); ud.matteMat.emissiveIntensity = 0.32; }
+        else { ud.matteMat.emissive.setHex(0x000000); ud.matteMat.emissiveIntensity = 0.0; }
+
+        if (ud.iceCage) ud.iceCage.visible = hasFreeze;
+        if (ud.stunRing) { ud.stunRing.visible = hasStun; if (hasStun) ud.stunRing.rotation.y += 5.0 * dt; }
+        if (ud.sleepZ) { ud.sleepZ.visible = hasSleep; if (hasSleep) ud.sleepZ.rotation.y = Math.sin(this.animClock * 2.5) * 0.4; }
+        if (ud.wetRing) ud.wetRing.visible = hasWet;
+        if (ud.poisonRing) ud.poisonRing.visible = hasPoison;
+
+        if (hasFreeze) {
+          ud.bodyTilt.rotation.set(0, 0, 0);
+          continue;
+        }
+        ud.bodyTilt.position.y = stomp;
+        ud.bodyTilt.position.x = hasParalyze ? (Math.random() - 0.5) * 0.14 : 0;
+        ud.leftLegPivot.rotation.x = mSwing;
+        ud.rightLegPivot.rotation.x = -mSwing;
+
+        if (m.attack_anim_ticks > 0) {
+          const maxT = Math.max(8, m.attack_anim_max || 14);
+          const subT = Math.max(0, m.attack_anim_ticks - Math.min(1.0, ud.animTime * 20.0));
+          const p = Math.min(1.0, Math.max(0.0, 1.0 - (subT / maxT)));
+          if (m.kind === "RANGED") {
+            // 遠程怪：舉臂瞄準蓄力 → 射擊後座力
+            const rec = p < 0.4 ? (p / 0.4) * 0.15 : Math.sin(((p - 0.4) / 0.6) * Math.PI) * -0.3;
+            ud.bodyTilt.rotation.x = rec;
+            ud.rightArmPivot.rotation.set(-1.55 + rec * 1.4, 0, -0.15);
+            ud.leftArmPivot.rotation.set(-0.9, 0, 0.2);
+          } else if (m.kind === "CHARGER") {
+            // 衝鋒怪：壓低身軀前衝撞擊
+            ud.bodyTilt.rotation.x = Math.sin(p * Math.PI) * 0.58;
+            ud.leftArmPivot.rotation.set(-1.2 * Math.sin(p * Math.PI), 0, 0.35);
+            ud.rightArmPivot.rotation.set(-1.2 * Math.sin(p * Math.PI), 0, -0.35);
+          } else if (p < 0.35) {
+            const w = p / 0.35;
+            ud.bodyTilt.rotation.x = -0.32 * w;
+            ud.headPivot.rotation.x = -0.25 * w;
+            ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.35 * w);
+            ud.rightArmPivot.rotation.set(-2.7 * w, 0, -0.35 * w);
+          } else if (p < 0.65) {
+            const a = (p - 0.35) / 0.30;
+            ud.bodyTilt.rotation.x = -0.32 + 0.72 * a;
+            ud.headPivot.rotation.x = -0.25 + 0.45 * a;
+            ud.leftArmPivot.rotation.set(-2.7 + 3.1 * a, 0, 0.35 * (1 - a));
+            ud.rightArmPivot.rotation.set(-2.7 + 3.1 * a, 0, -0.35 * (1 - a));
+          } else {
+            const r = (p - 0.65) / 0.35;
+            ud.bodyTilt.rotation.x = 0.40 * (1 - r);
+            ud.headPivot.rotation.x = 0.20 * (1 - r);
+            ud.leftArmPivot.rotation.set(0.40 * (1 - r), 0, 0);
+            ud.rightArmPivot.rotation.set(0.40 * (1 - r), 0, 0);
+          }
+        } else {
+          ud.bodyTilt.rotation.x = 0.14 * ud.moveBlend + (hasSleep ? 0.32 : 0);
+          ud.headPivot.rotation.x = hasSleep ? 0.45 : 0;
+          ud.leftArmPivot.rotation.set(hasSleep ? -0.35 : (-mSwing * 0.85), 0, 0.12);
+          ud.rightArmPivot.rotation.set(hasSleep ? -0.35 : (mSwing * 0.85), 0, -0.12);
+        }
+      }
+
+      // 2. 參戰者 60fps 平滑位移、轉向、起落、振翅、武器分型連擊、異常與變身過渡
+      for (const [, rig] of this.fighterMeshes) {
+        const ud = rig.userData;
+        const f = ud.lastSnap;
+        const anim = ud.anim;
+        if (!f || !anim || !rig.visible) continue;
+        ud.tickAge = (ud.tickAge || 0) + dt;
+        const idx = ud.idx || 0;
+
+        // 位置與朝向 60fps 平滑插值（衝刺期間更高速滑行）
+        const dashBoost = (f.dash_anim_ticks || 0) > 0 ? (1.0 - Math.exp(-32.0 * dt)) : posLerp;
+        anim.visualX += (f.x - anim.visualX) * dashBoost;
+        anim.visualY += (f.y - anim.visualY) * dashBoost;
+        const targetYaw = Math.atan2(f.facing_x || 0, f.facing_y || 1) + Math.PI;
+        let dYaw = targetYaw - anim.visualYaw;
+        dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+        anim.visualYaw += dYaw * yawLerp;
+
+        const groundElev = f.standing_elev || 0.0;
+        const targetElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : groundElev);
+        const elevRate = targetElev > anim.visualElev ? 16.0 : 14.0;
+        anim.visualElev += (targetElev - anim.visualElev) * (1.0 - Math.exp(-elevRate * dt));
+        if (Math.abs(targetElev - anim.visualElev) < 0.02) anim.visualElev = targetElev;
+
+        const airH = Math.max(0, anim.visualElev - groundElev);
+        const isAirborne = airH > 0.22 || (f.z_layer === 1 && groundElev < 0.1);
+        const isJumpMob = isAirborne && (f.z_mobility_kind === "JUMP" || f.z_mobility_kind === "FALL");
+        if (anim.wasAirborne && airH <= 0.12 && (f.z_air_timer <= 0 || f.z_layer === 0)) {
+          anim.jumpSquash = -0.26;
+          this.pRing.emit({ x: anim.visualX, y: groundElev + 0.12, z: anim.visualY, life: 0.30, s0: 0.3, s1: 1.25, color: 0xCBD5E1, pop: 0.02 });
+          this.emitPuffs(anim.visualX, anim.visualY, groundElev + 0.15, 5, 0xE4D4B0, 0.6, 2.8, 0.7);
+        }
+        anim.wasAirborne = isAirborne;
+        anim.jumpSquash *= Math.pow(0.76, dtScale);
+
+        if (anim.transformPop > 0) anim.transformPop = Math.max(0, anim.transformPop - 2.8 * dt);
+        if (anim.blinkPop > 0) anim.blinkPop = Math.max(0, anim.blinkPop - 4.5 * dt);
+        const tPopScale = anim.transformPop > 0 ? (1.0 + Math.sin(anim.transformPop * Math.PI) * 0.22) : 1.0;
+
+        rig.position.set(anim.visualX, groundElev, anim.visualY);
+        rig.rotation.y = anim.visualYaw + (anim.transformPop > 0 ? anim.transformPop * Math.PI * 2 : 0);
+
+        const hoverBob = (isAirborne && !isJumpMob) ? Math.sin(this.animClock * 5.0 + idx) * 0.12 : 0;
+        if (ud.bodyRoot) {
+          ud.bodyRoot.position.y = airH + hoverBob;
+          const bScaleXZ = anim.blinkPop > 0 ? (1.0 - 0.65 * anim.blinkPop) : 1.0;
+          const bScaleY = anim.blinkPop > 0 ? (1.0 + 0.70 * anim.blinkPop) : 1.0;
+          const sy = (1.0 + anim.jumpSquash) * tPopScale * bScaleY;
+          const sxz = (1.0 - anim.jumpSquash * 0.45) * tPopScale * bScaleXZ;
+          ud.bodyRoot.scale.set(sxz, sy, sxz);
+        }
+        if (ud.shadowDisc) {
+          ud.shadowDisc.scale.setScalar(Math.max(0.32, 1.0 / (1.0 + airH * 0.18)));
+        }
+
+        // 振翅過渡（wingAirBlend 平滑起降）
+        anim.wingAirBlend += ((isAirborne ? 1.0 : 0.0) - anim.wingAirBlend) * (1.0 - Math.exp(-10.0 * dt));
+        if (ud.leftWingPivot && ud.rightWingPivot) {
+          const flapSpeed = 3.0 + anim.wingAirBlend * 11.0;
+          const flapAmp = 0.12 + anim.wingAirBlend * 0.52;
+          const flap = Math.sin(this.animClock * flapSpeed + idx) * flapAmp;
+          const lift = Math.cos(this.animClock * flapSpeed + idx) * (0.05 + anim.wingAirBlend * 0.18);
+          ud.leftWingPivot.rotation.set(0, 0.28 + flap, 0.12 + lift);
+          ud.rightWingPivot.rotation.set(0, -(0.28 + flap), -(0.12 + lift));
+        }
+
+        anim.hitFlash = Math.max(0, anim.hitFlash - 3.2 * dt);
+        anim.knockTiltX *= Math.pow(0.76, dtScale);
+        anim.knockTiltZ *= Math.pow(0.76, dtScale);
+
+        const statuses = f.statuses || [];
+        const hasFreeze = statuses.includes("FREEZE") || statuses.includes("FROZEN");
+        const hasStun = statuses.includes("STUN");
+        const hasSleep = statuses.includes("SLEEP");
+        const hasWet = statuses.includes("WET");
+        const hasBurn = statuses.includes("BURN");
+        const hasParalyze = statuses.includes("PARALYZE") || statuses.includes("PARALYZED");
+        const hasPoison = statuses.includes("POISON");
+        const isStunned = hasStun || hasParalyze;
+
+        // 隱身平順淡入/淡出 + 千里眼 / 無敵光環
+        const isStealthed = Boolean(f.stealthed);
+        anim.visualAlpha += ((isStealthed ? 0.28 : 1.0) - anim.visualAlpha) * (1.0 - Math.exp(-10.0 * dt));
+        const lowPeriod = (f.energy < 15) ? 0.12 : 0.22;
+        const lowFlash = f.low_energy_fx && Math.floor(this.animClock / lowPeriod) % 2 === 0;
+        ud.matteMat.userData.uTint.value.setHex(
+          lowFlash ? 0xFF3B3B : (f.defending ? 0x7DD3FC : (isStealthed ? 0x818CF8 : 0xFFFFFF))
+        );
+        ud.matteMat.userData.uFlash.value = anim.hitFlash;
+        const needTrans = anim.visualAlpha < 0.98;
+        if (ud.matteMat.transparent !== needTrans) {
+          ud.matteMat.transparent = needTrans;
+          ud.matteMat.depthWrite = !needTrans;
+          ud.matteMat.needsUpdate = true;
+        }
+        ud.matteMat.opacity = anim.visualAlpha;
+        if (ud.ringMat) ud.ringMat.opacity = 0.22 + (anim.visualAlpha - 0.28) * 0.92;
+        if (ud.xrayRing) {
+          const showXray = (f.xray_radius || 0) > 10.0 && f.is_human;
+          ud.xrayRing.visible = showXray;
+          if (showXray) {
+            const xp = 1.4 + ((this.animClock * 1.6) % 1.0) * 2.2;
+            ud.xrayRing.scale.setScalar(xp);
+            ud.xrayMat.opacity = Math.max(0.05, 0.55 * (1.0 - (xp - 1.4) / 2.2));
+          }
+        }
+        if (ud.invulnRing) {
+          ud.invulnRing.visible = Boolean(f.invuln);
+          if (f.invuln) ud.invulnRing.rotation.y += 4.5 * dt;
+        }
+        if (ud.iceCage) {
+          ud.iceCage.visible = hasFreeze;
+          if (hasFreeze) ud.iceCage.scale.setScalar(0.95 + Math.sin(this.animClock * 6.0) * 0.03);
+        }
+        if (ud.stunRing) {
+          ud.stunRing.visible = hasStun;
+          if (hasStun) {
+            ud.stunRing.rotation.y += 5.5 * dt;
+            ud.stunRing.position.y = 2.45 + Math.sin(this.animClock * 7.0) * 0.08;
+          }
+        }
+        if (ud.sleepZ) {
+          ud.sleepZ.visible = hasSleep;
+          if (hasSleep) {
+            const bobZ = Math.sin(this.animClock * 3.2);
+            ud.sleepZ.position.set(0.45 + bobZ * 0.08, 2.35 + bobZ * 0.16, 0);
+            ud.sleepZ.rotation.y = Math.sin(this.animClock * 2.0) * 0.4;
+          }
+        }
+        if (ud.wetRing) { ud.wetRing.visible = hasWet; if (hasWet) ud.wetRing.scale.setScalar(1.0 + Math.sin(this.animClock * 4.8) * 0.06); }
+        if (ud.poisonRing) { ud.poisonRing.visible = hasPoison; if (hasPoison) ud.poisonRing.scale.setScalar(1.0 + Math.sin(this.animClock * 6.0) * 0.08); }
+        const pulse = 1.0 + Math.sin(this.animClock * 4.4 + idx) * (f.special_form ? 0.08 : 0.035);
+        ud.footRing.scale.setScalar(pulse);
+
+        // 凍結狀態定格全身動作
+        if (hasFreeze) {
+          ud.bodyTilt.position.set(0, 0, 0);
+          continue;
+        }
+
+        // 移動混合與單調遞增 walkPhase（不再因歸零倒帶！）
+        const spd = Math.hypot(f.vx || 0, f.vy || 0);
+        const isMoving = spd > 0.02 || Math.hypot(f.x - anim.visualX, f.y - anim.visualY) > 0.08;
+        const targetBlend = (isMoving && !isAirborne) ? 1.0 : 0.0;
+        anim.moveBlend += (targetBlend - anim.moveBlend) * (1.0 - Math.exp(-14.0 * dt));
+        const strideRate = (f.overdrive ? 16.0 : 11.5) + Math.min(6.0, spd * 6.0);
+        if (anim.moveBlend > 0.02) anim.walkPhase += strideRate * dt;
+
+        const idleBreath = Math.sin(this.animClock * 2.8 + idx) * 0.03 * (1 - anim.moveBlend);
+        const swing = Math.sin(anim.walkPhase) * 0.78 * anim.moveBlend;
+        const bob = Math.abs(Math.sin(anim.walkPhase)) * 0.14 * anim.moveBlend + idleBreath;
+
+        ud.bodyTilt.position.y = bob - (f.defending ? 0.08 : 0) - ((f.casting || f.switching) ? 0.06 : 0);
+        ud.bodyTilt.position.x = hasParalyze ? (Math.random() - 0.5) * 0.14 : 0;
+        ud.bodyTilt.position.z = hasParalyze ? (Math.random() - 0.5) * 0.14 : 0;
+        ud.bodyTilt.rotation.y = 0;
+
+        // 空中轉向傾斜 (banking roll)
+        anim.bankRoll += ((isAirborne ? Math.max(-0.32, Math.min(0.32, dYaw * 1.4)) : 0) - anim.bankRoll) * (1.0 - Math.exp(-10.0 * dt));
+        ud.bodyTilt.rotation.z = (isStunned ? Math.sin(this.animClock * 12.0) * 0.22 : anim.bankRoll) + anim.knockTiltZ;
+        ud.headPivot.rotation.x = hasSleep ? 0.45 : ((f.casting || f.switching) ? 0.28 : idleBreath * 1.2);
+        ud.headPivot.rotation.z = isStunned ? Math.cos(this.animClock * 10.0) * 0.18 : 0;
+
+        const targetPitch = (f.dash_anim_ticks > 0 ? 0.52 : (f.overdrive ? 0.34 : 0.22 * anim.moveBlend));
+        anim.leanPitch += (targetPitch - anim.leanPitch) * (1.0 - Math.exp(-14.0 * dt));
+
+        if (isJumpMob) {
+          const airMax = Math.max(1, f.z_air_max || 18);
+          const subAir = Math.max(0, (f.z_air_timer || 0) - Math.min(1.0, ud.tickAge * 20.0));
+          const jp = Math.min(1.0, Math.max(0.0, 1.0 - (subAir / airMax)));
+          const isDropPrep = f.pending_finisher_id === "fantasy_drop" || f.pending_finisher_id === "true_final_fantasy_drop";
+          ud.bodyTilt.rotation.x = (isDropPrep ? -0.15 : (jp < 0.5 ? 0.28 : 0.10)) + anim.knockTiltX;
+          ud.leftLegPivot.rotation.x = isDropPrep ? 0.9 : (jp < 0.65 ? 0.78 : -0.32);
+          ud.rightLegPivot.rotation.x = isDropPrep ? 0.9 : (jp < 0.65 ? -0.62 : 0.32);
+        } else if (isAirborne) {
+          ud.bodyTilt.rotation.x = 0.38 + anim.knockTiltX;
+          ud.leftLegPivot.rotation.x = 0.52;
+          ud.rightLegPivot.rotation.x = 0.44;
+        } else if (f.defending) {
+          ud.bodyTilt.rotation.x = -0.06 + anim.knockTiltX;
+          ud.leftLegPivot.rotation.x = -0.22;
+          ud.rightLegPivot.rotation.x = 0.22;
+        } else {
+          ud.bodyTilt.rotation.x = anim.leanPitch + (hasSleep ? 0.3 : 0) + anim.knockTiltX;
+          ud.leftLegPivot.rotation.x = swing;
+          ud.rightLegPivot.rotation.x = -swing;
+        }
+
+        // 武器分型 60fps 連擊 / 射擊 / 技能施法 / 二段必殺蓄力姿勢
+        if (f.attack_anim_ticks > 0) {
+          const aStyle = f.attack_anim_style || "SLASH";
+          const wid = f.weapon_id || "";
+          const comboFlip = (f.attack_combo_step || 0) === 1 ? -1 : 1;
+          const maxT = Math.max(8, f.attack_anim_max || 12);
+          const subAtk = Math.max(0, f.attack_anim_ticks - Math.min(1.0, ud.tickAge * 20.0));
+          const p = Math.min(1.0, Math.max(0.0, 1.0 - (subAtk / maxT)));
+
+          if (aStyle === "SLAM" || wid === "breaker_hammer") {
+            if (p < 0.34) {
+              const w = p / 0.34;
+              ud.bodyTilt.rotation.x = -0.28 * w + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-2.9 * w, 0, -0.2);
+              ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.2);
+            } else if (p < 0.62) {
+              const a = (p - 0.34) / 0.28;
+              ud.bodyTilt.rotation.x = -0.28 + 0.68 * a + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-2.9 + 3.25 * a, 0, -0.15);
+              ud.leftArmPivot.rotation.set(-2.7 + 3.0 * a, 0, 0.15);
+            } else {
+              const r = (p - 0.62) / 0.38;
+              ud.bodyTilt.rotation.x = 0.40 * (1 - r) + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(0.35 * (1 - r), 0, -0.1 * (1 - r));
+              ud.leftArmPivot.rotation.set(0.30 * (1 - r), 0, 0.1 * (1 - r));
+            }
+          } else if (aStyle === "PUNCH" || wid === "creation_gauntlet" || wid === "mole_claws") {
+            const punchArm = comboFlip > 0 ? ud.rightArmPivot : ud.leftArmPivot;
+            const offArm = comboFlip > 0 ? ud.leftArmPivot : ud.rightArmPivot;
+            if (p < 0.28) {
+              const w = p / 0.28;
+              ud.bodyTilt.rotation.y = 0.42 * w * comboFlip;
+              punchArm.rotation.set(-0.4 * w, 0, -0.3 * comboFlip * w);
+              offArm.rotation.set(-0.9, 0, 0.2 * comboFlip);
+            } else if (p < 0.56) {
+              const a = (p - 0.28) / 0.28;
+              ud.bodyTilt.rotation.y = (0.42 - 0.95 * a) * comboFlip;
+              ud.bodyTilt.rotation.x = 0.25 * a + anim.knockTiltX;
+              punchArm.rotation.set(-1.65, 0, 0);
+              offArm.rotation.set(0.35 * a, 0, 0.2 * comboFlip);
+            } else {
+              const r = (p - 0.56) / 0.44;
+              ud.bodyTilt.rotation.y = -0.53 * (1 - r) * comboFlip;
+              punchArm.rotation.set(-1.65 * (1 - r), 0, 0);
+              offArm.rotation.set(0.35 * (1 - r), 0, 0);
+            }
+          } else if (wid === "impact_shield" || wid === "immortal_rock_shield") {
+            const bash = Math.sin(p * Math.PI);
+            ud.bodyTilt.rotation.x = 0.28 * bash + anim.knockTiltX;
+            ud.leftArmPivot.rotation.set(-1.35 * bash, 0, -0.45);
+            ud.rightArmPivot.rotation.set(-0.4, 0, 0.2);
+          } else if (aStyle === "THRUST" || aStyle === "STAB") {
+            if (p < 0.30) {
+              const w = p / 0.30;
+              ud.bodyTilt.rotation.y = 0.48 * w;
+              ud.bodyTilt.rotation.x = -0.12 * w + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-0.35 - 0.5 * w, 0, -0.35 * w);
+              ud.leftArmPivot.rotation.set(-0.8 * w, 0, 0.2);
+            } else if (p < 0.58) {
+              const a = (p - 0.30) / 0.28;
+              ud.bodyTilt.rotation.y = 0.48 - 0.98 * a;
+              ud.bodyTilt.rotation.x = -0.12 + 0.40 * a + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-1.65, 0, 0);
+              ud.leftArmPivot.rotation.set(0.55 * a, 0, 0.25);
+            } else {
+              const r = (p - 0.58) / 0.42;
+              ud.bodyTilt.rotation.y = -0.50 * (1 - r);
+              ud.bodyTilt.rotation.x = 0.28 * (1 - r) + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-1.65 * (1 - r), 0, 0);
+              ud.leftArmPivot.rotation.set(0.55 * (1 - r), 0, 0.25 * (1 - r));
+            }
+          } else if (aStyle === "WHIP" || aStyle === "SLASH") {
+            const wide = wid === "reaper_scythe" ? 1.35 : 1.0;
+            if (p < 0.30) {
+              const w = p / 0.30;
+              ud.bodyTilt.rotation.y = 0.55 * w * comboFlip * wide;
+              ud.bodyTilt.rotation.x = -0.15 * w + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-1.7 * w, 0, -1.25 * w * comboFlip);
+              ud.leftArmPivot.rotation.set(wid === "reaper_scythe" ? -1.4 * w : -0.6 * w, 0, 0.3);
+            } else if (p < 0.58) {
+              const a = (p - 0.30) / 0.28;
+              ud.bodyTilt.rotation.y = (0.55 - 1.25 * a) * comboFlip * wide;
+              ud.bodyTilt.rotation.x = -0.15 + 0.42 * a + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-1.25, 0, (-1.25 + 2.65 * a) * comboFlip);
+              ud.leftArmPivot.rotation.set(0.45 * a, 0, 0.25);
+            } else {
+              const r = (p - 0.58) / 0.42;
+              ud.bodyTilt.rotation.y = -0.70 * (1 - r) * comboFlip * wide;
+              ud.bodyTilt.rotation.x = 0.27 * (1 - r) + anim.knockTiltX;
+              ud.rightArmPivot.rotation.set(-1.25 * (1 - r), 0, 1.40 * (1 - r) * comboFlip);
+              ud.leftArmPivot.rotation.set(0.45 * (1 - r), 0, 0.2 * (1 - r));
+            }
+          } else if (aStyle === "CAST_ROAR") {
+            const roar = Math.sin(p * Math.PI);
+            ud.bodyTilt.rotation.x = -0.34 * roar + anim.knockTiltX;
+            ud.headPivot.rotation.x = -0.35 * roar;
+            ud.leftArmPivot.rotation.set(-2.1 * roar, 0, 0.65 * roar);
+            ud.rightArmPivot.rotation.set(-2.1 * roar, 0, -0.65 * roar);
+          } else if (aStyle === "CAST_CHANNEL") {
+            const ch = Math.sin(p * Math.PI);
+            ud.leftArmPivot.rotation.set(-1.35 * ch, 0, -0.45 * ch);
+            ud.rightArmPivot.rotation.set(-1.35 * ch, 0, 0.45 * ch);
+          } else if (aStyle === "ARROW") {
+            ud.bodyTilt.rotation.y = 0.45;
+            ud.leftArmPivot.rotation.set(-1.55, 0, 0.15);
+            ud.rightArmPivot.rotation.set(-1.55, 0, p < 0.45 ? -0.45 : 0.1);
+          } else {
+            const rec = p < 0.25 ? 0 : (p < 0.55 ? Math.sin(((p - 0.25) / 0.30) * Math.PI) : 0);
+            const kick = aStyle === "CANNON" ? 0.52 : 0.32;
+            ud.bodyTilt.rotation.x = 0.10 - kick * rec + anim.knockTiltX;
+            ud.rightArmPivot.rotation.set(-1.55 - kick * 1.2 * rec, 0, 0);
+            ud.leftArmPivot.rotation.set(-1.35 - kick * 0.7 * rec, 0, -0.2);
+          }
+        } else if (f.pending_finisher_id === "divine_judgment") {
+          ud.rightArmPivot.rotation.set(-2.65, 0, -0.2);
+          ud.leftArmPivot.rotation.set(-0.5, 0, 0.25);
+        } else if (f.pending_finisher_id === "fantasy_drop" || f.pending_finisher_id === "true_final_fantasy_drop") {
+          ud.leftArmPivot.rotation.set(-2.4, 0, 0.4);
+          ud.rightArmPivot.rotation.set(-2.4, 0, -0.4);
+        } else if (f.defending) {
+          ud.leftArmPivot.rotation.set(-1.15, 0, -0.65);
+          ud.rightArmPivot.rotation.set(-0.65, 0, 0.35);
+        } else if (f.casting || f.switching) {
+          const w = Math.sin(this.animClock * 11.0) * 0.18;
+          ud.leftArmPivot.rotation.set(-0.95 + w, 0, -0.25);
+          ud.rightArmPivot.rotation.set(-0.95 - w, 0, 0.25);
+        } else if (isAirborne) {
+          ud.leftArmPivot.rotation.set(-0.35, 0, 0.55);
+          ud.rightArmPivot.rotation.set(-0.45, 0, -0.45);
+        } else {
+          const bArm = idleBreath * 1.1;
+          ud.leftArmPivot.rotation.set(-swing * 0.85 + bArm, 0, 0.05 + Math.abs(bArm));
+          ud.rightArmPivot.rotation.set(swing * 0.85 - bArm, 0, -0.05 - Math.abs(bArm));
+        }
+      }
+
+      // 3. 投射物 60fps 外插與彈出旋轉
+      for (const [, m] of this.projMeshes) {
+        const ud = m.userData;
+        ud.spawnAge = (ud.spawnAge || 0) + dt;
+        const popS = Math.min(1.0, 0.3 + (ud.spawnAge / 0.08) * 0.7);
+        const pulse = ud.style === "KI_BLAST" ? (1.0 + Math.sin(this.animClock * 18.0) * 0.12) : 1.0;
+        m.scale.setScalar(popS * pulse);
+        if (!this.timeFreezeActive && ud.vx !== undefined) {
+          m.position.x += ud.vx * 20.0 * dt;
+          m.position.z += ud.vy * 20.0 * dt;
+        }
+        if (ud.style === "FLAME" || ud.style === "CANNON" || ud.style === "ARROW" || ud.style === "WAVE") {
+          m.rotation.z += 9.0 * dt;
+        }
+      }
     }
 
     render() {

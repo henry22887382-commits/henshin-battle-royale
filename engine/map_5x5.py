@@ -135,7 +135,7 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                 ter_idx += 1
                 arena.devices.append(Device(f"dev_{dev_idx}", "HYDRANT", cx - 25.0, cy + 16.0))
                 dev_idx += 1
-                arena.devices.append(Device(f"dev_{dev_idx}", "HYDRANT", cx + 22.0, cy - 18.0))
+                arena.devices.append(Device(f"dev_{dev_idx}", "HYDRANT", cx + 15.0, cy - 22.0))
                 dev_idx += 1
                 for bx, by in [(22.0, -18.0), (-22.0, -18.0), (22.0, 18.0)]:
                     arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + bx, cy + by, 5.0, 4.0, is_high=False, destructible=True, hp=70.0, kind="CRATE", elev_h=1.8))
@@ -180,12 +180,12 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                     dev_idx += 1
 
             elif zone == "HIGHGROUND":
-                # 高地區：階梯式制高台（2.0m -> 3.8m -> 5.2m，普通跳躍可兩段跳登頂，高處享額外視野與射程優勢）
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx, cy, 13.0, 13.0, is_high=True, destructible=False, kind="WALL", elev_h=5.2))
+                # 高地區：階梯式制高台（2.0m -> 3.6m -> 5.2m 依序相鄰，普通跳躍可兩段跳登頂，高處享額外視野與射程優勢）
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 1.0, cy, 13.0, 13.0, is_high=True, destructible=False, kind="WALL", elev_h=5.2))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 11.5, cy, 9.0, 10.0, is_high=True, destructible=False, kind="WALL", elev_h=3.6))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 10.5, cy, 9.0, 10.0, is_high=True, destructible=False, kind="WALL", elev_h=3.6))
                 obs_idx += 1
-                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + 11.5, cy, 8.0, 8.0, is_high=False, destructible=False, kind="CRATE", elev_h=2.0))
+                arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx - 19.0, cy, 8.0, 8.0, is_high=False, destructible=False, kind="CRATE", elev_h=2.0))
                 obs_idx += 1
 
             elif zone == "CONTEST":
@@ -199,9 +199,9 @@ def generate_arena_map(schedule_mode: str = "COMPACT", seed: int = 42) -> ArenaM
                 dev_idx += 1
 
             elif zone == "BOSS_PLAZA":
-                # 中央 BOSS 廣場：4 座對稱高石台（4.5m 可跳躍登頂躲 BOSS 地面衝擊波）
+                # 中央 BOSS 廣場：4 座對稱高石台（4.1m 可跳躍登頂躲 BOSS 地面衝擊波）
                 for dx, dy in [(-24.0, -24.0), (24.0, -24.0), (-24.0, 24.0), (24.0, 24.0)]:
-                    arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + dx, cy + dy, 8.0, 8.0, is_high=True, destructible=False, kind="WALL", elev_h=4.5))
+                    arena.obstacles.append(Obstacle(f"obs_{obs_idx}", cx + dx, cy + dy, 8.0, 8.0, is_high=True, destructible=False, kind="WALL", elev_h=4.1))
                     obs_idx += 1
 
             # 交戰區（4 個次環核心格）額外配置區域元素菁英怪

@@ -180,6 +180,7 @@ class Fighter:
     z_mobility_kind: str = "JUMP"
     z_mobility_cd: int = 0
     standing_elev: float = 0.0
+    fall_start_elev: float = 0.0
     facing_x: float = 1.0
     facing_y: float = 0.0
     vx: float = 0.0
@@ -215,17 +216,29 @@ class Fighter:
     history_ring: list[tuple[float, float, float]] = field(default_factory=list)
 
     switching_ticks: int = 0
+    switching_max: int = 0
     pending_switch_action: dict[str, Any] | None = None
     casting_ticks: int = 0
+    casting_max: int = 0
     pending_cast_action: dict[str, Any] | None = None
     detransform_cd: int = 0
     attack_anim_ticks: int = 0
     attack_anim_max: int = 12
     attack_anim_style: str = "SLASH"
     attack_anim_range: float = 2.5
+    attack_combo_step: int = 0
+    dash_anim_ticks: int = 0
+    dash_kind: str = "DASH"
+    dash_from_x: float = 0.0
+    dash_from_y: float = 0.0
+    hit_react_ticks: int = 0
+    hit_dir_x: float = 0.0
+    hit_dir_y: float = 0.0
+    transform_anim_ticks: int = 0
     xray_boost_ticks: int = 0
     pending_finisher_id: str | None = None
     pending_finisher_ticks: int = 0
+    pending_finisher_max: int = 0
     pending_finisher_slot: int = 0
     action_timestamps: list[int] = field(default_factory=list)
     apm_throttled_count: int = 0
@@ -233,6 +246,9 @@ class Fighter:
 
     statuses: dict[StatusType, int] = field(default_factory=dict)
     sleep_progress: float = 0.0
+    freeze_progress: float = 0.0
+    freeze_immune_ticks: int = 0
+    paralyze_immune_ticks: int = 0
     kills: int = 0
     damage_dealt: float = 0.0
     survived_ticks: int = 0
@@ -316,7 +332,12 @@ class Monster:
     kind: str = "NORMAL"  # "BOSS", "ELITE", "ELEMENTAL", "RANGED", "CHARGER", "NORMAL"
     element: Element = Element.NONE
     statuses: dict[StatusType, int] = field(default_factory=dict)
+    sleep_progress: float = 0.0
+    freeze_progress: float = 0.0
+    freeze_immune_ticks: int = 0
+    paralyze_immune_ticks: int = 0
     spawn_anim_ticks: int = 0
+    spawn_anim_max: int = 20
     last_attacker_id: str | None = None
     aggro_ticks: int = 0
 
@@ -359,6 +380,8 @@ class Projectile:
     ttl_ticks: int = 30
     radius: float = 0.6
     style: str = "SHOOT"
+    destruct_mult: float = 1.0
+    elev: float = 0.0
 
 
 @dataclass

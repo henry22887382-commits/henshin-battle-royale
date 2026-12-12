@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import secrets
@@ -85,8 +86,14 @@ class SimulationController:
         self.draft_fighter_id = "f_1"
         self.replay_frames: list[bytes] = []
         self.adapters: list[SubprocessBotAdapter] = []
+        self._state_cache_key: tuple[Any, ...] | None = None
+        self._state_cache_raw: bytes = b""
+        self._state_cache_gzip: bytes = b""
         self.sim = self._new_sim(enter_draft=True)
         self.replay_frames.append(_pack_frame(self.sim.get_render_snapshot()))
+
+    def invalidate_state_cache(self) -> None:
+        self._state_cache_key = None
 
     def _close_adapters(self) -> None:
         for a in self.adapters:
@@ -165,6 +172,7 @@ class SimulationController:
             self.phase = "DRAFT" if enter_draft else "RUNNING"
             self.paused = enter_draft
             self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+            self.invalidate_state_cache()
 
     def start_from_draft(self, take_over_id: str | None = None) -> None:
         with self.lock:
@@ -172,6 +180,7 @@ class SimulationController:
             self.phase = "RUNNING"
             self.paused = False
             self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+            self.invalidate_state_cache()
 
     def select_and_start_draft(self, fid: str, pid: str, take_over: bool) -> bool:
         with self.lock:
@@ -181,20 +190,28 @@ class SimulationController:
                 self.phase = "RUNNING"
                 self.paused = False
                 self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+                self.invalidate_state_cache()
             return ok
 
     def step_loop(self) -> None:
         next_deadline = time.perf_counter()
         while True:
             try:
+                frame_to_pack: dict[str, Any] | None = None
                 with self.lock:
                     spd = max(0.25, min(4.0, self.speed_mult))
                     interval = 1.0 / (TICK_RATE * spd)
                     if self.phase == "RUNNING" and not self.paused and not self.sim.is_finished():
                         self.sim.step()
+                        self.invalidate_state_cache()
                         if self.sim.tick % 5 == 0 or self.sim.is_finished():
                             if len(self.replay_frames) < 3600:
-                                self.replay_frames.append(_pack_frame(self.sim.get_render_snapshot()))
+                                frame_to_pack = self.sim.get_render_snapshot()
+                if frame_to_pack is not None:
+                    packed = _pack_frame(frame_to_pack)
+                    with self.lock:
+                        if len(self.replay_frames) < 3600:
+                            self.replay_frames.append(packed)
                 now = time.perf_counter()
                 next_deadline = max(now, next_deadline + interval)
                 sleep_for = next_deadline - now
@@ -226,9 +243,15 @@ class ArenaHandler(SimpleHTTPRequestHandler):
 
     def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
         try:
-            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            use_gzip = len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            if use_gzip:
+                body = gzip.compress(body, compresslevel=4)
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -240,26 +263,62 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         route = parsed.path
 
         if route == "/api/state":
+            accept_gz = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            cached_raw: bytes | None = None
+            cached_gz: bytes | None = None
             with CTRL.lock:
                 human_f = next((f for f in CTRL.sim.fighters if f.is_human_controlled), None)
                 human_id = human_f.id if human_f else None
-                # 若接管角色已被淘汰，自動關閉戰爭迷霧讓玩家能自由全場觀戰
                 viewer_id = (
                     human_id
                     if (CTRL.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
                     else None
                 )
-                snap = CTRL.sim.get_render_snapshot(viewer_id=viewer_id)
-                snap["match_id"] = CTRL.match_id
-                snap["phase"] = CTRL.phase
-                snap["paused"] = CTRL.paused
-                snap["speed"] = CTRL.speed_mult
-                snap["schedule_mode"] = CTRL.schedule_mode
-                snap["human_id"] = human_id
-                snap["replay_count"] = len(CTRL.replay_frames)
-                if CTRL.phase == "DRAFT":
-                    snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
-            self._send_json(snap)
+                cache_key = (
+                    CTRL.match_id,
+                    CTRL.sim.tick,
+                    CTRL.phase,
+                    CTRL.paused,
+                    CTRL.speed_mult,
+                    viewer_id,
+                    human_id,
+                    len(CTRL.replay_frames),
+                    CTRL.draft_fighter_id if CTRL.phase == "DRAFT" else "",
+                )
+                if CTRL._state_cache_key == cache_key and CTRL._state_cache_raw:
+                    cached_raw = CTRL._state_cache_raw
+                    cached_gz = CTRL._state_cache_gzip
+                else:
+                    snap = CTRL.sim.get_render_snapshot(viewer_id=viewer_id)
+                    snap["match_id"] = CTRL.match_id
+                    snap["phase"] = CTRL.phase
+                    snap["paused"] = CTRL.paused
+                    snap["speed"] = CTRL.speed_mult
+                    snap["schedule_mode"] = CTRL.schedule_mode
+                    snap["human_id"] = human_id
+                    snap["replay_count"] = len(CTRL.replay_frames)
+                    if CTRL.phase == "DRAFT":
+                        snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
+                    raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    gz = gzip.compress(raw, compresslevel=4) if len(raw) > 1024 else b""
+                    CTRL._state_cache_key = cache_key
+                    CTRL._state_cache_raw = raw
+                    CTRL._state_cache_gzip = gz
+                    cached_raw = raw
+                    cached_gz = gz
+            try:
+                use_gzip = accept_gz and bool(cached_gz)
+                body = cached_gz if use_gzip else (cached_raw or b"{}")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                if use_gzip:
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
             return
 
         if route == "/api/replays":
@@ -337,11 +396,12 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 if "human_id" in payload:
                     hid = payload["human_id"]
                     CTRL.sim.set_human_control(str(hid) if hid else None)
+                CTRL.invalidate_state_cache()
             self._send_json({"ok": True})
             return
 
         if route == "/api/reset":
-            mode = str(payload.get("schedule_mode", "COMPACT"))
+            mode = str(payload.get("schedule_mode", "STANDARD"))
             enter_draft = bool(payload.get("enter_draft", True))
             CTRL.reset(schedule_mode=mode, enter_draft=enter_draft)
             self._send_json({"ok": True})
@@ -352,6 +412,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             with CTRL.lock:
                 CTRL.draft_fighter_id = fid
                 draft = CTRL.sim.reroll_power_draft(fid)
+                CTRL.invalidate_state_cache()
             self._send_json({"ok": True, "draft": draft})
             return
 

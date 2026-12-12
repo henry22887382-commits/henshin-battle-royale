@@ -310,7 +310,7 @@
   <div id="viewport">
     <div id="webgl-container"></div>
     <canvas id="hud-overlay"></canvas>
-    <div id="smart-prompt" onclick="triggerSmartInteract()"></div>
+    <div id="smart-prompt" onclick="onSmartPromptClick()"></div>
     <div id="skill-bar"></div>
     <div id="draft-modal">
       <div class="draft-box">
@@ -340,7 +340,7 @@
     </div>
     <div id="hud-help">
       <strong>手操核心</strong>：W 朝游標 / S 退 / AD 側移 ｜ 左鍵 普攻 ｜ 右鍵 閃避 ｜ Space 升空/格擋<br/>
-      <strong>切槍極簡</strong>：Q 切武器/能力 ｜ 滾輪或 1-4 切技能 → E / 中鍵 釋放 ｜ R 變身 ｜ F 互動/商店
+      <strong>切槍極簡</strong>：Q 切武器/能力 ｜ 滾輪或 1-4 切技能 → E 裝備必殺 / 中鍵釋放 → 左鍵指定釋放 ｜ F 變身/解除 ｜ G 互動/商店
     </div>
   </div>
 </div>
@@ -424,10 +424,10 @@ function updateCamera() {
   const pitch = 0.68;
   camera.position.set(
     camTarget.x + sx + Math.sin(camYaw) * Math.cos(pitch) * dist,
-    Math.sin(pitch) * dist,
+    camTarget.y + Math.sin(pitch) * dist,
     camTarget.z + sz + Math.cos(camYaw) * Math.cos(pitch) * dist
   );
-  camera.lookAt(camTarget.x + sx, 0.8, camTarget.z + sz);
+  camera.lookAt(camTarget.x + sx, camTarget.y + 0.8, camTarget.z + sz);
   art.updateSunFollow(camTarget.x, camTarget.z);
 }
 
@@ -489,9 +489,16 @@ container.addEventListener("mousedown", e => {
   const inPlayerMode = !!(controlledId && !replayMode && state && state.phase === "RUNNING");
   if (inPlayerMode) {
     if (e.button === 0) {
-      // 玩家模式左鍵：零延遲立即普攻 + 按住連發
-      mouseAttackHeld = true;
-      sendImmediateAction({ action: "ATTACK" });
+      const cf = state.fighters.find(f => f.id === controlledId);
+      if (cf && cf.pending_finisher_id) {
+        // 已裝備必殺（二段架勢）：左鍵指定落點釋放！
+        mouseAttackHeld = false;
+        sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+      } else {
+        // 玩家模式左鍵：零延遲立即普攻 + 按住連發
+        mouseAttackHeld = true;
+        sendImmediateAction({ action: "ATTACK" });
+      }
     } else if (e.button === 2) {
       // 玩家模式右鍵：零延遲立即閃避衝刺
       sendImmediateAction({ action: "DODGE" });
@@ -682,23 +689,36 @@ function drawFogOfWarOverlay(projectToScreen) {
     hudCtx.setLineDash([]);
   }
 
-  // 玩家滑鼠瞄準指示線與準星
+  // 玩家滑鼠瞄準指示線（長度嚴格等於當下招式/必殺射程 cf.active_range）
   if (mouseWorldPos && state.phase === "RUNNING") {
-    const sp = projectToScreen(vx, fow.z_layer === 1 ? 4.5 : 1.0, vy);
-    const mp = projectToScreen(mouseWorldPos.x, 0.4, mouseWorldPos.y);
-    hudCtx.strokeStyle = "rgba(56, 189, 248, 0.38)";
-    hudCtx.lineWidth = 1.5;
-    hudCtx.setLineDash([4, 4]);
+    const cf = controlledId ? state.fighters.find(f => f.id === controlledId) : null;
+    const interpSelf = controlledId ? art.getInterpolatedEntityPos("fighter", controlledId) : null;
+    const selfX = interpSelf ? interpSelf.x : vx;
+    const selfZ = interpSelf ? interpSelf.y : vy;
+    const selfY = interpSelf ? interpSelf.elev : (fow.z_layer === 1 ? 4.5 : 0.0);
+    const rangeLen = (cf && cf.active_range) ? cf.active_range : 6.0;
+    const dx = mouseWorldPos.x - selfX;
+    const dz = mouseWorldPos.y - selfZ;
+    const d = Math.hypot(dx, dz);
+    const ux = d > 1e-4 ? dx / d : (cf ? cf.facing_x : 1);
+    const uz = d > 1e-4 ? dz / d : (cf ? cf.facing_y : 0);
+    const tipX = selfX + ux * rangeLen;
+    const tipZ = selfZ + uz * rangeLen;
+    const sp = projectToScreen(selfX, selfY + 0.35, selfZ);
+    const tp = projectToScreen(tipX, selfY + 0.15, tipZ);
+    const isArmed = !!(cf && cf.pending_finisher_id);
+    hudCtx.strokeStyle = isArmed ? "rgba(244, 63, 94, 0.85)" : "rgba(56, 189, 248, 0.52)";
+    hudCtx.lineWidth = isArmed ? 2.4 : 1.7;
+    hudCtx.setLineDash([5, 4]);
     hudCtx.beginPath();
     hudCtx.moveTo(sp.x, sp.y);
-    hudCtx.lineTo(mp.x, mp.y);
+    hudCtx.lineTo(tp.x, tp.y);
     hudCtx.stroke();
     hudCtx.setLineDash([]);
-    hudCtx.strokeStyle = "#38bdf8";
-    hudCtx.lineWidth = 2;
+    hudCtx.fillStyle = isArmed ? "#f43f5e" : "#38bdf8";
     hudCtx.beginPath();
-    hudCtx.arc(mp.x, mp.y, 7, 0, Math.PI * 2);
-    hudCtx.stroke();
+    hudCtx.arc(tp.x, tp.y, isArmed ? 5 : 3.5, 0, Math.PI * 2);
+    hudCtx.fill();
   }
   hudCtx.restore();
 }
@@ -723,11 +743,15 @@ function renderHudOverlay(dtScale = 1.0) {
   const activeXrayR = (state.fog_of_war && state.fog_of_war.enabled && !replayMode) ? (state.fog_of_war.xray_radius || 0) : 0;
   for (const f of state.fighters) {
     if (f.form === "ELIMINATED" || f.visible === false) continue;
-    const baseElev = (f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : 0);
+    const ip = art.getInterpolatedEntityPos("fighter", f.id);
+    const fx = ip ? ip.x : f.x;
+    const fy = ip ? ip.y : f.y;
+    const baseElev = ip ? ip.elev : ((f.elev !== undefined) ? f.elev : (f.z_layer === 1 ? 4.5 : 0));
     const yTop = baseElev + (f.form === "HUMAN" ? 2.2 : 3.2);
-    const p = projectToScreen(f.x, yTop, f.y);
+    const p = projectToScreen(fx, yTop, fy);
+    if (!p.visible) continue;
     if (controlledId && f.id !== controlledId && !replayMode) {
-      const pBody = projectToScreen(f.x, baseElev + 1.0, f.y);
+      const pBody = projectToScreen(fx, baseElev + 1.0, fy);
       if (pBody.x >= 0 && pBody.x <= hudW && pBody.y >= 0 && pBody.y <= hudH) {
         // 視野內目標菱形邊框（穿透 3D 建築物遮擋顯示，避免系統可見但畫面被牆擋住）
         hudCtx.save();
@@ -746,7 +770,7 @@ function renderHudOverlay(dtScale = 1.0) {
         const cx = Math.max(24, Math.min(hudW - 24, pBody.x));
         const cy = Math.max(24, Math.min(hudH - 24, pBody.y));
         const cf = state.fighters.find(x => x.id === controlledId);
-        const distM = cf ? Math.round(Math.hypot(f.x - cf.x, f.y - cf.y)) : 0;
+        const distM = cf ? Math.round(Math.hypot(fx - cf.x, fy - cf.y)) : 0;
         hudCtx.save();
         hudCtx.fillStyle = "rgba(34, 211, 238, 0.9)";
         hudCtx.beginPath();
@@ -759,21 +783,28 @@ function renderHudOverlay(dtScale = 1.0) {
       }
     }
     const barW = 54;
+    const isHumanBar = f.form === "HUMAN";
     hudCtx.fillStyle = "rgba(7, 11, 20, 0.90)";
-    hudCtx.fillRect(p.x - barW / 2 - 2, p.y - 14, barW + 4, 13);
+    hudCtx.fillRect(p.x - barW / 2 - 2, p.y - 14, barW + 4, isHumanBar ? 8 : 13);
     const pct = Math.max(0, Math.min(1, f.energy / f.max_energy));
-    hudCtx.fillStyle = f.form === "HUMAN" ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
+    hudCtx.fillStyle = isHumanBar ? "#facc15" : (f.low_energy_fx ? "#ef4444" : "#22c55e");
     hudCtx.fillRect(p.x - barW / 2, p.y - 13, barW * pct, 5);
 
-    const slotEnergy = f.form === "HUMAN" ? 0 : (f.finisher_slots_energy || 0);
-    for (let i = 0; i < 4; i++) {
-      const segFill = Math.max(0, Math.min(1, (slotEnergy - i * 0.5) / 0.5));
-      const sx = p.x - barW / 2 + i * 14;
-      hudCtx.fillStyle = "#0f172a";
-      hudCtx.fillRect(sx, p.y - 6, 12, 4);
-      if (segFill > 0) {
-        hudCtx.fillStyle = segFill >= 1 ? "#f43f5e" : "#fbbf24";
-        hudCtx.fillRect(sx, p.y - 6, 12 * segFill, 4);
+    if (!isHumanBar) {
+      const slotEnergy = f.finisher_slots_energy || 0;
+      const maxSlotsEnergy = Math.max(1.0, f.max_finisher_slots_energy || 2.0);
+      const segCount = Math.round(maxSlotsEnergy / 0.5);
+      const segStep = barW / segCount;
+      const segW = Math.max(4, segStep - 2);
+      for (let i = 0; i < segCount; i++) {
+        const segFill = Math.max(0, Math.min(1, (slotEnergy - i * 0.5) / 0.5));
+        const sx = p.x - barW / 2 + i * segStep;
+        hudCtx.fillStyle = "#0f172a";
+        hudCtx.fillRect(sx, p.y - 6, segW, 4);
+        if (segFill > 0) {
+          hudCtx.fillStyle = slotEnergy >= 1.0 ? "#f43f5e" : "#fbbf24";
+          hudCtx.fillRect(sx, p.y - 6, segW * segFill, 4);
+        }
       }
     }
 
@@ -892,10 +923,11 @@ function renderHudOverlay(dtScale = 1.0) {
       if (mouseWorldPos) {
         const aimPt = projectToScreen(mouseWorldPos.x, (cf.elev || 0) + 0.15, mouseWorldPos.y);
         if (aimPt.visible) {
-          const r = mouseAttackHeld ? 13 : 9;
+          const isArmedFin = !!cf.pending_finisher_id;
+          const r = isArmedFin ? 14 : (mouseAttackHeld ? 13 : 9);
           hudCtx.save();
-          hudCtx.strokeStyle = mouseAttackHeld ? "#facc15" : "rgba(248, 250, 252, 0.85)";
-          hudCtx.lineWidth = mouseAttackHeld ? 2.2 : 1.5;
+          hudCtx.strokeStyle = isArmedFin ? "#f43f5e" : (mouseAttackHeld ? "#facc15" : "rgba(248, 250, 252, 0.85)");
+          hudCtx.lineWidth = isArmedFin || mouseAttackHeld ? 2.4 : 1.5;
           hudCtx.beginPath();
           hudCtx.arc(aimPt.x, aimPt.y, r, 0, Math.PI * 2);
           hudCtx.stroke();
@@ -961,15 +993,23 @@ function renderMinimap() {
   mmCtx.clearRect(0, 0, 135, 135);
   if (!state) return;
   const g = 27;
+  const zoneShort = { CITY: "城", FOREST: "森", WETLAND: "濕", SCRAPYARD: "廢", HIGHGROUND: "高", CONTEST: "戰", BOSS_PLAZA: "王" };
+  const zoneCol = { CITY: "#1e293b", FOREST: "#14532d", WETLAND: "#0c4a6e", SCRAPYARD: "#451a03", HIGHGROUND: "#334155", CONTEST: "#3f1d2b", BOSS_PLAZA: "#3b0764" };
   for (let r = 0; r < 5; r++) {
     for (let c = 0; c < 5; c++) {
       const st = state.grid_status[r][c];
-      mmCtx.fillStyle = st === "DROPPED" ? "#020617" : (st === "WARNING" ? "#b45309" : "#1e293b");
+      const zName = state.zone_layout ? state.zone_layout[r][c] : "CITY";
+      mmCtx.fillStyle = st === "DROPPED" ? "#020617" : (st === "WARNING" ? "#b45309" : (zoneCol[zName] || "#1e293b"));
       mmCtx.fillRect(c * g + 1, r * g + 1, g - 2, g - 2);
+      if (st !== "DROPPED") {
+        mmCtx.fillStyle = "rgba(226, 232, 240, 0.45)";
+        mmCtx.font = "9px sans-serif";
+        mmCtx.fillText(zoneShort[zName] || "", c * g + 3, r * g + 10);
+      }
       if (st === "WARNING") {
         mmCtx.fillStyle = "#fde047";
         mmCtx.font = "bold 9px sans-serif";
-        mmCtx.fillText(Math.ceil(state.grid_countdown[r][c] / 20) + "s", c * g + 5, r * g + 17);
+        mmCtx.fillText(Math.ceil(state.grid_countdown[r][c] / 20) + "s", c * g + 5, r * g + 21);
       }
     }
   }
@@ -1175,7 +1215,7 @@ function renderDraftModal() {
 }
 
 function sendImmediateAction(payload) {
-  if (!controlledId || replayMode) return;
+  if (!controlledId || replayMode || (state && state.paused)) return;
   if (payload && payload.action === "DODGE") {
     // 閃避最高優先：清掉未送出的普攻排隊，直接插隊立即送出
     actionQueue.length = 0;
@@ -1305,6 +1345,13 @@ function triggerSmartFinisher() {
   castSelectedSkill();
 }
 
+let lastPromptMode = "";
+let lastPromptText = "";
+function onSmartPromptClick() {
+  if (lastPromptMode === "INTERACT") triggerSmartInteract();
+  else if (lastPromptMode === "TRANSFORM") triggerSmartTransform();
+}
+
 function renderSkillBarAndShop() {
   const bar = document.getElementById("skill-bar");
   const shop = document.getElementById("shop-panel");
@@ -1313,6 +1360,7 @@ function renderSkillBarAndShop() {
     bar.classList.remove("visible");
     shop.classList.remove("visible");
     promptEl.classList.remove("visible");
+    lastPromptText = "";
     return;
   }
   const f = state.fighters.find(x => x.id === controlledId);
@@ -1324,77 +1372,96 @@ function renderSkillBarAndShop() {
         followControlled = false;
         updateFollowBtn();
       }
-      promptEl.textContent = "☠ 你已被淘汰！已切換全場自由觀戰（滑鼠拖曳可移動視角，或點擊左上「重開新局」）";
+      lastPromptMode = "NONE";
+      const elimTxt = "☠ 你已被淘汰！已切換全場自由觀戰（滑鼠拖曳可移動視角，或點擊左上「重開新局」）";
+      if (lastPromptText !== elimTxt) {
+        lastPromptText = elimTxt;
+        promptEl.textContent = elimTxt;
+      }
       promptEl.classList.add("visible");
     } else {
       promptEl.classList.remove("visible");
+      lastPromptText = "";
     }
     return;
   }
 
-  // 情境智慧提示條（優先顯示受控／讀條狀態，再顯示一鍵 F 互動提示！）
+  // 情境智慧提示條（依優先級顯示受控／讀條／隱身／變身／商店提示，並節流 DOM 更新）
   const sts = f.statuses || [];
   let promptText = "";
+  let nextPromptMode = "NONE";
   if (sts.includes("FREEZE")) promptText = "❄ 凍結中！暫時無法移動（受擊將觸發碎冰）";
   else if (sts.includes("STUN")) promptText = "💫 暈眩中！動作被打斷暫時無法行動";
   else if (sts.includes("PARALYZE")) promptText = "⚡ 麻痺定身中！暫時無法移動";
   else if (sts.includes("SLEEP")) promptText = "💤 睡眠中！無法行動（受擊將驚醒並承受額外傷害）";
-  else if (f.pending_finisher_id) promptText = `⚡ 必殺二段瞄準中！移動滑鼠指定落點後再按 [E] 釋放（剩 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s）`;
+  else if (f.pending_finisher_id) promptText = `⚡ 已裝備必殺！移動滑鼠瞄準後按 [左鍵] 釋放（剩 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s）`;
   else if (f.casting) promptText = "🏪 販賣機操作讀條中…（期間不可移動，受擊會中斷暈眩）";
   else if (f.switching) promptText = "🔄 切換裝備讀條中…（受擊會中斷並暈眩）";
-  else if (f.near_vm) promptText = `🏪 已連線販賣機：按 [G] 開啟商店（金幣 ${f.coins}）`;
-  else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [G] 一鍵裝入空槽`;
-  else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [G] 一鍵裝入空槽`;
+  else if (f.form === "HUMAN" && f.energy >= 60) { promptText = "⚡ 能量已滿！按 [F] 立即變身（無敵保護 + 回滿必殺槽）"; nextPromptMode = "TRANSFORM"; }
+  else if (f.stealthed) promptText = f.stealth_ticks > 0
+    ? `👻 光學隱形發動中（剩 ${((f.stealth_ticks || 0) / 20).toFixed(1)}s，攻擊後顯形）`
+    : "🌿 草叢潛行隱形中（遠處敵方無法察覺）";
+  else if (f.near_vm && !shopOpen && nearVmDismissed) { promptText = `🏪 已連線販賣機：按 [G] 開啟商店（金幣 ${f.coins}）`; nextPromptMode = "INTERACT"; }
+  else if ((f.bag_armors || []).length > 0 && f.armors.length < f.armor_slots) { promptText = `🛡 背包有新武裝「${f.bag_armors[0].name}」：按 [G] 一鍵裝入空槽`; nextPromptMode = "INTERACT"; }
+  else if ((f.bag_finishers || []).length > 0 && f.finishers.length < f.finisher_slots) { promptText = `💥 背包有新必殺「${f.bag_finishers[0].name}」：按 [G] 一鍵裝入空槽`; nextPromptMode = "INTERACT"; }
+  lastPromptMode = nextPromptMode;
+  promptEl.style.pointerEvents = nextPromptMode === "NONE" ? "none" : "auto";
   if (promptText) {
-    promptEl.textContent = promptText;
+    if (lastPromptText !== promptText) {
+      lastPromptText = promptText;
+      promptEl.textContent = promptText;
+    }
     promptEl.classList.add("visible");
-  } else {
+  } else if (lastPromptText) {
+    lastPromptText = "";
     promptEl.classList.remove("visible");
   }
 
   bar.classList.add("visible");
   const cd = f.cooldowns || {};
   const cdSec = (t) => (t > 0 ? `${(t / 20).toFixed(1)}s` : "就緒");
+  const isHuman = f.form === "HUMAN";
   const hotbar = getSkillHotbar(f);
   if (hotbar.length > 0) selectedSkillIdx = Math.max(0, Math.min(hotbar.length - 1, selectedSkillIdx));
-  const skillKey = `${f.id}|${f.attack_mode}|${f.move_speed}|${f.form}|${Math.floor(f.energy)}|${f.finisher_slots_energy.toFixed(1)}|${f.pending_finisher_id||""}|${Math.ceil((f.pending_finisher_ticks||0)/4)}|${f.near_vm}|${f.special_form_unlocked}|${f.special_form}|${f.has_z_mobility}|${f.has_armor_special}|${f.finishers.join(",")}|${selectedSkillIdx}|${Math.ceil((cd.dodge||0)/4)}|${Math.ceil((cd.power_active||0)/4)}|${Math.ceil((cd.finisher||0)/4)}|${Math.ceil((cd.armor_special||0)/4)}`;
+  const skillKey = `${f.id}|${f.attack_mode}|${f.move_speed}|${f.form}|${Math.floor(f.energy)}|${f.finisher_slots_energy.toFixed(1)}|${f.pending_finisher_id||""}|${Math.ceil((f.pending_finisher_ticks||0)/4)}|${f.near_vm}|${f.special_form_unlocked}|${f.special_form}|${f.has_z_mobility}|${f.has_armor_special}|${f.finishers.join(",")}|${selectedSkillIdx}|${Math.ceil((cd.dodge||0)/4)}|${Math.ceil((cd.power_active||0)/4)}|${Math.ceil((cd.finisher||0)/4)}|${Math.ceil((cd.armor_special||0)/4)}|${Math.ceil((cd.detransform||0)/4)}`;
   if (skillKey !== lastSkillBarKey) {
     lastSkillBarKey = skillKey;
     const hotbarBtns = hotbar.map((sk, i) => {
       const isSel = i === selectedSkillIdx;
-      const cls = isSel ? "selected" : (sk.ready ? "gold" : "on-cd");
+      const cls = isHuman ? "on-cd" : (isSel ? "selected" : (sk.ready ? "gold" : "on-cd"));
       const keyLbl = isSel ? `▶ ${i + 1} (E釋放)` : `${i + 1}`;
       return `<button class="sk-btn ${cls}" onclick="selectSkillSlot(${i})" title="按 ${i + 1} 或滾輪切到此招；再按 ${i + 1} / E / 中鍵 釋放">
         <span class="sk-key">${keyLbl}</span>
         <span class="sk-name">${sk.name}</span>
-        <span class="sk-sub">${sk.sub}</span>
+        <span class="sk-sub">${isHuman ? "需變身" : sk.sub}</span>
       </button>`;
     }).join("");
-    const rTitle = f.form === "HUMAN"
+    const rTitle = isHuman
       ? `變身 (${f.energy.toFixed(0)}/60)`
       : (f.special_form_unlocked && !f.special_form ? "開啟特殊形態" : "主動解除變身");
-    const rReady = f.form === "HUMAN" ? f.energy >= 60 : true;
+    const detCd = cd.detransform || 0;
+    const rReady = (isHuman ? f.energy >= 60 : true) && detCd === 0;
     bar.innerHTML = `
-      <button class="sk-btn ready" onclick="sendImmediateAction({action:'SWITCH_ATTACK_MODE'})" title="點擊或按 Q 切槍（武裝/能力普攻）">
+      <button class="sk-btn ${isHuman ? "on-cd" : "ready"}" onclick="sendImmediateAction({action:'SWITCH_ATTACK_MODE'})" title="點擊或按 Q 切槍（武裝/能力普攻）">
         <span class="sk-key">左鍵 / Q切槍</span>
         <span class="sk-name">普攻·${f.attack_mode}</span>
-        <span class="sk-sub">${f.move_speed}m/s</span>
+        <span class="sk-sub">${isHuman ? "需變身" : `${f.move_speed}m/s`}</span>
       </button>
-      <button class="sk-btn ${(cd.dodge||0)===0 ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'DODGE'})">
+      <button class="sk-btn ${(!isHuman && (cd.dodge||0)===0) ? "ready" : "on-cd"}" onclick="sendImmediateAction({action:'DODGE'})">
         <span class="sk-key">右鍵</span>
         <span class="sk-name">閃避</span>
-        <span class="sk-sub">${cdSec(cd.dodge||0)}</span>
+        <span class="sk-sub">${isHuman ? "需變身" : cdSec(cd.dodge||0)}</span>
       </button>
-      <button class="sk-btn ready" onclick="sendImmediateAction({action:'${f.has_z_mobility ? "Z_MOBILITY" : "DEFEND"}'})">
+      <button class="sk-btn ${isHuman ? "on-cd" : "ready"}" onclick="sendImmediateAction({action:'${f.has_z_mobility ? "Z_MOBILITY" : "DEFEND"}'})">
         <span class="sk-key">Space</span>
         <span class="sk-name">${f.has_z_mobility ? (f.z_layer === 1 && f.z_mobility_kind === "FLY" ? "降落" : (f.z_mobility_kind === "FLY" ? "飛行" : "跳躍")) : "格擋"}</span>
-        <span class="sk-sub">${f.z_layer === 1 ? "空中" : "地面"}</span>
+        <span class="sk-sub">${isHuman ? "需變身" : (f.z_layer === 1 ? "空中" : "地面")}</span>
       </button>
       ${hotbarBtns}
       <button class="sk-btn ${rReady ? "gold" : "on-cd"}" ${rReady ? "" : "disabled"} onclick="triggerSmartTransform()">
         <span class="sk-key">F</span>
         <span class="sk-name">${rTitle}</span>
-        <span class="sk-sub">${f.form === "HUMAN" ? "回能中" : `能量 ${f.energy.toFixed(0)}`}</span>
+        <span class="sk-sub">${detCd > 0 ? cdSec(detCd) : (isHuman ? "回能中" : `能量 ${f.energy.toFixed(0)}`)}</span>
       </button>
       <button class="sk-btn ${f.near_vm ? "gold" : ""}" onclick="triggerSmartInteract()">
         <span class="sk-key">G</span>
@@ -1664,8 +1731,14 @@ document.getElementById("btn-reset").onclick = async () => {
   controlledId = null;
   followControlled = false;
   updateFollowBtn();
+  updateToolbarVisibility();
   shopOpen = false;
   nearVmDismissed = false;
+  lastDraftKey = "";
+  lastSkillBarKey = "";
+  lastShopKey = "";
+  lastPromptText = "";
+  selectedSkillIdx = 0;
   actionQueue.length = 0;
   clearAllInputs();
   art.resetMatch();
@@ -1726,11 +1799,9 @@ window.addEventListener("keydown", e => {
     } else if (e.code === "Digit4") {
       selectSkillSlot(3);
     } else if (e.code === "BracketLeft") {
-      camYaw -= 0.35;
-      updateCamera();
+      targetCamYaw = (typeof targetCamYaw === "number" ? targetCamYaw : camYaw) - 0.35;
     } else if (e.code === "BracketRight") {
-      camYaw += 0.35;
-      updateCamera();
+      targetCamYaw = (typeof targetCamYaw === "number" ? targetCamYaw : camYaw) + 0.35;
     }
   }
   keys[e.code] = true;
@@ -1738,10 +1809,11 @@ window.addEventListener("keydown", e => {
 window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 let lastAutoPickupMs = 0;
+let targetCamYaw = camYaw;
 
 async function sendHumanInputStep() {
   if (actionInFlight) return;
-  if (!controlledId || replayMode || !state || state.phase !== "RUNNING") return;
+  if (!controlledId || replayMode || !state || state.phase !== "RUNNING" || state.paused) return;
   const cf = state.fighters.find(f => f.id === controlledId);
   if (!cf || cf.form === "ELIMINATED") return;
   if (lastPointerPos) updateMouseWorld(lastPointerPos.x, lastPointerPos.y);
@@ -1855,6 +1927,7 @@ async function pollState() {
         lastMatchId = nextState.match_id;
         resetVisualEffects();
       }
+      const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
       state = nextState;
       replayCount = state.replay_count || 0;
       const serverHuman = state.human_id || null;
@@ -1862,11 +1935,16 @@ async function pollState() {
         controlledId = serverHuman;
         followControlled = !!serverHuman;
         updateFollowBtn();
+        updateToolbarVisibility();
       }
-      syncScene(state);
-      updateSidebar();
-      renderMinimap();
-      document.getElementById("btn-pause").textContent = state.paused ? "繼續" : "暫停";
+      if (!sameTick) {
+        syncScene(state);
+        updateSidebar();
+        renderMinimap();
+      }
+      const btnPause = document.getElementById("btn-pause");
+      const pauseTxt = state.paused ? "繼續" : "暫停";
+      if (btnPause && btnPause.textContent !== pauseTxt) btnPause.textContent = pauseTxt;
       if (state.schedule_mode) {
         const ms = document.getElementById("mode-select");
         if (ms && ms.value !== state.schedule_mode) ms.value = state.schedule_mode;
@@ -1886,6 +1964,10 @@ function animate(now = performance.now()) {
   const dtScale = dt * 60.0;
 
   let needCamUpdate = false;
+  if (Math.abs(targetCamYaw - camYaw) > 0.001) {
+    camYaw += (targetCamYaw - camYaw) * (1 - Math.exp(-12 * dt));
+    needCamUpdate = true;
+  }
   if (shakeIntensity > 0.02) {
     shakeIntensity *= Math.pow(0.84, dtScale);
     needCamUpdate = true;
@@ -1893,14 +1975,19 @@ function animate(now = performance.now()) {
     shakeIntensity = 0;
     needCamUpdate = true; // 震屏歸零那幀必歸位鏡頭
   }
+  art.updateAnimations(dt);
   art.updateVfx(dt);
   if (state && followControlled && controlledId) {
     const cf = state.fighters.find(f => f.id === controlledId);
     if (cf && cf.form !== "ELIMINATED") {
+      const ip = art.getInterpolatedEntityPos("fighter", cf.id);
+      const fx = ip ? ip.x : cf.x;
+      const fy = ip ? ip.y : cf.y;
+      const fe = ip ? ip.elev : (cf.elev || 0);
       let lookX = 0, lookY = 0;
       if (mouseWorldPos && !replayMode) {
-        const dx = mouseWorldPos.x - cf.x;
-        const dy = mouseWorldPos.y - cf.y;
+        const dx = mouseWorldPos.x - fx;
+        const dy = mouseWorldPos.y - fy;
         const d = Math.hypot(dx, dy);
         if (d > 1.0) {
           const shift = Math.min(3.8, d * 0.14);
@@ -1910,8 +1997,9 @@ function animate(now = performance.now()) {
       }
       const lerpPos = 1 - Math.pow(1 - 0.18, dtScale);
       const lerpZoom = 1 - Math.pow(1 - 0.12, dtScale);
-      camTarget.x += ((cf.x + lookX) - camTarget.x) * lerpPos;
-      camTarget.z += ((cf.y + lookY) - camTarget.z) * lerpPos;
+      camTarget.x += ((fx + lookX) - camTarget.x) * lerpPos;
+      camTarget.y += (fe - camTarget.y) * lerpPos;
+      camTarget.z += ((fy + lookY) - camTarget.z) * lerpPos;
       const desiredView = (cf.z_layer === 1 ? 22 : 16.5) + playerZoomOffset;
       camViewSize += (desiredView - camViewSize) * lerpZoom;
       needCamUpdate = true;
