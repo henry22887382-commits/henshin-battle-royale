@@ -150,6 +150,57 @@
     z-index: 40;
   }
   #draft-modal.visible { display: flex; }
+  #bot-modal {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 9, 17, 0.90);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 45;
+  }
+  #bot-modal.visible { display: flex; }
+  .bot-box {
+    width: 860px;
+    max-width: 96%;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: #0f172a;
+    border: 1px solid #38bdf8;
+    border-radius: 12px;
+    padding: 16px 20px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+    font-size: 12px;
+  }
+  .bot-section {
+    background: #131c2e;
+    border: 1px solid #26354d;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 10px;
+  }
+  .bot-seats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .bot-seat-card {
+    background: #0b1322;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+  .bot-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    background: #1e293b;
+    color: #93c5fd;
+    margin-left: 4px;
+  }
   .draft-box {
     width: 760px;
     max-width: 95%;
@@ -284,6 +335,7 @@
       <option value="COMPACT">緊湊 (12-9-5-死鬥)</option>
     </select>
     <button id="btn-reset">重開(選海克斯)</button>
+    <button id="btn-bot-config" style="border-color:#38bdf8;color:#7dd3fc;">🤖 機器人設定</button>
     <button id="btn-center">鏡頭置中</button>
     <button id="btn-follow">跟隨接管: 關</button>
     <button id="btn-move-mode" title="切換 W 鍵往前進的方向：朝向滑鼠游標 vs 螢幕上方">移動: 朝向游標</button>
@@ -326,10 +378,97 @@
           <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;">
             <input id="chk-draft-takeover" type="checkbox" checked /> 開局直接接管 1 號參賽者（取消則純觀戰）
           </label>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-draft-bots" style="border-color:#38bdf8;color:#7dd3fc;">🤖 機器人/隨機抽籤設定</button>
             <button id="btn-draft-reroll">🎲 重抽海克斯 (-10 金幣)</button>
             <button id="btn-draft-spectate">跳過並純觀戰</button>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="bot-modal">
+      <div class="bot-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <h3 style="margin:0;color:#38bdf8;">🤖 開局前機器人獨立設定 / 上傳 / 抓取 / 隨機抽籤</h3>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="bot-proto-badge" style="color:#a5f3fc;font-size:11px;">協議載入中...</span>
+            <button id="btn-copy-ai-prompt" title="複製給外部 AI 產 Bot 用的提示詞（含協議版本與零污染規範）">📋 複製 AI 產 Bot 提示詞</button>
+            <button id="btn-proto-regen" title="依引擎最新定義重新產生 arena_sdk.py 與 API 協議">🔄 更新協議</button>
+            <button id="btn-bot-close" style="background:#334155;">關閉</button>
+          </div>
+        </div>
+
+        <div class="bot-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>抽籤模式：</strong>
+              <select id="bot-mode-select">
+                <option value="PRESET">預設強敵陣容 (PRESET)</option>
+                <option value="RANDOM">背景隨機抽取 (RANDOM)</option>
+                <option value="CUSTOM">自訂 6 席位 (CUSTOM)</option>
+              </select>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                <input id="chk-bot-dup" type="checkbox" /> 允許重複機器人
+              </label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                <input id="chk-bot-auto-reroll" type="checkbox" checked /> 重開自動重抽
+              </label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                <input id="chk-bot-seat1" type="checkbox" checked /> 保留 1 號席(玩家位)
+              </label>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="btn-bot-reroll" style="border-color:#a855f7;color:#e9d5ff;">🎲 隨機重抽陣容</button>
+              <button id="btn-bot-apply" style="background:#0284c7;border-color:#38bdf8;">✅ 套用設定</button>
+            </div>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:#cbd5e1;">
+            <span>隨機池來源：</span>
+            <label><input type="checkbox" class="bot-src-chk" value="uploaded" checked /> 已上傳/抓取</label>
+            <label><input type="checkbox" class="bot-src-chk" value="competitor" checked /> 參賽選手</label>
+            <label><input type="checkbox" class="bot-src-chk" value="workspace" checked /> 開發區</label>
+            <label><input type="checkbox" class="bot-src-chk" value="sparring" checked /> 陪練 Bot</label>
+            <label><input type="checkbox" class="bot-src-chk" value="builtin" checked /> 內建 Bot</label>
+          </div>
+          <div id="bot-seats-grid" class="bot-seats-grid"></div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="bot-section">
+            <strong style="color:#34d399;">📤 自動上傳 / 貼上 Bot (.py)</strong>
+            <div style="color:#94a3b8;margin:4px 0;">上傳檔案或直接貼上外部 AI 產出的程式碼，自動 AST 安全稽核並隔離收錄</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <input id="bot-upload-file" type="file" accept=".py" />
+              <textarea id="bot-upload-code" rows="3" placeholder="或直接在此貼上 Python Bot 程式碼..." style="background:#0b1322;border:1px solid #334155;color:#e2e8f0;padding:4px 6px;border-radius:4px;font-family:monospace;font-size:11px;resize:vertical;"></textarea>
+              <input id="bot-upload-name" type="text" placeholder="顯示名稱 / 檔名（選填，預設讀取 class.name）" style="background:#0b1322;border:1px solid #334155;color:#e2e8f0;padding:4px 6px;border-radius:4px;" />
+              <button id="btn-bot-upload" style="background:#059669;border-color:#34d399;">上傳並稽核收錄</button>
+            </div>
+          </div>
+
+          <div class="bot-section">
+            <strong style="color:#fbbf24;">🌐 抓取 Bot (URL / 本機路徑)</strong>
+            <div style="color:#94a3b8;margin:4px 0;">支援 GitHub Raw URL 或本機 .py 路徑，可加入背景自動同步</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <input id="bot-fetch-source" type="text" placeholder="https://.../bot.py 或相對/絕對路徑" style="background:#0b1322;border:1px solid #334155;color:#e2e8f0;padding:4px 6px;border-radius:4px;" />
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input id="bot-fetch-name" type="text" placeholder="顯示名稱（選填）" style="flex:1;background:#0b1322;border:1px solid #334155;color:#e2e8f0;padding:4px 6px;border-radius:4px;" />
+                <label style="white-space:nowrap;cursor:pointer;"><input id="chk-bot-autosync" type="checkbox" checked /> 背景自動同步</label>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button id="btn-bot-fetch" style="flex:1;background:#b45309;border-color:#f59e0b;">抓取並收錄</button>
+                <button id="btn-bot-rescan" title="立即重新掃描與背景同步">🔄 立即掃描</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bot-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>📋 機器人候選池（背景自動監控）</strong>
+            <span id="bot-bg-status" style="color:#94a3b8;font-size:11px;"></span>
+          </div>
+          <div id="bot-feedback" style="margin-top:4px;font-size:11px;min-height:16px;color:#38bdf8;"></div>
+          <div id="bot-pool-list" style="margin-top:6px;max-height:150px;overflow-y:auto;display:grid;grid-template-columns:repeat(2,1fr);gap:6px;"></div>
         </div>
       </div>
     </div>
@@ -1759,6 +1898,241 @@ function updateToolbarVisibility() {
   });
   requestAnimationFrame(onResize);
 }
+
+let botPoolCache = [];
+let botConfigCache = null;
+
+function setBotFeedback(msg, isErr = false) {
+  const el = document.getElementById("bot-feedback");
+  if (!el) return;
+  el.style.color = isErr ? "#f87171" : "#34d399";
+  el.textContent = msg || "";
+}
+
+function collectBotConfigFromUI() {
+  const mode = document.getElementById("bot-mode-select").value;
+  const allow_duplicates = document.getElementById("chk-bot-dup").checked;
+  const auto_reroll_on_reset = document.getElementById("chk-bot-auto-reroll").checked;
+  const seat_1_reserved = document.getElementById("chk-bot-seat1").checked;
+  const include_sources = Array.from(document.querySelectorAll(".bot-src-chk:checked")).map(el => el.value);
+  const custom_seats = Array.from(document.querySelectorAll(".bot-seat-select")).map(el => el.value);
+  return { selection_mode: mode, allow_duplicates, auto_reroll_on_reset, seat_1_reserved, include_sources, custom_seats };
+}
+
+function renderBotModalData(data) {
+  botPoolCache = data.bots || [];
+  botConfigCache = data.config || {};
+  const seats = data.preview_seats || [];
+  const bg = data.background_status || {};
+
+  document.getElementById("bot-mode-select").value = botConfigCache.selection_mode || "PRESET";
+  document.getElementById("chk-bot-dup").checked = !!botConfigCache.allow_duplicates;
+  document.getElementById("chk-bot-auto-reroll").checked = botConfigCache.auto_reroll_on_reset !== false;
+  document.getElementById("chk-bot-seat1").checked = botConfigCache.seat_1_reserved !== false;
+  const inc = new Set(botConfigCache.include_sources || []);
+  document.querySelectorAll(".bot-src-chk").forEach(chk => {
+    chk.checked = inc.size === 0 || inc.has(chk.value);
+  });
+
+  const validBots = botPoolCache.filter(b => b.audit_ok);
+  const seatsGrid = document.getElementById("bot-seats-grid");
+  seatsGrid.innerHTML = "";
+  for (let i = 0; i < 6; i++) {
+    const s = seats[i] || {};
+    const card = document.createElement("div");
+    card.className = "bot-seat-card";
+    const optsHtml = validBots.map(b =>
+      `<option value="${b.bot_id}" ${b.bot_id === s.bot_id ? "selected" : ""}>${b.name} [${b.source_kind}]</option>`
+    ).join("");
+    card.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <span style="color:#93c5fd;font-weight:bold;">席位 ${i + 1}${i === 0 ? " (玩家預設)" : ""}</span>
+        <span class="bot-badge">${s.source_kind || "-"}</span>
+      </div>
+      <select class="bot-seat-select" data-seat="${i}" style="width:100%;background:#131c2e;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:3px;">
+        ${optsHtml}
+      </select>
+    `;
+    seatsGrid.appendChild(card);
+  }
+
+  document.getElementById("bot-bg-status").textContent =
+    `背景監控: ${bg.bg_running ? "運行中" : "已停"} ｜ 可用 ${bg.valid_bots || 0}/${bg.total_bots || 0} ｜ 自動同步來源: ${bg.auto_sync_sources || 0}`;
+
+  const poolEl = document.getElementById("bot-pool-list");
+  poolEl.innerHTML = "";
+  botPoolCache.forEach(b => {
+    const row = document.createElement("div");
+    row.style.cssText = "background:#0b1322;border:1px solid #26354d;border-radius:6px;padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:6px;";
+    const statusTag = b.audit_ok ? '<span style="color:#34d399;">✔ 通過</span>' : '<span style="color:#f87171;">✖ 違規</span>';
+    const delBtn = b.source_kind === "uploaded"
+      ? `<button data-del-bot="${b.bot_id}" style="padding:2px 6px;font-size:10px;background:#7f1d1d;border-color:#ef4444;">刪除</button>`
+      : "";
+    row.innerHTML = `
+      <div style="overflow:hidden;">
+        <div style="font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.name} <span class="bot-badge">${b.source_kind}</span></div>
+        <div style="color:#64748b;font-size:10px;">${statusTag} · ${b.bot_id}</div>
+      </div>
+      ${delBtn}
+    `;
+    poolEl.appendChild(row);
+  });
+
+  poolEl.querySelectorAll("[data-del-bot]").forEach(btn => {
+    btn.onclick = async () => {
+      const bid = btn.getAttribute("data-del-bot");
+      const res = await fetch("/api/bots/delete", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ bot_id: bid })
+      });
+      if (res.ok) {
+        setBotFeedback(`已刪除 ${bid}`);
+        await refreshBotModal();
+      }
+    };
+  });
+}
+
+async function refreshBotModal() {
+  try {
+    const [botsRes, protoRes] = await Promise.all([fetch("/api/bots"), fetch("/api/protocol")]);
+    if (botsRes.ok) renderBotModalData(await botsRes.json());
+    if (protoRes.ok) {
+      const p = await protoRes.json();
+      document.getElementById("bot-proto-badge").textContent =
+        `協議 v${p.protocol_version} (${p.protocol_hash}) · ${p.counts?.powers || 0}P/${p.counts?.armors || 0}A/${p.counts?.finishers || 0}F`;
+    }
+  } catch (err) {
+    setBotFeedback("讀取機器人清單失敗: " + err, true);
+  }
+}
+
+async function openBotModal() {
+  document.getElementById("bot-modal").classList.add("visible");
+  setBotFeedback("");
+  await refreshBotModal();
+}
+
+document.getElementById("btn-bot-config").onclick = openBotModal;
+document.getElementById("btn-draft-bots").onclick = openBotModal;
+document.getElementById("btn-bot-close").onclick = () => {
+  document.getElementById("bot-modal").classList.remove("visible");
+};
+document.getElementById("btn-bot-apply").onclick = async () => {
+  const cfg = collectBotConfigFromUI();
+  const res = await fetch("/api/bots/config", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ ...cfg, apply_if_draft: true })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    renderBotModalData({ bots: botPoolCache, config: data.config, preview_seats: data.preview_seats, background_status: {} });
+    await refreshBotModal();
+    setBotFeedback("已套用賽前機器人設定！");
+  } else {
+    setBotFeedback(data.error || "套用失敗", true);
+  }
+};
+document.getElementById("btn-bot-reroll").onclick = async () => {
+  document.getElementById("bot-mode-select").value = "RANDOM";
+  await fetch("/api/bots/config", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ ...collectBotConfigFromUI(), selection_mode: "RANDOM", apply_if_draft: false })
+  });
+  const res = await fetch("/api/bots/reroll", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ apply_if_draft: true })
+  });
+  if (res.ok) {
+    await refreshBotModal();
+    setBotFeedback("已隨機抽出新一輪 6 席對戰陣容！");
+  }
+};
+document.getElementById("btn-bot-upload").onclick = async () => {
+  const fileInput = document.getElementById("bot-upload-file");
+  const codeBox = document.getElementById("bot-upload-code");
+  const file = fileInput.files && fileInput.files[0];
+  const pasted = codeBox.value || "";
+  if (!file && !pasted.trim()) { setBotFeedback("請選擇 .py 檔案或貼上程式碼", true); return; }
+  const code = file ? await file.text() : pasted;
+  const name = document.getElementById("bot-upload-name").value.trim();
+  const filename = file ? file.name : (name ? name + ".py" : "pasted_bot.py");
+  const res = await fetch("/api/bots/upload", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ filename, code, name })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    setBotFeedback(`上傳成功並通過安全稽核：${data.bot?.name || filename}`);
+    fileInput.value = "";
+    codeBox.value = "";
+    await refreshBotModal();
+  } else {
+    const viol = (data.violations || []).join("；");
+    setBotFeedback(`${data.error || "上傳失敗"}${viol ? "：" + viol : ""}`, true);
+  }
+};
+document.getElementById("btn-copy-ai-prompt").onclick = async () => {
+  const protoBadge = document.getElementById("bot-proto-badge").textContent || "";
+  const promptText = [
+    "請閱讀這個專案根目錄的 `BOT_PROMPT.md`、`workspace/PROTOCOL.json`、`workspace/RULES.md` 與唯讀 SDK `workspace/arena_sdk.py`（" + protoBadge + "）。",
+    "幫我設計並實作一個強力的《變身大亂鬥》單檔 Python Bot：",
+    "1. 只輸出/建立單一獨立 .py 檔（繼承 BaseArenaBot 並以 run_bot(...) 啟動），不修改 engine/、server.py、web/、arena/ 或 workspace/arena_sdk.py，也不需要 git push。",
+    "2. 若有本地存取權限，請存至 `bots/uploaded/<你的Bot名稱>.py`（已 .gitignore 隔離）；否則直接輸出完整程式碼讓我貼上收錄。",
+    "3. 僅使用 Python 標準函式庫與 arena_sdk，確保通過 AST 安全稽核且單 Tick < 20ms。"
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(promptText);
+    setBotFeedback("已複製外部 AI 產 Bot 提示詞到剪貼簿！");
+  } catch (e) {
+    setBotFeedback("無法自動複製（瀏覽器權限），請直接看專案根目錄 BOT_PROMPT.md", true);
+  }
+};
+document.getElementById("btn-bot-fetch").onclick = async () => {
+  const source = document.getElementById("bot-fetch-source").value.trim();
+  const name = document.getElementById("bot-fetch-name").value.trim();
+  const auto_sync = document.getElementById("chk-bot-autosync").checked;
+  if (!source) { setBotFeedback("請輸入 URL 或本機路徑", true); return; }
+  const res = await fetch("/api/bots/fetch", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ source, name, auto_sync })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    setBotFeedback(`抓取成功並收錄：${data.bot?.name || data.bot?.bot_id}`);
+    await refreshBotModal();
+  } else {
+    const viol = (data.violations || []).join("；");
+    setBotFeedback(`${data.error || "抓取失敗"}${viol ? "：" + viol : ""}`, true);
+  }
+};
+document.getElementById("btn-bot-rescan").onclick = async () => {
+  const res = await fetch("/api/bots/rescan", { method: "POST", headers: {"Content-Type": "application/json"}, body: "{}" });
+  if (res.ok) {
+    await refreshBotModal();
+    setBotFeedback("已完成背景掃描與同步");
+  }
+};
+document.getElementById("btn-proto-regen").onclick = async () => {
+  const res = await fetch("/api/protocol/regenerate", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ sync_competitors: true })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    await refreshBotModal();
+    setBotFeedback(`已自動產生新版 API 協議 v${data.protocol_version} (${data.protocol_hash}) 並同步至各選手區`);
+  } else {
+    setBotFeedback("協議更新失敗", true);
+  }
+};
 
 async function takeOver(id) {
   controlledId = id;

@@ -21,3 +21,9 @@ desktop.ini
 # Large replay captures & smoke outputs
 replays/*.replay.json
 competitors/mix_series_smoke/
+
+# User-uploaded / fetched external bots (isolated from main repo)
+bots/incoming/*.py
+bots/uploaded/*.py
+bots/uploaded/sources.json
+bots/rejected/

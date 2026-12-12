@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from arena.bot_registry import BotEntry, BotRegistry, MatchBotConfig
+from arena.build_sdk import build_arena_sdk, build_protocol_spec
 from arena.sandbox import SubprocessBotAdapter
 from bots.sample_bots import SimpleTacticalBot, TacticalZBot
 from engine.models import ActionType, BotAction
@@ -20,7 +22,7 @@ from engine.simulation import GameSimulation, TICK_RATE
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
-MAX_POST_BYTES = 65536
+MAX_POST_BYTES = 524288
 
 
 def _pack_frame(snap: dict[str, Any]) -> bytes:
@@ -86,11 +88,28 @@ class SimulationController:
         self.draft_fighter_id = "f_1"
         self.replay_frames: list[bytes] = []
         self.adapters: list[SubprocessBotAdapter] = []
+        self._ensure_protocol_synced()
+        self.registry = BotRegistry(ROOT)
+        self.registry.start_background_sync(interval_s=8.0)
+        self.bot_config = MatchBotConfig()
+        self.selected_roster: list[BotEntry] = self.registry.draw_roster(self.bot_config, seed=self.seed)
         self._state_cache_key: tuple[Any, ...] | None = None
         self._state_cache_raw: bytes = b""
         self._state_cache_gzip: bytes = b""
         self.sim = self._new_sim(enter_draft=True)
         self.replay_frames.append(_pack_frame(self.sim.get_render_snapshot()))
+
+    def _ensure_protocol_synced(self) -> None:
+        try:
+            proto_path = ROOT / "workspace" / "PROTOCOL.json"
+            latest = build_protocol_spec()
+            current_hash = ""
+            if proto_path.is_file():
+                current_hash = str(json.loads(proto_path.read_text(encoding="utf-8")).get("protocol_hash", ""))
+            if current_hash != latest.get("protocol_hash", "") or not (ROOT / "workspace" / "arena_sdk.py").is_file():
+                build_arena_sdk(sync_competitors=True)
+        except Exception as exc:
+            print(f"[protocol] 自動同步失敗: {exc}")
 
     def invalidate_state_cache(self) -> None:
         self._state_cache_key = None
@@ -105,24 +124,25 @@ class SimulationController:
 
     def _new_sim(self, enter_draft: bool = True) -> GameSimulation:
         self._close_adapters()
-        specs: list[tuple[str, Path | None]] = [
-            ("StrongBot (玩家席)", ROOT / "competitors" / "strong_bot" / "submission" / "bot.py"),
-            ("Sonnet (遠程控場)", ROOT / "competitors" / "sonnet" / "submission" / "bot.py"),
-            ("6.2sol GPT (神裝猛攻)", ROOT / "competitors" / "6.2sol" / "submission" / "bot.py"),
-            ("StrongBot (戰術殘局)", ROOT / "competitors" / "strong_bot" / "submission" / "bot.py"),
-            ("Opus (生存游擊)", ROOT / "competitors" / "opus" / "submission" / "bot.py"),
-            ("Z軸風箏 (TacticalZ)", None),
-        ]
+        specs = list(self.selected_roster)
+        if len(specs) != 6:
+            specs = self.registry.draw_roster(self.bot_config, seed=self.seed)
+            self.selected_roster = specs
+
         roster: list[tuple[str, Any]] = []
         subproc_entries: list[tuple[int, SubprocessBotAdapter]] = []
-        for idx, (label, path) in enumerate(specs):
-            if path is not None and path.is_file():
-                ad = SubprocessBotAdapter(path, name=label, tick_timeout_ms=25.0)
+        used_names: dict[str, int] = {}
+        for idx, entry in enumerate(specs):
+            base_label = entry.name or f"Bot_{idx + 1}"
+            used_names[base_label] = used_names.get(base_label, 0) + 1
+            label = base_label if used_names[base_label] == 1 else f"{base_label} #{used_names[base_label]}"
+            if entry.path and Path(entry.path).is_file():
+                ad = SubprocessBotAdapter(Path(entry.path), name=label, tick_timeout_ms=25.0)
                 self.adapters.append(ad)
                 roster.append((label, ad.decide))
                 subproc_entries.append((idx, ad))
-            elif label.startswith("Z軸風箏"):
-                zb = TacticalZBot(label, seed=(self.seed % 1000) + 33)
+            elif entry.builtin_kind == "TacticalZBot":
+                zb = TacticalZBot(label, seed=(self.seed % 1000) + 33 + idx)
                 roster.append((label, zb.decide))
             else:
                 sb = SimpleTacticalBot(label, seed=(self.seed % 1000) + idx)
@@ -162,17 +182,56 @@ class SimulationController:
                     sim.select_draft_power(fid, cards[0])
         return sim
 
-    def reset(self, schedule_mode: str = "STANDARD", seed: int | None = None, enter_draft: bool = True) -> None:
+    def reset(
+        self,
+        schedule_mode: str = "STANDARD",
+        seed: int | None = None,
+        enter_draft: bool = True,
+        reroll_bots: bool | None = None,
+    ) -> None:
         with self.lock:
             self.schedule_mode = schedule_mode if schedule_mode in ("COMPACT", "STANDARD") else "STANDARD"
             self.seed = seed if seed is not None else secrets.randbits(31)
             self.match_id += 1
             self.draft_fighter_id = "f_1"
+            should_reroll = (
+                reroll_bots
+                if reroll_bots is not None
+                else (self.bot_config.selection_mode == "RANDOM" and self.bot_config.auto_reroll_on_reset)
+            )
+            if should_reroll or self.bot_config.selection_mode != "RANDOM":
+                self.selected_roster = self.registry.draw_roster(self.bot_config, seed=self.seed)
             self.sim = self._new_sim(enter_draft=enter_draft)
             self.phase = "DRAFT" if enter_draft else "RUNNING"
             self.paused = enter_draft
             self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
             self.invalidate_state_cache()
+
+    def reroll_prematch_roster(self, apply_if_draft: bool = True) -> list[dict[str, Any]]:
+        with self.lock:
+            draw_seed = secrets.randbits(31)
+            self.selected_roster = self.registry.draw_roster(self.bot_config, seed=draw_seed)
+            if apply_if_draft and self.phase == "DRAFT":
+                self.match_id += 1
+                self.sim = self._new_sim(enter_draft=True)
+                self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+            self.invalidate_state_cache()
+            return [e.to_public_dict() for e in self.selected_roster]
+
+    def update_bot_config(self, data: dict[str, Any], apply_if_draft: bool = True) -> dict[str, Any]:
+        with self.lock:
+            self.bot_config = MatchBotConfig.from_dict(data, prev=self.bot_config)
+            draw_seed = secrets.randbits(31)
+            self.selected_roster = self.registry.draw_roster(self.bot_config, seed=draw_seed)
+            if apply_if_draft and self.phase == "DRAFT":
+                self.match_id += 1
+                self.sim = self._new_sim(enter_draft=True)
+                self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+            self.invalidate_state_cache()
+            return {
+                "config": self.bot_config.to_dict(),
+                "preview_seats": [e.to_public_dict() for e in self.selected_roster],
+            }
 
     def start_from_draft(self, take_over_id: str | None = None) -> None:
         with self.lock:
@@ -325,6 +384,24 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             self._send_json({"replays": _list_saved_replays()})
             return
 
+        if route == "/api/protocol":
+            self._send_json(build_protocol_spec())
+            return
+
+        if route == "/api/bots":
+            with CTRL.lock:
+                preview = [e.to_public_dict() for e in CTRL.selected_roster]
+                cfg = CTRL.bot_config.to_dict()
+                phase = CTRL.phase
+            self._send_json({
+                "bots": CTRL.registry.list_bots(),
+                "config": cfg,
+                "preview_seats": preview,
+                "phase": phase,
+                "background_status": CTRL.registry.status_summary(),
+            })
+            return
+
         if route == "/api/replay":
             qs = parse_qs(parsed.query)
             try:
@@ -403,8 +480,79 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         if route == "/api/reset":
             mode = str(payload.get("schedule_mode", "STANDARD"))
             enter_draft = bool(payload.get("enter_draft", True))
-            CTRL.reset(schedule_mode=mode, enter_draft=enter_draft)
+            reroll_bots = payload.get("reroll_bots")
+            CTRL.reset(
+                schedule_mode=mode,
+                enter_draft=enter_draft,
+                reroll_bots=(bool(reroll_bots) if reroll_bots is not None else None),
+            )
             self._send_json({"ok": True})
+            return
+
+        if route == "/api/protocol/regenerate":
+            sync_comp = bool(payload.get("sync_competitors", True))
+            sdk_path = build_arena_sdk(sync_competitors=sync_comp)
+            spec = build_protocol_spec()
+            self._send_json({
+                "ok": True,
+                "sdk_path": str(sdk_path),
+                "protocol_version": spec["protocol_version"],
+                "protocol_hash": spec["protocol_hash"],
+                "counts": spec["counts"],
+            })
+            return
+
+        if route == "/api/bots/config":
+            apply_if_draft = bool(payload.get("apply_if_draft", True))
+            res = CTRL.update_bot_config(payload, apply_if_draft=apply_if_draft)
+            self._send_json({"ok": True, **res})
+            return
+
+        if route == "/api/bots/reroll":
+            apply_if_draft = bool(payload.get("apply_if_draft", True))
+            seats = CTRL.reroll_prematch_roster(apply_if_draft=apply_if_draft)
+            self._send_json({"ok": True, "preview_seats": seats})
+            return
+
+        if route == "/api/bots/upload":
+            filename = str(payload.get("filename", "uploaded_bot.py"))
+            code = payload.get("code", "")
+            display_name = str(payload.get("name", ""))
+            ok, res = CTRL.registry.upload_bot(filename=filename, code=code, display_name=display_name)
+            status = HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST
+            self._send_json(res, status=status)
+            return
+
+        if route == "/api/bots/fetch":
+            source = str(payload.get("source", ""))
+            filename = str(payload.get("filename", ""))
+            display_name = str(payload.get("name", ""))
+            auto_sync = bool(payload.get("auto_sync", False))
+            ok, res = CTRL.registry.fetch_bot(
+                source=source,
+                filename=filename,
+                display_name=display_name,
+                auto_sync=auto_sync,
+            )
+            status = HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST
+            self._send_json(res, status=status)
+            return
+
+        if route == "/api/bots/rescan":
+            bots = CTRL.registry.rescan()
+            synced = CTRL.registry.sync_fetch_sources()
+            self._send_json({
+                "ok": True,
+                "bots": CTRL.registry.list_bots() if synced else bots,
+                "synced": synced,
+                "background_status": CTRL.registry.status_summary(),
+            })
+            return
+
+        if route == "/api/bots/delete":
+            bot_id = str(payload.get("bot_id", ""))
+            ok = CTRL.registry.delete_uploaded_bot(bot_id)
+            self._send_json({"ok": ok}, status=(HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND))
             return
 
         if route == "/api/draft/reroll":
