@@ -2305,6 +2305,15 @@
     resetMatch() {
       this.resetVisualEffects();
       this.staticBuilt = false;
+      this.staticGroup.traverse(obj => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && typeof m.dispose === "function") m.dispose();
+          }
+        }
+      });
       this.staticGroup.clear();
       this.gridTiles.length = 0;
       this.fighterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });

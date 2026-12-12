@@ -1069,6 +1069,8 @@ function renderHudOverlay(dtScale = 1.0) {
   }
 }
 
+const FIGHTER_COLORS = [0x38BDF8, 0xF43F5E, 0x22C55E, 0xA855F7, 0xF59E0B, 0x14B8A6];
+
 function renderMinimap() {
   mmCtx.clearRect(0, 0, 135, 135);
   if (!state) return;
@@ -1755,6 +1757,7 @@ function updateToolbarVisibility() {
   document.querySelectorAll("#toolbar .spd").forEach(el => {
     el.style.display = isPlayer ? "none" : "";
   });
+  requestAnimationFrame(onResize);
 }
 
 async function takeOver(id) {
@@ -1804,6 +1807,9 @@ document.querySelectorAll(".spd").forEach(btn => {
   };
 });
 document.getElementById("btn-reset").onclick = async () => {
+  const btnReset = document.getElementById("btn-reset");
+  if (btnReset.disabled) return;
+  btnReset.disabled = true;
   const mode = document.getElementById("mode-select").value;
   if (replayMode) {
     replayMode = false;
@@ -1824,15 +1830,26 @@ document.getElementById("btn-reset").onclick = async () => {
   selectedSkillIdx = 0;
   actionQueue.length = 0;
   clearAllInputs();
-  art.resetMatch();
   try {
     await fetch("/api/reset", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ schedule_mode: mode, enter_draft: true })
     });
+    art.resetMatch();
+    state = null;
+    const res = await fetch("/api/state");
+    const fresh = await res.json();
+    state = fresh;
+    lastMatchId = fresh.match_id;
+    replayCount = fresh.replay_count || 0;
+    syncScene(fresh);
+    updateSidebar();
+    renderMinimap();
   } catch (e) {
     console.error("[reset]", e);
+  } finally {
+    btnReset.disabled = false;
   }
 };
 
@@ -2058,8 +2075,12 @@ function animate(now = performance.now()) {
     shakeIntensity = 0;
     needCamUpdate = true; // 震屏歸零那幀必歸位鏡頭
   }
-  art.updateAnimations(dt);
-  art.updateVfx(dt);
+  try {
+    art.updateAnimations(dt);
+    art.updateVfx(dt);
+  } catch (e) {
+    console.error("[animate:update]", e);
+  }
   if (state && followControlled && controlledId) {
     const cf = state.fighters.find(f => f.id === controlledId);
     if (cf && cf.form !== "ELIMINATED") {
@@ -2092,8 +2113,12 @@ function animate(now = performance.now()) {
     updateCamera();
     if (lastPointerPos) updateMouseWorld(lastPointerPos.x, lastPointerPos.y);
   }
-  art.render();
-  renderHudOverlay(dtScale);
+  try {
+    art.render();
+    renderHudOverlay(dtScale);
+  } catch (e) {
+    console.error("[animate:render]", e);
+  }
 }
 
 pollState();
