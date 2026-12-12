@@ -151,8 +151,8 @@
   }
   #draft-modal.visible { display: flex; }
   .draft-box {
-    width: 720px;
-    max-width: 94%;
+    width: 760px;
+    max-width: 95%;
     background: #0f172a;
     border: 1px solid #38bdf8;
     border-radius: 12px;
@@ -491,9 +491,9 @@ container.addEventListener("mousedown", e => {
     if (e.button === 0) {
       const cf = state.fighters.find(f => f.id === controlledId);
       if (cf && cf.pending_finisher_id) {
-        // 已裝備必殺（二段架勢）：左鍵指定落點釋放！
+        // 已裝備必殺（含武裝必殺，二段架勢）：左鍵指定落點統一送出 ATTACK 釋放！
         mouseAttackHeld = false;
-        sendImmediateAction({ action: "FINISHER", slot_index: 0 });
+        sendImmediateAction({ action: "ATTACK" });
       } else {
         // 玩家模式左鍵：零延遲立即普攻 + 按住連發
         mouseAttackHeld = true;
@@ -689,7 +689,7 @@ function drawFogOfWarOverlay(projectToScreen) {
     hudCtx.setLineDash([]);
   }
 
-  // 玩家滑鼠瞄準指示線（長度嚴格等於當下招式/必殺射程 cf.active_range）
+  // 玩家滑鼠瞄準指示線（高對比雙層描邊 + 末端準星 + 必殺範圍預覽圈，全地形清晰可見）
   if (mouseWorldPos && state.phase === "RUNNING") {
     const cf = controlledId ? state.fighters.find(f => f.id === controlledId) : null;
     const interpSelf = controlledId ? art.getInterpolatedEntityPos("fighter", controlledId) : null;
@@ -704,21 +704,101 @@ function drawFogOfWarOverlay(projectToScreen) {
     const uz = d > 1e-4 ? dz / d : (cf ? cf.facing_y : 0);
     const tipX = selfX + ux * rangeLen;
     const tipZ = selfZ + uz * rangeLen;
-    const sp = projectToScreen(selfX, selfY + 0.35, selfZ);
-    const tp = projectToScreen(tipX, selfY + 0.15, tipZ);
+    const aimDist = Math.min(d, rangeLen);
+    const aimX = selfX + ux * aimDist;
+    const aimZ = selfZ + uz * aimDist;
+    const sp = projectToScreen(selfX, selfY + 0.55, selfZ);
+    const tp = projectToScreen(tipX, selfY + 0.45, tipZ);
     const isArmed = !!(cf && cf.pending_finisher_id);
-    hudCtx.strokeStyle = isArmed ? "rgba(244, 63, 94, 0.85)" : "rgba(56, 189, 248, 0.52)";
-    hudCtx.lineWidth = isArmed ? 2.4 : 1.7;
-    hudCtx.setLineDash([5, 4]);
+    const lineColor = isArmed ? "#fb7185" : "#38bdf8";
+    const coreColor = isArmed ? "#fef08a" : "#e0f2fe";
+
+    // 1. 深色高對比外描邊（確保在冰面、水窪、火海、草地、建築屋頂上都絕不融背景）
+    hudCtx.lineCap = "round";
+    hudCtx.strokeStyle = "rgba(2, 6, 23, 0.92)";
+    hudCtx.lineWidth = isArmed ? 7.2 : 5.4;
+    hudCtx.setLineDash([10, 6]);
+    hudCtx.beginPath();
+    hudCtx.moveTo(sp.x, sp.y);
+    hudCtx.lineTo(tp.x, tp.y);
+    hudCtx.stroke();
+
+    // 2. 高飽和亮色主線
+    hudCtx.strokeStyle = lineColor;
+    hudCtx.lineWidth = isArmed ? 3.8 : 2.6;
+    hudCtx.beginPath();
+    hudCtx.moveTo(sp.x, sp.y);
+    hudCtx.lineTo(tp.x, tp.y);
+    hudCtx.stroke();
+
+    // 3. 亮白細內芯
+    hudCtx.strokeStyle = coreColor;
+    hudCtx.lineWidth = isArmed ? 1.5 : 1.0;
     hudCtx.beginPath();
     hudCtx.moveTo(sp.x, sp.y);
     hudCtx.lineTo(tp.x, tp.y);
     hudCtx.stroke();
     hudCtx.setLineDash([]);
-    hudCtx.fillStyle = isArmed ? "#f43f5e" : "#38bdf8";
+
+    // 4. 末端最大射程準星（黑邊 + 亮環 + 中心點）
+    hudCtx.strokeStyle = "rgba(2, 6, 23, 0.95)";
+    hudCtx.lineWidth = 4.2;
     hudCtx.beginPath();
-    hudCtx.arc(tp.x, tp.y, isArmed ? 5 : 3.5, 0, Math.PI * 2);
+    hudCtx.arc(tp.x, tp.y, isArmed ? 8.5 : 6.5, 0, Math.PI * 2);
+    hudCtx.stroke();
+    hudCtx.strokeStyle = lineColor;
+    hudCtx.lineWidth = 2.0;
+    hudCtx.beginPath();
+    hudCtx.arc(tp.x, tp.y, isArmed ? 8.5 : 6.5, 0, Math.PI * 2);
+    hudCtx.stroke();
+    hudCtx.fillStyle = coreColor;
+    hudCtx.beginPath();
+    hudCtx.arc(tp.x, tp.y, isArmed ? 3.5 : 2.6, 0, Math.PI * 2);
     hudCtx.fill();
+
+    // 5. 二段必殺蓄力中：在落點繪製實際 AoE 預覽圈
+    if (isArmed) {
+      const aoeMap = {
+        divine_judgment: 8.5, true_final_fantasy_drop: 8.8, fantasy_drop: 6.8,
+        sacred_dance: 6.8, venom_throw: 6.5, requiem_lullaby: 9.5,
+        iaido_finisher: 7.0, blazing_strike: 6.0, tidal_surf: 5.5,
+        thunder_circle: 6.5, permafrost_spin: 4.8, strangle_slam: 4.5,
+        final_impact: 4.5, "armor:finisher_sword": 5.2, "armor:reaper_scythe": 6.2,
+        "armor:creation_gauntlet": 5.0, "armor:reflect_cloak": 5.5,
+        "power:telekinesis": 5.5, "power:chaos_qilin": 5.5, "power:giant_strength": 4.5,
+        "power:metal_lion": 6.0, "power:mind_read": 14.0, "power:circuit": 5.5,
+        "power:wood_turtle": 5.5, "power:water_dragon": 4.5, "power:earth_dragon": 2.4,
+        "power:absolute_iron": 3.8,
+      };
+      const aoeR = aoeMap[cf.pending_finisher_id] || 0;
+      if (aoeR > 0) {
+        const selfCentered = new Set([
+          "requiem_lullaby", "thunder_circle", "armor:reflect_cloak", "armor:reaper_scythe",
+          "power:metal_lion", "power:mind_read", "power:circuit", "power:wood_turtle",
+        ]);
+        const centerX = selfCentered.has(cf.pending_finisher_id) ? selfX : aimX;
+        const centerZ = selfCentered.has(cf.pending_finisher_id) ? selfZ : aimZ;
+        const pts = [];
+        for (let k = 0; k < 28; k++) {
+          const a = (k / 28) * Math.PI * 2;
+          const p = projectToScreen(centerX + Math.cos(a) * aoeR, selfY + 0.25, centerZ + Math.sin(a) * aoeR);
+          if (p.visible) pts.push(p);
+        }
+        if (pts.length >= 6) {
+          hudCtx.beginPath();
+          pts.forEach((pt, idx) => idx === 0 ? hudCtx.moveTo(pt.x, pt.y) : hudCtx.lineTo(pt.x, pt.y));
+          hudCtx.closePath();
+          hudCtx.fillStyle = "rgba(244, 63, 94, 0.14)";
+          hudCtx.fill();
+          hudCtx.strokeStyle = "rgba(2, 6, 23, 0.90)";
+          hudCtx.lineWidth = 4.6;
+          hudCtx.stroke();
+          hudCtx.strokeStyle = "#fb7185";
+          hudCtx.lineWidth = 2.2;
+          hudCtx.stroke();
+        }
+      }
+    }
   }
   hudCtx.restore();
 }
@@ -1198,12 +1278,12 @@ function renderDraftModal() {
         <strong style="font-size:15px;color:${c.tier >= 3 ? "#facc15" : "#f8fafc"}">${c.name}</strong>
         <span class="tag">T${c.tier} · ${c.theme}</span>
       </div>
-      <div style="font-size:11px;color:#cbd5e1;line-height:1.6;">
-        攻擊倍率: ${c.atk_mult}x ｜ 防禦: ${c.def_mult}x<br/>
-        移速倍率: ${c.speed_mult}x ｜ 能耗: ${c.drain_mult}x<br/>
-        主動技: <strong style="color:#38bdf8">${c.active_name || "無"}</strong>
+      <div style="font-size:11.5px;color:#cbd5e1;line-height:1.5;display:flex;flex-direction:column;gap:4px;">
+        <div><strong style="color:#a5f3fc">被動：</strong>${c.passive_desc || "強化基礎戰鬥體質。"}</div>
+        <div><strong style="color:#7dd3fc">主動（${c.active_name || "無"}）：</strong>${c.active_desc || "無"}</div>
+        <div><strong style="color:#fde047">滿級：</strong>${c.awakening_desc || "特殊形態全面強化，能耗上升。"}</div>
       </div>
-      <div class="tags" style="margin-top:6px;">
+      <div class="tags" style="margin-top:8px;">
         ${c.grants_z_mobility ? '<span class="tag" style="color:#4ade80">Z軸機動</span>' : ""}
         ${c.has_special_attack ? '<span class="tag" style="color:#fb923c">Power特殊普攻</span>' : ""}
       </div>
@@ -1272,8 +1352,11 @@ function getSkillHotbar(f) {
   if (!f) return [];
   const cd = f.cooldowns || {};
   const list = [];
+  const pendingId = f.pending_finisher_id || "";
+  const isArmorPending = pendingId.startsWith("armor:");
+  const isPowerPending = pendingId.startsWith("power:");
   (f.finishers || []).forEach((name, i) => {
-    const stage2Ready = !!f.pending_finisher_id;
+    const stage2Ready = !!pendingId && !isArmorPending && !isPowerPending;
     list.push({
       action: "FINISHER",
       slot_index: i,
@@ -1286,19 +1369,19 @@ function getSkillHotbar(f) {
   list.push({
     action: "POWER_ACTIVE",
     slot_index: 0,
-    name: f.power_active_name || "Power主動",
+    name: isPowerPending ? `⚡${f.power_active_name || "Power主動"}・二段` : (f.power_active_name || "Power主動"),
     cd: cd.power_active || 0,
-    ready: f.form === "TRANSFORMED" && (cd.power_active || 0) === 0,
-    sub: (cd.power_active || 0) > 0 ? `${((cd.power_active || 0) / 20).toFixed(1)}s` : "就緒",
+    ready: f.form === "TRANSFORMED" && (isPowerPending || (cd.power_active || 0) === 0),
+    sub: isPowerPending ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.power_active || 0) > 0 ? `${((cd.power_active || 0) / 20).toFixed(1)}s` : "就緒"),
   });
   if (f.has_armor_special) {
     list.push({
       action: "ARMOR_SPECIAL",
       slot_index: 0,
-      name: "武裝必殺",
+      name: isArmorPending ? "⚡武裝必殺・二段" : "武裝必殺",
       cd: cd.armor_special || 0,
-      ready: f.form === "TRANSFORMED" && f.finisher_slots_energy >= 0.5 && (cd.armor_special || 0) === 0,
-      sub: (cd.armor_special || 0) > 0 ? `${((cd.armor_special || 0) / 20).toFixed(1)}s` : "就緒",
+      ready: f.form === "TRANSFORMED" && (isArmorPending || f.finisher_slots_energy >= 0.5) && (cd.armor_special || 0) === 0,
+      sub: isArmorPending ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.armor_special || 0) > 0 ? `${((cd.armor_special || 0) / 20).toFixed(1)}s` : "就緒"),
     });
   }
   return list;

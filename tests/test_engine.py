@@ -557,6 +557,32 @@ class TestGameEngine(unittest.TestCase):
         self.assertGreater(f1.x, 53.0)
         self.assertEqual(f1.dash_kind, "DASH")
 
+        # 武裝必殺（必殺劍）：一段進入 armor:finisher_sword + 指示射程 8.0m，二段左鍵依瞄準轉向突進斬擊
+        f1.x, f1.y = 50.0, 50.0
+        f1.facing_x, f1.facing_y = 1.0, 0.0
+        f1.armor_special_cd = 0
+        f1.finisher_slots_energy = 2.0
+        sim._execute_action(f1, BotAction(action=ActionType.ARMOR_SPECIAL, slot_index=0))
+        self.assertEqual(f1.pending_finisher_id, "armor:finisher_sword")
+        self.assertAlmostEqual(sim._current_active_range(f1), 8.0, places=1)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, target_x=50.0, target_y=58.0))
+        self.assertIsNone(f1.pending_finisher_id)
+        self.assertGreater(f1.facing_y, 0.9)
+        self.assertGreater(f1.y, 52.0)
+
+        # Power 主動（土龍岩壁）：一段進入 power:earth_dragon + 射程 10.0m，二段左鍵於指定落點造牆
+        f1.driver.equipped_power = "earth_dragon"
+        f1.x, f1.y = 50.0, 50.0
+        f1.power_active_cd = 0
+        obs_before = len(sim.arena.obstacles)
+        sim._execute_action(f1, BotAction(action=ActionType.POWER_ACTIVE))
+        self.assertEqual(f1.pending_finisher_id, "power:earth_dragon")
+        self.assertAlmostEqual(sim._current_active_range(f1), 10.0, places=1)
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, target_x=58.0, target_y=50.0))
+        self.assertIsNone(f1.pending_finisher_id)
+        self.assertEqual(len(sim.arena.obstacles), obs_before + 1)
+        self.assertAlmostEqual(sim.arena.obstacles[-1].x, 58.0, places=1)
+
         # 4. 元素盔甲不應把普攻改成發波，而是直接為普攻與武器附帶對應元素
         sim.projectiles.clear()
         f2.form = FormState.TRANSFORMED

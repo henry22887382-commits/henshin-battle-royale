@@ -2371,7 +2371,8 @@
       const dx = tx - wx, dy = ty - wy;
       const dist = Math.hypot(dx, dy);
       const baseYaw = dist > 0.05 ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2;
-      const r = Math.max(2.7, radiusHint || (dist > 0.4 ? dist * 1.08 : 3.5));
+      const r = Math.max(3.4, radiusHint ? radiusHint * 1.32 : (dist > 0.4 ? dist * 1.38 : 4.2));
+      const isFinSlash = radiusHint >= 5.0;
       const flip = Math.random() < 0.5 ? 1 : -1;
 
       const grp = new THREE.Group();
@@ -2400,14 +2401,19 @@
         },
       });
 
-      // 沿刀弧噴出飽滿實心體素火星塊
-      for (let i = 0; i < 8; i++) {
-        const a = baseYaw + ((i / 7) - 0.5) * 1.8 * flip;
+      // 沿刀弧噴出飽滿實心體素火星塊（必殺斬擊追加白閃＋擴散衝擊波）
+      if (isFinSlash) {
+        this.pFlash.emit({ x: wx, y: wz + 0.35, z: wy, life: 0.16, s0: 1.8, s1: 3.6, pop: 0.02 });
+        this.pRing.emit({ x: wx, y: 0.18, z: wy, life: 0.42, s0: 0.5, s1: r * 0.78, color: pal.main, pop: 0.025 });
+      }
+      const sparkCount = isFinSlash ? 14 : 9;
+      for (let i = 0; i < sparkCount; i++) {
+        const a = baseYaw + ((i / (sparkCount - 1)) - 0.5) * 1.9 * flip;
         const px = wx + Math.cos(a) * r * 0.85, py = wy + Math.sin(a) * r * 0.85;
         this.pSpark.emit({
           x: px, y: wz + 0.2, z: py,
-          vx: -Math.sin(a) * flip * 7 + Math.cos(a) * 4, vy: 1.5 + Math.random() * 3, vz: Math.cos(a) * flip * 7 + Math.sin(a) * 4,
-          g: 14, drag: 2.0, life: 0.24, s0: 1.1, s1: 0.3, color: i % 2 === 0 ? pal.core : pal.main, pop: 0.02,
+          vx: -Math.sin(a) * flip * 8 + Math.cos(a) * 4.5, vy: 1.8 + Math.random() * 3.5, vz: Math.cos(a) * flip * 8 + Math.sin(a) * 4.5,
+          g: 14, drag: 2.0, life: 0.28, s0: isFinSlash ? 1.5 : 1.25, s1: 0.35, color: i % 2 === 0 ? pal.core : pal.main, pop: 0.02,
         });
       }
     }
@@ -2422,22 +2428,22 @@
 
       const m1 = new THREE.MeshBasicMaterial({ color: pal.main });
       const m2 = new THREE.MeshBasicMaterial({ color: pal.core });
-      const rad = isStab ? 0.35 : 0.58;
-      const c1 = new THREE.Mesh(this.coneGeo, m1); c1.scale.set(rad, rad, dist * 1.1);
-      const c2 = new THREE.Mesh(this.coneGeo, m2); c2.scale.set(rad * 0.5, rad * 0.5, dist * 1.2);
+      const rad = isStab ? 0.62 : 0.95;
+      const c1 = new THREE.Mesh(this.coneGeo, m1); c1.scale.set(rad, rad, dist * 1.25);
+      const c2 = new THREE.Mesh(this.coneGeo, m2); c2.scale.set(rad * 0.52, rad * 0.52, dist * 1.35);
       grp.add(c1, c2);
       this.scene.add(grp);
 
       this.activeFx.push({
-        obj: grp, mats: [m1, m2], age: 0, life: 0.16,
+        obj: grp, mats: [m1, m2], age: 0, life: 0.18,
         update(u, dt) {
           grp.rotation.z += 16 * dt;
           const sc = Math.max(0.05, 1.0 - u * u * u);
-          grp.scale.set(sc, sc, 1.0 + u * 0.15);
+          grp.scale.set(sc, sc, 1.0 + u * 0.18);
         },
       });
-      this.pStar.emit({ x: tx, y: wz + 0.2, z: ty, life: 0.16, s0: 1.0, s1: 1.8, pop: 0.02 });
-      this.emitSparks(tx, ty, wz, 7, pal.main, 9);
+      this.pStar.emit({ x: tx, y: wz + 0.2, z: ty, life: 0.18, s0: 1.4, s1: 2.5, pop: 0.02 });
+      this.emitSparks(tx, ty, wz, 10, pal.main, 11);
     }
 
     spawnLightning3D(wx, wy, wz, tx, ty) {
@@ -2477,21 +2483,21 @@
       grp.position.set(wx, 16, wy);
       const mOut = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
       const mIn = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, side: THREE.DoubleSide });
-      const baseR = radius * 0.48;
+      const baseR = radius * 0.85;
       const o = new THREE.Mesh(this.beamGeo, mOut); o.scale.set(baseR, 1, baseR);
-      const c = new THREE.Mesh(this.beamGeo, mIn); c.scale.set(baseR * 0.42, 1, baseR * 0.42);
+      const c = new THREE.Mesh(this.beamGeo, mIn); c.scale.set(baseR * 0.45, 1, baseR * 0.45);
       grp.add(o, c);
       this.scene.add(grp);
       this.activeFx.push({
         obj: grp, mats: [mOut, mIn], age: 0, life,
         update(u) {
           const s = Math.max(0.02, 1.0 - u * u);
-          o.scale.set(baseR * (0.4 + 0.8 * s), 1, baseR * (0.4 + 0.8 * s));
-          c.scale.set(baseR * 0.42 * s, 1, baseR * 0.42 * s);
-          mOut.opacity = s * 0.72;
+          o.scale.set(baseR * (0.45 + 0.85 * s), 1, baseR * (0.45 + 0.85 * s));
+          c.scale.set(baseR * 0.45 * s, 1, baseR * 0.45 * s);
+          mOut.opacity = s * 0.78;
         },
       });
-      this.pRing.emit({ x: wx, y: 0.14, z: wy, life: 0.5, s0: 0.4, s1: radius * 0.55, color: hexColor, pop: 0.02 });
+      this.pRing.emit({ x: wx, y: 0.16, z: wy, life: 0.55, s0: 0.6, s1: radius * 0.95, color: hexColor, pop: 0.025 });
     }
 
     spawnWarningRune3D(wx, wy, radius, hexColor, life = 1.2) {
@@ -2500,7 +2506,7 @@
       const mOut = new THREE.MeshBasicMaterial({ color: hexColor });
       const mIn = new THREE.MeshBasicMaterial({ color: 0xFFFFFF });
       const outer = new THREE.Mesh(this.runeGeo, mOut);
-      const sc = radius / 2.2;
+      const sc = radius / 1.45;
       outer.scale.set(sc, 1, sc);
       const inner = new THREE.Mesh(this.runeGeo, mIn);
       inner.scale.set(sc * 0.15, 1, sc * 0.15);
@@ -2534,12 +2540,13 @@
         } else if (v.kind === "SLAM") {
           const tx = v.tx ?? v.x, ty = v.ty ?? v.y;
           const pal = elementColors(v.element || "FIRE");
-          this.pFlash.emit({ x: tx, y: 0.7, z: ty, life: 0.14, s0: 1.0, s1: 2.0, pop: 0.02 });
-          this.pRing.emit({ x: tx, y: 0.12, z: ty, life: 0.45, s0: 0.35, s1: Math.max(1.5, (v.r || 4.0) * 0.48), color: pal.main, pop: 0.02 });
-          this.emitPuffs(tx, ty, 0.2, 8, 0xE4D4B0, 1.2, 4.5, 1.15);
-          this.emitChips(tx, ty, 0.3, 8, [0x94A3B8, 0x64748B, pal.main], 7.0);
-          this.emitSparks(tx, ty, 0.6, 8, pal.core, 10);
-          if (this.onShake) this.onShake(1.4, tx, ty);
+          const rad = v.r || 4.5;
+          this.pFlash.emit({ x: tx, y: 0.8, z: ty, life: 0.16, s0: 1.8, s1: 3.4, pop: 0.025 });
+          this.pRing.emit({ x: tx, y: 0.14, z: ty, life: 0.48, s0: 0.5, s1: Math.max(2.6, rad * 0.90), color: pal.main, pop: 0.025 });
+          this.emitPuffs(tx, ty, 0.25, 11, 0xE4D4B0, 1.6, 5.2, 1.45);
+          this.emitChips(tx, ty, 0.35, 12, [0x94A3B8, 0x64748B, pal.main], 8.5);
+          this.emitSparks(tx, ty, 0.7, 12, pal.core, 12);
+          if (this.onShake) this.onShake(1.7, tx, ty);
         } else if (v.kind === "LIGHTNING_ARC") {
           this.spawnLightning3D(v.x, v.y, wz, v.tx ?? v.x, v.ty ?? v.y);
         } else if (v.kind === "WARNING_RING") {
@@ -2552,10 +2559,10 @@
             this.pRing.emit({ x: v.x, y: wz, z: v.y, life: 0.22, s0: 0.25, s1: 0.75, color: 0x93C5FD, pop: 0.02 });
           } else {
             const heavy = v.dmg >= 18;
-            this.pStar.emit({ x: v.x, y: wz + 0.1, z: v.y, life: heavy ? 0.18 : 0.13, s0: heavy ? 1.4 : 0.9, s1: heavy ? 2.5 : 1.6, pop: 0.02 });
-            this.emitSparks(v.x, v.y, wz, heavy ? 8 : 4, pal.main, heavy ? 12 : 8);
+            this.pStar.emit({ x: v.x, y: wz + 0.1, z: v.y, life: heavy ? 0.20 : 0.14, s0: heavy ? 1.85 : 1.25, s1: heavy ? 3.3 : 2.2, pop: 0.02 });
+            this.emitSparks(v.x, v.y, wz, heavy ? 11 : 6, pal.main, heavy ? 13 : 9);
             if (heavy) {
-              this.emitPuffs(v.x, v.y, 0.2, 3, 0xE4D4B0, 0.5, 2.8, 0.85);
+              this.emitPuffs(v.x, v.y, 0.2, 4, 0xE4D4B0, 0.65, 3.2, 1.05);
             }
           }
           if (v.dmg >= 15 && this.onShake) this.onShake(Math.min(1.5, v.dmg * 0.05), v.x, v.y);
@@ -2582,12 +2589,12 @@
         } else if (v.kind === "DASH_TRAIL") {
           // 衝刺揚塵（對齊 battle_fxsys.py 腳後實心塵土團！）
           const tx = v.tx ?? v.x, ty = v.ty ?? v.y;
-          for (let i = 0; i < 6; i++) {
-            const t = i / 5;
+          for (let i = 0; i < 10; i++) {
+            const t = i / 9;
             this.pPuff.emit({
               x: v.x + (tx - v.x) * t, y: wz * 0.4 + 0.2, z: v.y + (ty - v.y) * t,
-              vx: (Math.random() - 0.5) * 1.4, vy: 0.8, vz: (Math.random() - 0.5) * 1.4,
-              drag: 3.0, rise: 0.8, life: 0.42, s0: 0.75, s1: 1.2, color: 0xBAE6FD, pop: 0.04,
+              vx: (Math.random() - 0.5) * 1.8, vy: 1.0, vz: (Math.random() - 0.5) * 1.8,
+              drag: 3.0, rise: 0.9, life: 0.46, s0: 1.15, s1: 1.75, color: parseHex(v.color, 0xBAE6FD), pop: 0.04,
             });
           }
         } else if (v.kind === "EXPLOSION") {
@@ -2621,11 +2628,12 @@
           if (this.onShake) this.onShake(2.5, v.x, v.y);
           this.floatingTexts.push({ x: v.x, y: v.y, z: 3.2, text: "💥 BOOM!", color: "#f97316", big: true, life: 38, maxLife: 38 });
         } else if (v.kind === "BEAM_STRIKE") {
-          this.spawn3DBeam(v.x, v.y, v.r || 5.2, 0xFACC15, 0.52);
-          this.pFlash.emit({ x: v.x, y: 1.0, z: v.y, life: 0.18, s0: 1.5, s1: 3.0, pop: 0.02 });
-          this.emitSparks(v.x, v.y, 0.9, 14, 0xFEF08A, 14);
-          this.emitPuffs(v.x, v.y, 0.3, 8, 0xFDE68A, 2.0, 5.0, 1.2);
-          if (this.onShake) this.onShake(2.2, v.x, v.y);
+          const brad = (v.r || 5.2) * 1.22;
+          this.spawn3DBeam(v.x, v.y, brad, 0xFACC15, 0.62);
+          this.pFlash.emit({ x: v.x, y: 1.1, z: v.y, life: 0.22, s0: 2.6, s1: 5.2, pop: 0.025 });
+          this.emitSparks(v.x, v.y, 0.9, 22, 0xFEF08A, 16);
+          this.emitPuffs(v.x, v.y, 0.35, 14, 0xFDE68A, 2.8, 6.0, 1.5);
+          if (this.onShake) this.onShake(2.6, v.x, v.y);
         } else if (v.kind === "KO_BURST") {
           this.spawn3DBeam(v.x, v.y, 4.0, 0xEF4444, 0.55);
           this.pFlash.emit({ x: v.x, y: 1.4, z: v.y, life: 0.18, s0: 1.4, s1: 2.6, pop: 0.02 });
@@ -2634,23 +2642,25 @@
           if (this.onShake) this.onShake(2.2, v.x, v.y);
           this.floatingTexts.push({ x: v.x, y: v.y, z: 3.5, text: "☠ ELIMINATED!", color: "#ef4444", big: true, life: 48, maxLife: 48 });
         } else if (v.kind === "TIME_FREEZE_RING") {
-          const rad = Math.max(8.0, v.r || 24.0);
-          this.pRing.emit({ x: v.x, y: 0.25, z: v.y, life: 0.9, s0: 0.5, s1: rad * 0.42, color: 0xA855F7, pop: 0.03 });
-          this.pRing.emit({ x: v.x, y: 0.65, z: v.y, life: 0.75, s0: 0.3, s1: rad * 0.28, color: 0x38BDF8, pop: 0.03 });
-          this.emitSparks(v.x, v.y, wz, 16, 0xE879F9, 13);
-          if (this.onShake) this.onShake(1.6, v.x, v.y);
+          const rad = Math.max(10.0, v.r || 24.0);
+          this.pFlash.emit({ x: v.x, y: wz + 0.5, z: v.y, life: 0.24, s0: 2.2, s1: 4.5, pop: 0.025 });
+          this.pRing.emit({ x: v.x, y: 0.25, z: v.y, life: 1.0, s0: 0.8, s1: rad * 0.85, color: 0xA855F7, pop: 0.03 });
+          this.pRing.emit({ x: v.x, y: 0.75, z: v.y, life: 0.85, s0: 0.5, s1: rad * 0.58, color: 0x38BDF8, pop: 0.03 });
+          this.emitSparks(v.x, v.y, wz, 24, 0xE879F9, 15);
+          if (this.onShake) this.onShake(2.0, v.x, v.y);
         } else if (v.kind === "LOB_BOMB") {
           const sx = v.x, sy = v.y, tx = v.tx ?? v.x, ty = v.ty ?? v.y;
           const life = Math.max(0.25, (v.max_ttl || 10) / 20);
           const col = parseHex(v.color, 0xA855F7);
           const bombMat = new THREE.MeshBasicMaterial({ color: col });
           const bomb = new THREE.Mesh(this.lobBombGeo, bombMat);
-          bomb.position.set(sx, wz + 0.4, sy);
+          bomb.scale.setScalar(1.85);
+          bomb.position.set(sx, wz + 0.5, sy);
           this.scene.add(bomb);
           this.activeFx.push({
             obj: bomb, mats: [bombMat], age: 0, life,
             update(u, dt) {
-              bomb.position.set(sx + (tx - sx) * u, (wz + 0.4) * (1 - u) + Math.sin(u * Math.PI) * 4.5 + 0.3, sy + (ty - sy) * u);
+              bomb.position.set(sx + (tx - sx) * u, (wz + 0.5) * (1 - u) + Math.sin(u * Math.PI) * 5.8 + 0.4, sy + (ty - sy) * u);
               bomb.rotation.x += 8 * dt;
               bomb.rotation.z += 6 * dt;
             },
@@ -2659,17 +2669,21 @@
           const elem = v.element || "NONE";
           const pal = elementColors(elem);
           const hex = elem !== "NONE" ? pal.main : parseHex(v.color, 0x38BDF8);
-          const rad = Math.max(2.0, v.r || 4.0);
-          this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.44, s0: 0.35, s1: Math.max(1.2, rad * 0.50), color: hex, pop: 0.02 });
+          const rad = Math.max(2.4, v.r || 4.0);
+          const isFin = Boolean(v.finisher_id) || rad >= 4.5;
+          this.pRing.emit({ x: v.x, y: 0.16, z: v.y, life: isFin ? 0.54 : 0.44, s0: 0.45, s1: Math.max(1.8, rad * (isFin ? 0.94 : 0.78)), color: hex, pop: 0.025 });
+          if (isFin) {
+            this.pFlash.emit({ x: v.x, y: wz + 0.4, z: v.y, life: 0.16, s0: 1.5, s1: 3.0, pop: 0.02 });
+          }
           if (v.finisher_id === "requiem_lullaby") {
             // 安魂搖籃曲：三層擴散紫藍催眠音波環 + 飄浮睡眠氣泡
-            this.pRing.emit({ x: v.x, y: 0.38, z: v.y, life: 0.65, s0: 0.25, s1: rad * 0.48, color: 0xA855F7, pop: 0.02 });
-            this.pRing.emit({ x: v.x, y: 0.72, z: v.y, life: 0.85, s0: 0.15, s1: rad * 0.42, color: 0x818CF8, pop: 0.02 });
-            this.emitPuffs(v.x, v.y, 1.0, 10, 0xC084FC, rad * 0.38, 2.2, 0.85);
+            this.pRing.emit({ x: v.x, y: 0.42, z: v.y, life: 0.72, s0: 0.35, s1: rad * 0.88, color: 0xA855F7, pop: 0.025 });
+            this.pRing.emit({ x: v.x, y: 0.82, z: v.y, life: 0.92, s0: 0.25, s1: rad * 0.72, color: 0x818CF8, pop: 0.025 });
+            this.emitPuffs(v.x, v.y, 1.1, 15, 0xC084FC, rad * 0.58, 2.6, 1.15);
           } else if (v.finisher_id === "venom_throw") {
             // 惡毒投擲落地爆裂：紫綠毒液飛濺碎塊 + 濃霧
-            this.emitChips(v.x, v.y, 0.4, 14, [0xA855F7, 0x7E22CE, 0x84CC16], 9.0);
-            this.emitPuffs(v.x, v.y, 0.5, 10, 0x9333EA, rad * 0.42, 2.6, 1.05);
+            this.emitChips(v.x, v.y, 0.5, 20, [0xA855F7, 0x7E22CE, 0x84CC16], 11.0);
+            this.emitPuffs(v.x, v.y, 0.6, 15, 0x9333EA, rad * 0.62, 3.0, 1.35);
           } else if (elem === "FIRE") {
             // 火元素標準積木：白閃 + 環狀爆衝體素烈焰 + 上升黑煙 + 餘燼火星
             this.pFlash.emit({ x: v.x, y: wz + 0.3, z: v.y, life: 0.14, s0: 1.0, s1: 2.2, pop: 0.02 });
@@ -3531,18 +3545,18 @@
         const pal = elementColors(p.element);
         if (p.style === "FLAME" || p.style === "CANNON") {
           this.pFire.emit({
-            x: p.x + (Math.random() - 0.5) * 0.35, y: wz + (Math.random() - 0.5) * 0.25, z: p.y + (Math.random() - 0.5) * 0.35,
-            vx: -vx * 0.15, vy: 0.8, vz: -vy * 0.15, drag: 3.0, rise: 0.8, life: 0.28, s0: 0.85, s1: 0.2, pop: 0.03,
+            x: p.x + (Math.random() - 0.5) * 0.45, y: wz + (Math.random() - 0.5) * 0.35, z: p.y + (Math.random() - 0.5) * 0.45,
+            vx: -vx * 0.15, vy: 0.9, vz: -vy * 0.15, drag: 3.0, rise: 0.9, life: 0.32, s0: 1.35, s1: 0.35, pop: 0.03,
           });
-          if (Math.random() < 0.55) {
+          if (Math.random() < 0.7) {
             this.pSmoke.emit({
-              x: p.x, y: wz, z: p.y, vx: 0, vy: 0.6, vz: 0, drag: 2.0, rise: 1.0, life: 0.55, s0: 0.55, s1: 0.9, pop: 0.06,
+              x: p.x, y: wz, z: p.y, vx: 0, vy: 0.7, vz: 0, drag: 2.0, rise: 1.1, life: 0.62, s0: 0.85, s1: 1.35, pop: 0.06,
             });
           }
-        } else if (Math.random() < 0.7) {
+        } else if (Math.random() < 0.85) {
           this.pPuff.emit({
-            x: p.x + (Math.random() - 0.5) * 0.2, y: wz, z: p.y + (Math.random() - 0.5) * 0.2,
-            vx: -vx * 0.08, vy: 0.2, vz: -vy * 0.08, drag: 3.0, life: 0.22, s0: 0.42, s1: 0.12, color: pal.main, pop: 0.02,
+            x: p.x + (Math.random() - 0.5) * 0.25, y: wz, z: p.y + (Math.random() - 0.5) * 0.25,
+            vx: -vx * 0.08, vy: 0.25, vz: -vy * 0.08, drag: 3.0, life: 0.26, s0: p.style === "KI_BLAST" ? 1.2 : 0.72, s1: 0.2, color: pal.main, pop: 0.025,
           });
         }
       }
@@ -3550,10 +3564,10 @@
         if (!seenProj.has(id)) {
           if (!replayMode && m.userData.lastX !== undefined) {
             const pal = elementColors(m.userData.element);
-            const heavy = m.userData.style === "CANNON" || m.userData.style === "FLAME";
-            this.pStar.emit({ x: m.userData.lastX, y: m.userData.lastZ, z: m.userData.lastY, life: 0.15, s0: heavy ? 1.4 : 0.75, s1: heavy ? 2.2 : 1.3, pop: 0.02 });
-            this.emitSparks(m.userData.lastX, m.userData.lastY, m.userData.lastZ, heavy ? 8 : 4, pal.main, heavy ? 10 : 7);
-            if (heavy) this.emitPuffs(m.userData.lastX, m.userData.lastY, m.userData.lastZ, 4, 0x77717C, 0.7, 3.0, 0.9);
+            const heavy = m.userData.style === "CANNON" || m.userData.style === "FLAME" || m.userData.style === "KI_BLAST";
+            this.pStar.emit({ x: m.userData.lastX, y: m.userData.lastZ, z: m.userData.lastY, life: 0.18, s0: heavy ? 2.1 : 1.2, s1: heavy ? 3.5 : 2.1, pop: 0.02 });
+            this.emitSparks(m.userData.lastX, m.userData.lastY, m.userData.lastZ, heavy ? 12 : 6, pal.main, heavy ? 12 : 8);
+            if (heavy) this.emitPuffs(m.userData.lastX, m.userData.lastY, m.userData.lastZ, 6, 0x77717C, 1.0, 3.6, 1.2);
           }
           this.dynamicGroup.remove(m);
           this.projMeshes.delete(id);
@@ -4014,12 +4028,13 @@
         }
       }
 
-      // 3. 投射物 60fps 外插與彈出旋轉
+      // 3. 投射物 60fps 外插與彈出旋轉（整體子彈與必殺氣功彈顯著放大，遠距清晰可辨）
       for (const [, m] of this.projMeshes) {
         const ud = m.userData;
         ud.spawnAge = (ud.spawnAge || 0) + dt;
-        const popS = Math.min(1.0, 0.3 + (ud.spawnAge / 0.08) * 0.7);
-        const pulse = ud.style === "KI_BLAST" ? (1.0 + Math.sin(this.animClock * 18.0) * 0.12) : 1.0;
+        const baseScale = ud.style === "KI_BLAST" ? 2.25 : (ud.style === "CANNON" || ud.style === "FLAME" || ud.style === "WAVE" ? 2.0 : 1.75);
+        const popS = Math.min(1.0, 0.35 + (ud.spawnAge / 0.08) * 0.65) * baseScale;
+        const pulse = ud.style === "KI_BLAST" ? (1.0 + Math.sin(this.animClock * 18.0) * 0.14) : 1.0;
         m.scale.setScalar(popS * pulse);
         if (!this.timeFreezeActive && ud.vx !== undefined) {
           m.position.x += ud.vx * 20.0 * dt;
