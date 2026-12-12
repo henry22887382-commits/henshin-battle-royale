@@ -405,8 +405,11 @@
               <select id="bot-mode-select">
                 <option value="PRESET">預設強敵陣容 (PRESET)</option>
                 <option value="RANDOM">背景隨機抽取 (RANDOM)</option>
-                <option value="CUSTOM">自訂 6 席位 (CUSTOM)</option>
+                <option value="CUSTOM">自訂席位 (CUSTOM)</option>
               </select>
+              <label style="display:flex;align-items:center;gap:4px;">
+                人數 <input id="bot-num-fighters" type="number" min="2" max="10" value="6" style="width:46px;background:#131c2e;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px;" />
+              </label>
               <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
                 <input id="chk-bot-dup" type="checkbox" /> 允許重複機器人
               </label>
@@ -1208,7 +1211,7 @@ function renderHudOverlay(dtScale = 1.0) {
   }
 }
 
-const FIGHTER_COLORS = [0x38BDF8, 0xF43F5E, 0x22C55E, 0xA855F7, 0xF59E0B, 0x14B8A6];
+const FIGHTER_COLORS = [0x38BDF8, 0xF43F5E, 0x22C55E, 0xA855F7, 0xF59E0B, 0x14B8A6, 0xF97316, 0xEC4899, 0x84CC16, 0xE2E8F0];
 
 function renderMinimap() {
   mmCtx.clearRect(0, 0, 135, 135);
@@ -1916,10 +1919,19 @@ function collectBotConfigFromUI() {
   const seat_1_reserved = document.getElementById("chk-bot-seat1").checked;
   const include_sources = Array.from(document.querySelectorAll(".bot-src-chk:checked")).map(el => el.value);
   const custom_seats = Array.from(document.querySelectorAll(".bot-seat-select")).map(el => el.value);
-  return { selection_mode: mode, allow_duplicates, auto_reroll_on_reset, seat_1_reserved, include_sources, custom_seats };
+  const num_fighters = clampFighters(document.getElementById("bot-num-fighters").value);
+  return { selection_mode: mode, allow_duplicates, auto_reroll_on_reset, seat_1_reserved, include_sources, custom_seats, num_fighters };
 }
 
+const MIN_FIGHTERS = 2, MAX_FIGHTERS = 10;
+function clampFighters(v) {
+  const n = parseInt(v, 10);
+  return Math.max(MIN_FIGHTERS, Math.min(MAX_FIGHTERS, Number.isFinite(n) ? n : 6));
+}
+let lastBotModalData = null;
+
 function renderBotModalData(data) {
+  lastBotModalData = data;
   botPoolCache = data.bots || [];
   botConfigCache = data.config || {};
   const seats = data.preview_seats || [];
@@ -1929,6 +1941,8 @@ function renderBotModalData(data) {
   document.getElementById("chk-bot-dup").checked = !!botConfigCache.allow_duplicates;
   document.getElementById("chk-bot-auto-reroll").checked = botConfigCache.auto_reroll_on_reset !== false;
   document.getElementById("chk-bot-seat1").checked = botConfigCache.seat_1_reserved !== false;
+  const numFighters = clampFighters(botConfigCache.num_fighters || 6);
+  document.getElementById("bot-num-fighters").value = numFighters;
   const inc = new Set(botConfigCache.include_sources || []);
   document.querySelectorAll(".bot-src-chk").forEach(chk => {
     chk.checked = inc.size === 0 || inc.has(chk.value);
@@ -1937,7 +1951,7 @@ function renderBotModalData(data) {
   const validBots = botPoolCache.filter(b => b.audit_ok);
   const seatsGrid = document.getElementById("bot-seats-grid");
   seatsGrid.innerHTML = "";
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < numFighters; i++) {
     const s = seats[i] || {};
     const card = document.createElement("div");
     card.className = "bot-seat-card";
@@ -2025,6 +2039,23 @@ document.getElementById("btn-draft-bots").onclick = openBotModal;
 document.getElementById("btn-bot-close").onclick = () => {
   document.getElementById("bot-modal").classList.remove("visible");
 };
+// 調整人數：保留目前各席選擇，即時增減席位卡片（按「套用設定」後生效）
+document.getElementById("bot-num-fighters").addEventListener("change", () => {
+  const el = document.getElementById("bot-num-fighters");
+  el.value = clampFighters(el.value);
+  if (!lastBotModalData) return;
+  const curSeats = Array.from(document.querySelectorAll(".bot-seat-select")).map(sel => {
+    const b = botPoolCache.find(x => x.bot_id === sel.value) || {};
+    return { bot_id: sel.value, source_kind: b.source_kind };
+  });
+  const prevSeats = lastBotModalData.preview_seats || [];
+  const merged = curSeats.concat(prevSeats.slice(curSeats.length));
+  renderBotModalData({
+    ...lastBotModalData,
+    config: { ...collectBotConfigFromUI(), num_fighters: clampFighters(el.value) },
+    preview_seats: merged,
+  });
+});
 document.getElementById("btn-bot-apply").onclick = async () => {
   const cfg = collectBotConfigFromUI();
   const res = await fetch("/api/bots/config", {
@@ -2057,7 +2088,7 @@ document.getElementById("btn-bot-reroll").onclick = async () => {
   });
   if (res.ok) {
     await refreshBotModal();
-    setBotFeedback("已隨機抽出新一輪 6 席對戰陣容！");
+    setBotFeedback(`已隨機抽出新一輪 ${clampFighters(document.getElementById("bot-num-fighters").value)} 席對戰陣容！`);
   }
 };
 document.getElementById("btn-bot-upload").onclick = async () => {

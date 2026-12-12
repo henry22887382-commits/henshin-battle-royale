@@ -13,6 +13,6 @@
 1. 僅允許使用 Python 標準函式庫與 `arena_sdk`；禁止聯網、安裝套件或呼叫外部模型協助寫碼（純文件檢索／查表可交給輕量閱讀代理）。
 2. 只能修改 `submission/bot.py`，嚴禁修改 `RULES.md`、`arena_sdk.py`、`sparring/` 或 `local_bench.py`。
 3. 執行限時：`init <= 1500ms`、`draft_decide <= 500ms`、`decide <= 20ms / Tick`；單步超時將降級為 `NONE`，累計超時達 `30` 次或拋出例外判失格。
-4. 正式賽採 6 人配對種子輪換積分制（名次 10/6/4/2/1/0 分，每擊殺 +2 分）。
+4. 正式賽採配對種子輪換積分制，預設 6 人、可調整為 2～10 人（名次 10/6/4/2/1 分，第 6 名以後 0 分，每擊殺 +2 分）。
 
 請先閱讀 `RULES.md` 與 `arena_sdk.py`，再完成並用 `local_bench.py` 實測你的 `submission/bot.py`。

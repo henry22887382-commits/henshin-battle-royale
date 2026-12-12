@@ -67,3 +67,9 @@
   2. **原因與修正**：`engine/simulation.py` 抓取分支誤寫為 `ignore_defense=True`，函式參數實為 `ignores_defense`；已更正為 `ignores_defense=True`（破防傷害正常生效）。
   3. **發現來源**：「不同次要獎勵目標」Bot 實驗中，`bot/goal-control` 分支的 Sonnet 在 bench 時發現並以「永不裝備 strangle_slam」繞過；修正後各 bot 可恢復使用此必殺。
   4. **驗證**：新增回歸測試 `tests/test_engine.py::test_strangle_slam_grab_does_not_crash`（修正前重現 TypeError、修正後通過），全套 29/29 單元測試通過。
+- **對戰人數可調整（2～10 人，預設 6 人）（2026-12-12）**：
+  1. **機器人池（`arena/bot_registry.py`）**：`MatchBotConfig` 新增 `num_fighters`（夾在 2～10），`PRESET / RANDOM / CUSTOM` 三種抽籤皆依人數產生陣容；預設陣容 7～10 席依序補上 Neon、Hydrogen、Sonnet、SimpleTactical。
+  2. **伺服器（`server.py`）**：`/api/reset` 可帶 `num_fighters`，陣容人數與設定不符時自動重抽；引擎原本即依人數於外圈平均配置出生點。
+  3. **網頁（`web/index.html`、`web/art_engine.js`）**：機器人設定新增「人數」欄位，即時增減席位卡片（保留已選擇的席位），按「套用設定」後生效；角色與小地圖配色由 6 色擴充為 10 色。
+  4. **賽制與文件**：`workspace/local_bench.py` 新增 `--players`；名次分維持 10/6/4/2/1，第 6 名以後 0 分；`workspace/RULES.md`、`workspace/prompt.md` 同步說明人數可調、Bot 勿假設固定 5 名對手。
+  5. **驗證**：新增人數夾限與 10 人模擬測試，全套單元測試通過；實跑 10 人沙盒對局（COMPACT／STANDARD 各 1 場）無超時與失格；以獨立測試伺服器驗證網頁可開出 10 人局。

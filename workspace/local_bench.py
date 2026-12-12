@@ -23,25 +23,20 @@ from arena.sandbox import audit_bot_source
 from arena.tournament import ContestantSpec, run_sandboxed_match
 
 
-def _resolve_opponents(kind: str) -> list[ContestantSpec]:
+def _resolve_opponents(kind: str, count: int = 5) -> list[ContestantSpec]:
     sp = WS_DIR / "sparring"
     lv1 = sp / "lv1_basic.py"
     lv2 = sp / "lv2_eco.py"
     lv3 = sp / "lv3_tactical.py"
     if kind == "lv1":
-        return [ContestantSpec(f"Lv1_{i}", lv1) for i in range(1, 6)]
+        return [ContestantSpec(f"Lv1_{i}", lv1) for i in range(1, count + 1)]
     if kind == "lv2":
-        return [ContestantSpec(f"Lv2_{i}", lv2) for i in range(1, 6)]
+        return [ContestantSpec(f"Lv2_{i}", lv2) for i in range(1, count + 1)]
     if kind == "lv3":
-        return [ContestantSpec(f"Lv3_{i}", lv3) for i in range(1, 6)]
-    # 預設混合梯隊：1×Lv1 + 2×Lv2 + 2×Lv3
-    return [
-        ContestantSpec("Lv1_A", lv1),
-        ContestantSpec("Lv2_A", lv2),
-        ContestantSpec("Lv2_B", lv2),
-        ContestantSpec("Lv3_A", lv3),
-        ContestantSpec("Lv3_B", lv3),
-    ]
+        return [ContestantSpec(f"Lv3_{i}", lv3) for i in range(1, count + 1)]
+    # 預設混合梯隊（5 人時為 1×Lv1 + 2×Lv2 + 2×Lv3，人數更多時依此比例循環補齊）
+    cycle = [("Lv1", lv1), ("Lv2", lv2), ("Lv2", lv2), ("Lv3", lv3), ("Lv3", lv3)]
+    return [ContestantSpec(f"{cycle[i % 5][0]}_{chr(65 + i)}", cycle[i % 5][1]) for i in range(count)]
 
 
 def main() -> None:
@@ -51,6 +46,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=100, help="起始隨機種子")
     parser.add_argument("--opponent", choices=["lv1", "lv2", "lv3", "mix"], default="mix", help="陪練梯隊")
     parser.add_argument("--mode", choices=["COMPACT", "STANDARD"], default="COMPACT", help="節奏模式")
+    parser.add_argument("--players", type=int, default=6, help="每場總人數（含你自己，2~10，預設 6）")
     parser.add_argument("--telemetry", action="store_true", help="顯示詳細延遲、超時與卡牆遙測")
     parser.add_argument("--save-replay", type=str, default="", help="將最後一場輸出為回放檔")
     args = parser.parse_args()
@@ -69,7 +65,8 @@ def main() -> None:
             print("  -", v)
         sys.exit(2)
 
-    opps = _resolve_opponents(args.opponent)
+    players = max(2, min(10, args.players))
+    opps = _resolve_opponents(args.opponent, players - 1)
     wins = 0
     total_pts = 0
     total_place = 0
@@ -86,7 +83,7 @@ def main() -> None:
     for i in range(args.matches):
         seed = args.seed + i
         # 輪換選手出生座位（0..5）
-        seat = i % 6
+        seat = i % players
         lineup = opps[:seat] + [ContestantSpec("YOU", bot_path)] + opps[seat:]
         replay_out = Path(args.save_replay) if (args.save_replay and i == args.matches - 1) else None
         res = run_sandboxed_match(
@@ -122,7 +119,7 @@ def main() -> None:
     m = max(1, args.matches)
     print("\n================ 本地跑分總結 ================")
     print(f"選手檔案 : {bot_path.name} (AST 稽核通過)")
-    print(f"對戰設定 : {args.matches} 場 | 陪練={args.opponent} | 模式={args.mode}")
+    print(f"對戰設定 : {args.matches} 場 | {players} 人局 | 陪練={args.opponent} | 模式={args.mode}")
     print(f"吃雞勝率 : {wins}/{args.matches} ({wins / m * 100:.1f}%)")
     print(f"平均名次 : #{total_place / m:.2f} | 平均積分 : {total_pts / m:.2f}")
     print(f"場均擊殺 : {total_kills / m:.2f} | 場均傷害 : {total_dmg / m:.1f}")

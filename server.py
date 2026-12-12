@@ -188,8 +188,12 @@ class SimulationController:
         seed: int | None = None,
         enter_draft: bool = True,
         reroll_bots: bool | None = None,
+        num_fighters: int | None = None,
     ) -> None:
         with self.lock:
+            if num_fighters is not None:
+                self.bot_config = MatchBotConfig.from_dict({"num_fighters": num_fighters}, prev=self.bot_config)
+                reroll_bots = True if reroll_bots is None else reroll_bots
             self.schedule_mode = schedule_mode if schedule_mode in ("COMPACT", "STANDARD") else "STANDARD"
             self.seed = seed if seed is not None else secrets.randbits(31)
             self.match_id += 1
@@ -199,7 +203,11 @@ class SimulationController:
                 if reroll_bots is not None
                 else (self.bot_config.selection_mode == "RANDOM" and self.bot_config.auto_reroll_on_reset)
             )
-            if should_reroll or self.bot_config.selection_mode != "RANDOM":
+            if (
+                should_reroll
+                or self.bot_config.selection_mode != "RANDOM"
+                or len(self.selected_roster) != self.bot_config.num_fighters
+            ):
                 self.selected_roster = self.registry.draw_roster(self.bot_config, seed=self.seed)
             self.sim = self._new_sim(enter_draft=enter_draft)
             self.phase = "DRAFT" if enter_draft else "RUNNING"
@@ -482,10 +490,12 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             mode = str(payload.get("schedule_mode", "STANDARD"))
             enter_draft = bool(payload.get("enter_draft", True))
             reroll_bots = payload.get("reroll_bots")
+            num_f = payload.get("num_fighters")
             CTRL.reset(
                 schedule_mode=mode,
                 enter_draft=enter_draft,
                 reroll_bots=(bool(reroll_bots) if reroll_bots is not None else None),
+                num_fighters=(int(num_f) if isinstance(num_f, (int, float, str)) and str(num_f).strip().lstrip("-").isdigit() else None),
             )
             self._send_json({"ok": True})
             return

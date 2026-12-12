@@ -903,6 +903,10 @@
     { main: 0xA855F7, sub: 0x7E22CE, accent: 0xD8B4FE, glow: "!#E879F9", ring: 0xC084FC }, // 4 紫
     { main: 0xF59E0B, sub: 0xB45309, accent: 0xFDE68A, glow: "!#FACC15", ring: 0xF59E0B }, // 5 金
     { main: 0x06B6D4, sub: 0x0E7490, accent: 0xA5F3FC, glow: "!#22D3EE", ring: 0x06B6D4 }, // 6 青
+    { main: 0xF97316, sub: 0xC2410C, accent: 0xFDBA74, glow: "!#FB923C", ring: 0xF97316 }, // 7 橘
+    { main: 0xEC4899, sub: 0xBE185D, accent: 0xF9A8D4, glow: "!#F472B6", ring: 0xEC4899 }, // 8 粉
+    { main: 0x84CC16, sub: 0x4D7C0F, accent: 0xD9F99D, glow: "!#A3E635", ring: 0x84CC16 }, // 9 萊姆
+    { main: 0xE2E8F0, sub: 0x64748B, accent: 0xF8FAFC, glow: "!#FFFFFF", ring: 0xE2E8F0 }, // 10 白
   ];
 
   // 角色專用材質（支援受擊暖白提亮 uFlash 與隱身透明度，同 soccer-train/web/main.js）

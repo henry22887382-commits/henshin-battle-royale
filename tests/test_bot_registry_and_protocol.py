@@ -101,3 +101,28 @@ class TestProtocolAndBotRegistry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAdjustableFighterCount(unittest.TestCase):
+    def test_roster_follows_num_fighters_and_clamps_2_to_10(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            reg = BotRegistry(Path(td))
+            for mode in ("PRESET", "RANDOM", "CUSTOM"):
+                for req, want in ((2, 2), (6, 6), (10, 10), (1, 2), (99, 10)):
+                    cfg = MatchBotConfig.from_dict({"selection_mode": mode, "num_fighters": req, "allow_duplicates": True})
+                    self.assertEqual(cfg.num_fighters, want)
+                    self.assertEqual(len(reg.draw_roster(cfg, seed=1)), want)
+            self.assertEqual(MatchBotConfig().num_fighters, 6)
+
+    def test_ten_fighter_simulation_spawns_apart(self) -> None:
+        import math
+
+        from engine.simulation import GameSimulation
+
+        sim = GameSimulation(num_fighters=10, seed=3)
+        self.assertEqual([f.id for f in sim.fighters], [f"f_{i}" for i in range(1, 11)])
+        for i, a in enumerate(sim.fighters):
+            for b in sim.fighters[i + 1:]:
+                self.assertGreater(math.hypot(a.x - b.x, a.y - b.y), 30.0)
+        for _ in range(40):
+            sim.step()

@@ -26,6 +26,17 @@ FETCH_TIMEOUT_S = 8.0
 
 VALID_SOURCES = ("uploaded", "competitor", "workspace", "sparring", "builtin")
 VALID_MODES = ("PRESET", "RANDOM", "CUSTOM")
+MIN_FIGHTERS = 2
+MAX_FIGHTERS = 10
+DEFAULT_FIGHTERS = 6
+
+
+def clamp_fighters(n: Any, default: int = DEFAULT_FIGHTERS) -> int:
+    try:
+        v = int(n)
+    except (TypeError, ValueError):
+        v = default
+    return max(MIN_FIGHTERS, min(MAX_FIGHTERS, v))
 
 
 def _safe_slug(raw: str, fallback: str = "custom_bot") -> str:
@@ -89,6 +100,7 @@ class MatchBotConfig:
     seat_1_reserved: bool = True
     auto_reroll_on_reset: bool = True
     custom_seats: list[str] = field(default_factory=list)
+    num_fighters: int = DEFAULT_FIGHTERS
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], prev: MatchBotConfig | None = None) -> MatchBotConfig:
@@ -104,7 +116,7 @@ class MatchBotConfig:
         if not sources:
             sources = list(VALID_SOURCES)
         custom_raw = data.get("custom_seats", base.custom_seats)
-        custom = [str(x) for x in custom_raw[:6]] if isinstance(custom_raw, list) else list(base.custom_seats)
+        custom = [str(x) for x in custom_raw[:MAX_FIGHTERS]] if isinstance(custom_raw, list) else list(base.custom_seats)
         return cls(
             selection_mode=mode,
             allow_duplicates=bool(data.get("allow_duplicates", base.allow_duplicates)),
@@ -112,6 +124,7 @@ class MatchBotConfig:
             seat_1_reserved=bool(data.get("seat_1_reserved", base.seat_1_reserved)),
             auto_reroll_on_reset=bool(data.get("auto_reroll_on_reset", base.auto_reroll_on_reset)),
             custom_seats=custom,
+            num_fighters=clamp_fighters(data.get("num_fighters", base.num_fighters), base.num_fighters),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -522,8 +535,8 @@ class BotRegistry:
             "last_fetch_error": self._last_fetch_error,
         }
 
-    def preset_roster(self) -> list[BotEntry]:
-        """預設 6 席強敵陣容（相容既有預設體驗）。"""
+    def preset_roster(self, n: int = DEFAULT_FIGHTERS) -> list[BotEntry]:
+        """預設強敵陣容：前 6 席相容既有預設體驗，7~10 席依序補上其他強 Bot。"""
         with self._lock:
             entries = dict(self._entries)
         preset_ids = [
@@ -533,7 +546,11 @@ class BotRegistry:
             ("competitor:strong_bot", "StrongBot (戰術殘局)"),
             ("competitor:opus", "Opus (生存游擊)"),
             ("builtin:tactical_z", "Z軸風箏 (TacticalZ)"),
-        ]
+            ("competitor:neon", "Neon (深思熟慮)"),
+            ("competitor:Hydrogen", "Hydrogen (快攻)"),
+            ("competitor:sonnet", "Sonnet (第二席)"),
+            ("builtin:simple_tactical", "標準戰術 (SimpleTactical)"),
+        ][: clamp_fighters(n)]
         out: list[BotEntry] = []
         for bid, label in preset_ids:
             e = entries.get(bid)
@@ -553,16 +570,17 @@ class BotRegistry:
 
     def draw_roster(self, config: MatchBotConfig, seed: int | None = None) -> list[BotEntry]:
         """依設定從機器人池產生 6 席出賽陣容（支援 PRESET / RANDOM / CUSTOM）。"""
+        n = clamp_fighters(config.num_fighters)
         if config.selection_mode == "PRESET":
-            return self.preset_roster()
+            return self.preset_roster(n)
 
         with self._lock:
             all_entries = dict(self._entries)
 
         if config.selection_mode == "CUSTOM":
-            preset = self.preset_roster()
+            preset = self.preset_roster(n)
             out: list[BotEntry] = []
-            for idx in range(6):
+            for idx in range(n):
                 bid = config.custom_seats[idx] if idx < len(config.custom_seats) else ""
                 e = all_entries.get(bid)
                 if e and e.audit_ok:
@@ -580,10 +598,10 @@ class BotRegistry:
         if not pool:
             pool = [e for e in all_entries.values() if e.audit_ok]
         if not pool:
-            return self.preset_roster()
+            return self.preset_roster(n)
 
         rng = random.Random(seed)
-        preset = self.preset_roster()
+        preset = self.preset_roster(n)
         roster: list[BotEntry] = []
 
         if config.seat_1_reserved:
@@ -591,9 +609,9 @@ class BotRegistry:
             if not (seat1 and seat1.audit_ok):
                 seat1 = preset[0]
             roster.append(seat1)
-            need = 5
+            need = n - 1
         else:
-            need = 6
+            need = n
 
         if config.allow_duplicates or len(pool) < need:
             picked = [rng.choice(pool) for _ in range(need)]
