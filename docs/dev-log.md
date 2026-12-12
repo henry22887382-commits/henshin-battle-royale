@@ -62,3 +62,8 @@
   3. **必殺技分段動作與 3D 特效對齊（`engine/simulation.py`、`web/art_engine.js`、`web/showcase.html`）**：重製 `iaido_finisher`（突進殘影＋居合大斬弧）、`fantasy_drop / true_final_fantasy_drop`（Z 軸躍起＋9 Tick 墜地 `SLAM`）、`strangle_slam`（破防重摔＋短暫暈眩）、`ki_fist`（1.2m 超大體積 `KI_BLAST` 氣彈）、`venom_throw`（拋物線毒彈 `LOB_BOMB`）、`requiem_lullaby`（三層紫藍催眠音波）、`final_impact`（純武器附魔蓄力＋近戰突進增距）、`god_time_count`（時停波紋）。
   4. **手操「切槍式」極簡操作與視野／近戰／被動平衡（`web/index.html`、`engine/simulation.py`、`engine/pools.py`、`workspace/arena_sdk.py`）**：`W` 改為朝滑鼠游標前進（修正鏡頭跟隨期間 `mouseWorldPos` 座標鎖死問題）、WASD + 右鍵任意方向閃避、`Q` 切武器/能力、`滾輪 / 1–4` 切技能槽＋`E / 中鍵` 釋放；基礎視野縮至 `26m`（空中 `38m`）且背後視野降至 `55%`；玩家模式隱藏戰報與他人資訊並拉近鏡頭；近戰依 `SLASH / THRUST / STAB / SLAM / WHIP` 給予專屬加成，調高 Power／Armor 倍率被動並為 20 件輸出／強化裝甲補上 `atk_bonus`。
   5. **驗證**：22/22 單元測試、JS 語法檢查與即時伺服器 HTTP 端對端測試全數通過。
+- **引擎 Bug 修復：`strangle_slam` 抓取命中導致整場中止（2026-12-12）**：
+  1. **症狀**：`strangle_slam`（破防重摔）第 2 段抓到目標時拋出 `TypeError: _apply_damage() got an unexpected keyword argument 'ignore_defense'`，整場對局中止（約每 24 場出現 1 次）。
+  2. **原因與修正**：`engine/simulation.py` 抓取分支誤寫為 `ignore_defense=True`，函式參數實為 `ignores_defense`；已更正為 `ignores_defense=True`（破防傷害正常生效）。
+  3. **發現來源**：「不同次要獎勵目標」Bot 實驗中，`bot/goal-control` 分支的 Sonnet 在 bench 時發現並以「永不裝備 strangle_slam」繞過；修正後各 bot 可恢復使用此必殺。
+  4. **驗證**：新增回歸測試 `tests/test_engine.py::test_strangle_slam_grab_does_not_crash`（修正前重現 TypeError、修正後通過），全套 29/29 單元測試通過。

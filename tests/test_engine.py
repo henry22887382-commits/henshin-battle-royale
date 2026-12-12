@@ -172,6 +172,21 @@ class TestGameEngine(unittest.TestCase):
         self.assertEqual(sim.time_freeze_owner, f1.id)
         self.assertEqual(sim.time_freeze_ticks, 246)
 
+    def test_strangle_slam_grab_does_not_crash(self) -> None:
+        # 回歸：抓取命中時曾以錯誤關鍵字 ignore_defense 呼叫 _apply_damage 而丟 TypeError，整場中止
+        sim = GameSimulation(num_fighters=2, seed=8, human_delay_ticks=0)
+        f1, f2 = sim.fighters[0], sim.fighters[1]
+        f2.x, f2.y = f1.x + f1.facing_x * 1.0, f1.y + f1.facing_y * 1.0
+        f1.driver.equipped_finishers = ["strangle_slam"]
+        f1.finisher_slots_energy = 2.0
+        f2.invuln_ticks = 0
+        sim._execute_action(f1, BotAction(action=ActionType.FINISHER, slot_index=0, aim_x=f1.facing_x, aim_y=f1.facing_y))
+        self.assertEqual(f1.pending_finisher_id, "strangle_slam")
+        # 第 2 段觸發抓取重摔（修正前此處拋 TypeError）
+        sim._execute_action(f1, BotAction(action=ActionType.ATTACK, aim_x=f1.facing_x, aim_y=f1.facing_y))
+        self.assertIsNone(f1.pending_finisher_id)
+        self.assertIn(StatusType.STUN, f2.statuses)
+
     def test_detransform_and_speed_difference(self) -> None:
         sim = GameSimulation(num_fighters=2, seed=11, human_delay_ticks=0)
         f1 = sim.fighters[0]
