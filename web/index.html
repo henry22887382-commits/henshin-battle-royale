@@ -1955,6 +1955,12 @@ function renderBotModalData(data) {
     `;
     seatsGrid.appendChild(card);
   }
+  // 手動改任一席位即切到 CUSTOM，否則 PRESET 模式會忽略席位選擇
+  seatsGrid.querySelectorAll(".bot-seat-select").forEach(sel => {
+    sel.addEventListener("change", () => {
+      document.getElementById("bot-mode-select").value = "CUSTOM";
+    });
+  });
 
   document.getElementById("bot-bg-status").textContent =
     `背景監控: ${bg.bg_running ? "運行中" : "已停"} ｜ 可用 ${bg.valid_bots || 0}/${bg.total_bots || 0} ｜ 自動同步來源: ${bg.auto_sync_sources || 0}`;
@@ -2030,7 +2036,9 @@ document.getElementById("btn-bot-apply").onclick = async () => {
   if (res.ok) {
     renderBotModalData({ bots: botPoolCache, config: data.config, preview_seats: data.preview_seats, background_status: {} });
     await refreshBotModal();
-    setBotFeedback("已套用賽前機器人設定！");
+    setBotFeedback(data.phase && data.phase !== "DRAFT"
+      ? "已儲存設定：對局進行中，按「重開(選海克斯)」開新局後生效。"
+      : "已套用賽前機器人設定！");
   } else {
     setBotFeedback(data.error || "套用失敗", true);
   }

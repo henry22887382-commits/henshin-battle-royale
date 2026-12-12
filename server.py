@@ -231,6 +231,7 @@ class SimulationController:
             return {
                 "config": self.bot_config.to_dict(),
                 "preview_seats": [e.to_public_dict() for e in self.selected_roster],
+                "phase": self.phase,
             }
 
     def start_from_draft(self, take_over_id: str | None = None) -> None:
