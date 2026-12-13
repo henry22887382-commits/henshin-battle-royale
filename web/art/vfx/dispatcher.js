@@ -6,7 +6,7 @@
   const Art = global.__Art;
   const {
     parseHex, elementColors,
-    handleSlash, handleThrust, handleSlam,
+    handleSlash, handleWhip, handlePunch, handleThrust, handleSlam,
     spawnElemReaction,
     handleTransformBurst, handleBeamStrike, handleTimeFreeze, handleRevert, handleKO, handleRing,
     handleWarningRing, handleHitSpark, handleDashTrail, handleExplosion, handleLobBomb, handleLightningArc,
@@ -40,14 +40,21 @@
 
       switch (v.kind) {
         case "SLASH":
-        case "WHIP":
+        case "HEAVY_SLASH":
           handleSlash(engine, v, wx, wy, wz);
+          break;
+        case "WHIP":
+          handleWhip(engine, v, wx, wy, wz);
+          break;
+        case "PUNCH":
+          handlePunch(engine, v, wx, wy, wz);
           break;
         case "THRUST":
         case "STAB":
           handleThrust(engine, v, wx, wy, wz);
           break;
         case "SLAM":
+        case "BASH":
           handleSlam(engine, v, wx, wy, wz);
           break;
         case "ELEM_REACTION":

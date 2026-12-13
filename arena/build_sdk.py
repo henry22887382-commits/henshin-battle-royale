@@ -20,68 +20,86 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.models import ActionType, AttackMode, Element, FormState, StatusType, ZLayer
-from engine.pools import ARMOR_POOL, FINISHER_POOL, POWER_POOL
+from engine.models import ActionType, AttackMode, BotAction, Element, FormState, StatusType, ZLayer
+from engine.pools import ARMOR_POOL, FINISHER_POOL, POWER_POOL, get_elemental_loot_map
 
 PROTOCOL_VERSION = "2.1.0"
 
-ELEMENTAL_LOOT_MAP: dict[str, list[tuple[str, str]]] = {
-    "FIRE": [("ARMOR", "fire_armor"), ("ARMOR", "flamethrower"), ("FINISHER", "blazing_strike")],
-    "WATER": [("ARMOR", "water_armor"), ("FINISHER", "tidal_surf")],
-    "ELECTRIC": [("ARMOR", "electric_armor"), ("ARMOR", "stun_baton"), ("FINISHER", "thunder_circle")],
-    "WIND": [("ARMOR", "wind_armor"), ("FINISHER", "ki_fist")],
-    "ICE": [("ARMOR", "ice_armor"), ("FINISHER", "permafrost_spin")],
+_BOT_ACTION_HINTS: dict[str, str] = {
+    "move_x": "float (-1.0..1.0)",
+    "move_y": "float (-1.0..1.0)",
+    "interact_kind": "PICKUP | DRAW_ITEM | SELL_EXTRA | UPGRADE_POWER | UPGRADE_DRIVER",
+    "target_x": "float | None (兩段式必殺/投擲指定座標)",
+    "reason": "str (<=40 chars, Replay 顯示)",
 }
 
-OBS_SCHEMA: dict[str, Any] = {
-    "top_level": [
-        "tick", "map_size", "cell_size", "self",
-        "visible_fighters", "visible_projectiles", "visible_warnings",
-        "visible_monsters", "visible_drops", "visible_devices",
-        "visible_vending_machines", "known_vending_machines",
-        "visible_obstacles", "visible_terrains", "airdrops",
-        "grid_status", "grid_countdown",
-    ],
-    "self_fields": [
-        "id", "x", "y", "vx", "vy", "facing_x", "facing_y",
-        "z_layer", "standing_elev", "elev", "form",
-        "energy", "max_energy", "finisher_slots_energy", "max_finisher_slots_energy",
-        "coins", "shop_costs", "attack_mode", "power", "power_level",
-        "special_form_unlocked", "special_form_active",
-        "armors", "armor_combos", "finishers", "armor_slots", "finisher_slots",
-        "bag_powers", "bag_armors", "bag_finishers",
-        "has_final_enhancer", "has_z_mobility", "enchant_charges",
-        "defending", "stealthed", "stealth_ticks",
-        "casting", "casting_ticks", "switching", "switching_ticks",
-        "invuln_ticks", "pending_finisher_id", "pending_finisher_ticks",
-        "apm_remaining", "vision_radius", "xray_radius", "statuses", "cooldowns",
-    ],
-    "cooldown_fields": [
-        "attack", "dodge", "power_active", "finisher", "armor_special", "detransform",
-    ],
-    "bot_action_fields": {
-        "move_x": "float (-1.0..1.0)",
-        "move_y": "float (-1.0..1.0)",
-        "aim_x": "float",
-        "aim_y": "float",
-        "action": "ActionType",
-        "slot_index": "int (0..5)",
-        "item_id": "str",
-        "interact_kind": "PICKUP | DRAW_ITEM | SELL_EXTRA | UPGRADE_POWER | UPGRADE_DRIVER",
-        "target_x": "float | None (兩段式必殺/投擲指定座標)",
-        "target_y": "float | None",
-        "reason": "str (<=40 chars, Replay 顯示)",
-    },
-    "constraints": {
-        "tick_rate": 20,
-        "obs_delay_ticks": 3,
-        "apm_limit_per_20_ticks": 6,
-        "init_timeout_ms": 1500,
-        "draft_timeout_ms": 500,
-        "tick_timeout_ms": 20,
-        "max_timeouts_before_dq": 30,
-    },
-}
+
+def get_elemental_loot_json_map() -> dict[str, list[tuple[str, str]]]:
+    """從 engine.pools.get_elemental_loot_map() 動態取得元素掉落表。"""
+    return {elem.value: items for elem, items in get_elemental_loot_map().items()}
+
+
+def build_obs_schema() -> dict[str, Any]:
+    """從 GameSimulation.build_observation 與 engine.models.BotAction 動態反射觀測與動作結構。"""
+    from engine.simulation import GameSimulation
+
+    sim = GameSimulation(seed=0)
+    sample_obs = sim.build_observation(sim.fighters[0])
+    sample_self = sample_obs.get("self", {})
+    sample_cd = sample_self.get("cooldowns", {})
+
+    bot_action_fields: dict[str, str] = {}
+    for f in dataclasses.fields(BotAction):
+        hint = _BOT_ACTION_HINTS.get(f.name)
+        bot_action_fields[f.name] = hint if hint else str(f.type)
+
+    return {
+        "top_level": list(sample_obs.keys()),
+        "self_fields": list(sample_self.keys()),
+        "cooldown_fields": list(sample_cd.keys()),
+        "bot_action_fields": bot_action_fields,
+        "constraints": {
+            "tick_rate": 20,
+            "obs_delay_ticks": 3,
+            "apm_limit_per_20_ticks": 6,
+            "init_timeout_ms": 1500,
+            "draft_timeout_ms": 500,
+            "tick_timeout_ms": 20,
+            "max_timeouts_before_dq": 30,
+        },
+    }
+
+
+def _bot_action_class_code() -> str:
+    """從 engine.models.BotAction 動態產生零依賴 SDK 的 BotAction dataclass。"""
+    lines = ["@dataclass", "class BotAction:"]
+    dict_lines = ["    def to_dict(self) -> dict[str, Any]:", "        return {"]
+    for f in dataclasses.fields(BotAction):
+        if f.name == "action":
+            lines.append("    action: str = ActionType.NONE")
+            dict_lines.append('            "action": str(self.action),')
+        elif f.name in ("move_x", "move_y", "aim_x", "aim_y"):
+            lines.append(f"    {f.name}: float = {f.default!r}")
+            dict_lines.append(f'            "{f.name}": round(float(self.{f.name}), 4),')
+        elif f.name in ("target_x", "target_y"):
+            lines.append(f"    {f.name}: float | None = None")
+            dict_lines.append(
+                f'            "{f.name}": round(float(self.{f.name}), 3) if self.{f.name} is not None else None,'
+            )
+        elif f.name == "reason":
+            lines.append('    reason: str = ""')
+            dict_lines.append('            "reason": str(self.reason)[:40],')
+        elif isinstance(f.default, int):
+            lines.append(f"    {f.name}: int = {f.default!r}")
+            dict_lines.append(f'            "{f.name}": int(self.{f.name}),')
+        elif isinstance(f.default, float):
+            lines.append(f"    {f.name}: float = {f.default!r}")
+            dict_lines.append(f'            "{f.name}": float(self.{f.name}),')
+        else:
+            lines.append(f"    {f.name}: str = {f.default!r}")
+            dict_lines.append(f'            "{f.name}": str(self.{f.name}),')
+    dict_lines.append("        }")
+    return "\n".join(lines + [""] + dict_lines)
 
 
 def _clean(obj: object) -> dict[str, Any]:
@@ -111,6 +129,8 @@ def build_protocol_spec() -> dict[str, Any]:
     p_data = {k: _clean(v) for k, v in POWER_POOL.items()}
     a_data = {k: _clean(v) for k, v in ARMOR_POOL.items()}
     f_data = {k: _clean(v) for k, v in FINISHER_POOL.items()}
+    obs_schema = build_obs_schema()
+    elem_loot = get_elemental_loot_json_map()
     enums = {
         "ActionType": {m.name: m.value for m in ActionType},
         "Element": {m.name: m.value for m in Element},
@@ -123,11 +143,11 @@ def build_protocol_spec() -> dict[str, Any]:
         {
             "version": PROTOCOL_VERSION,
             "enums": enums,
-            "obs_schema": OBS_SCHEMA,
-            "powers": list(p_data.keys()),
-            "armors": list(a_data.keys()),
-            "finishers": list(f_data.keys()),
-            "loot": ELEMENTAL_LOOT_MAP,
+            "obs_schema": obs_schema,
+            "powers": p_data,
+            "armors": a_data,
+            "finishers": f_data,
+            "loot": elem_loot,
         },
         sort_keys=True,
         ensure_ascii=False,
@@ -137,8 +157,8 @@ def build_protocol_spec() -> dict[str, Any]:
         "protocol_version": PROTOCOL_VERSION,
         "protocol_hash": protocol_hash,
         "enums": enums,
-        "obs_schema": OBS_SCHEMA,
-        "elemental_loot_map": ELEMENTAL_LOOT_MAP,
+        "obs_schema": obs_schema,
+        "elemental_loot_map": elem_loot,
         "counts": {
             "powers": len(p_data),
             "armors": len(a_data),
@@ -229,6 +249,9 @@ def build_arena_sdk(output_path: Path | None = None, sync_competitors: bool = Fa
     attack_mode_cls = _enum_class_code("AttackMode", AttackMode)
     form_state_cls = _enum_class_code("FormState", FormState)
     z_layer_cls = _enum_class_code("ZLayer", ZLayer)
+    bot_action_cls = _bot_action_class_code()
+    obs_schema = spec["obs_schema"]
+    elem_loot = spec["elemental_loot_map"]
 
     content = f'''"""《變身大亂鬥》官方唯讀選手 SDK (arena_sdk.py)
 嚴禁修改此檔案！正式評測時裁判端會強制使用官方原版覆蓋。
@@ -264,37 +287,10 @@ PROTOCOL_HASH = "{spec["protocol_hash"]}"
 {z_layer_cls}
 
 
-@dataclass
-class BotAction:
-    move_x: float = 0.0
-    move_y: float = 0.0
-    aim_x: float = 1.0
-    aim_y: float = 0.0
-    action: str = ActionType.NONE
-    slot_index: int = 0
-    item_id: str = ""
-    interact_kind: str = ""
-    target_x: float | None = None
-    target_y: float | None = None
-    reason: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {{
-            "move_x": round(float(self.move_x), 4),
-            "move_y": round(float(self.move_y), 4),
-            "aim_x": round(float(self.aim_x), 4),
-            "aim_y": round(float(self.aim_y), 4),
-            "action": str(self.action),
-            "slot_index": int(self.slot_index),
-            "item_id": str(self.item_id),
-            "interact_kind": str(self.interact_kind),
-            "target_x": round(float(self.target_x), 3) if self.target_x is not None else None,
-            "target_y": round(float(self.target_y), 3) if self.target_y is not None else None,
-            "reason": str(self.reason)[:40],
-        }}
+{bot_action_cls}
 
 
-OBS_SCHEMA: dict[str, Any] = json.loads(r"""{json.dumps(OBS_SCHEMA, ensure_ascii=False, indent=2)}""")
+OBS_SCHEMA: dict[str, Any] = json.loads(r"""{json.dumps(obs_schema, ensure_ascii=False, indent=2)}""")
 
 POWER_DATA: dict[str, dict[str, Any]] = json.loads(r"""{json.dumps(p_data, ensure_ascii=False, indent=2)}""")
 
@@ -302,7 +298,7 @@ ARMOR_DATA: dict[str, dict[str, Any]] = json.loads(r"""{json.dumps(a_data, ensur
 
 FINISHER_DATA: dict[str, dict[str, Any]] = json.loads(r"""{json.dumps(f_data, ensure_ascii=False, indent=2)}""")
 
-ELEMENTAL_LOOT_MAP: dict[str, list[tuple[str, str]]] = json.loads(r"""{json.dumps(ELEMENTAL_LOOT_MAP, ensure_ascii=False, indent=2)}""")
+ELEMENTAL_LOOT_MAP: dict[str, list[tuple[str, str]]] = json.loads(r"""{json.dumps(elem_loot, ensure_ascii=False, indent=2)}""")
 
 
 class BaseArenaBot:

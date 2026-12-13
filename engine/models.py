@@ -93,6 +93,40 @@ class PowerDef:
     grants_z_mobility: bool = False
     special_form_drain_mult: float = 2.5
     special_form_power_mult: float = 1.45
+    active_range: float = 7.0
+    active_aoe_radius: float = 0.0
+    active_self_centered: bool = False
+    active_instant: bool = False
+    flyer_mobility: bool = False
+    fly_duration: int = 38
+    fly_takeoff_element: Element = Element.WIND
+    air_speed_mult: float = 1.20
+    wet_drain_mult: float = 1.0
+    wet_speed_mult: float = 1.0
+    stealth_speed_mult: float = 1.0
+    dodge_invuln_ticks: int = 7
+    finisher_regen_per_tick: float = 0.0008
+    records_history: bool = False
+    special_vision_mult: float = 1.0
+    special_air_xray: bool = False
+    hide_low_energy_fx: bool = False
+    special_immune_statuses: tuple[StatusType, ...] = ()
+    equip_random_enchant: bool = False
+    enchant_element: Element = Element.NONE
+    wake_crit_mult: float = 1.6
+    special_shatter_mult: float = 1.45
+    special_ignores_defense: bool = False
+    vs_defend_dmg_mult: float = 1.0
+    special_defend_reflect_push: float = 0.0
+    passive_shock_paralyze: bool = False
+    special_attack_poison_sleep: bool = False
+    knockback_immune: bool = False
+    wall_slam_damage: float = 4.0
+    revert_reset_cds: bool = False
+    revert_keep_energy: float = 0.0
+    special_kill_energy_gain: float = 0.0
+    special_kill_slot_gain: float = 0.0
+    special_monster_kill_energy: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -122,6 +156,11 @@ class ArmorDef:
     pull_z_down: bool = False
     special_slot_cost: float = 0.0
     special_cooldown: int = 60
+    special_range: float = 6.0
+    special_aoe_radius: float = 0.0
+    special_self_centered: bool = False
+    special_instant: bool = False
+    flyer_mobility: bool = False
     has_armor_finisher: bool = False
     armor_finisher_cost: float = 1.0
     attack_style: str = "SLASH"  # SLASH, THRUST, WHIP, SLAM, STAB, SHOOT, ARROW, SPREAD, FLAME, WAVE, CANNON
@@ -151,6 +190,16 @@ class FinisherDef:
     destruct_obstacles: bool = False
     dash_distance: float = 0.0
     freeze_time_ticks: int = 0
+    aim_range: float = 0.0
+    self_centered: bool = False
+    prep_ticks: int = 60
+    prep_pose: str = ""
+    prep_xray: bool = False
+    prep_jump_air: bool = False
+    prep_color: str = "#f43f5e"
+    enchant_profile: tuple[float, float, float, int, float] = (1.55, 1.5, 2.2, 2, 1.0)
+    inherits_fighter_element: bool = False
+    vfx_color: str = ""
 
 
 @dataclass

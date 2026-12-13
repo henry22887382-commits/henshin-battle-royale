@@ -21,6 +21,10 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_3d=True,
         active_name="升空滑翔",
         active_cooldown=90,
+        active_range=6.0,
+        flyer_mobility=True,
+        fly_takeoff_element=Element.FIRE,
+        air_speed_mult=1.25,
     ),
     "wood_turtle": PowerDef(
         id="wood_turtle",
@@ -32,6 +36,9 @@ POWER_POOL: dict[str, PowerDef] = {
         status_dur_mult=0.50,
         active_name="生息甲殼/催眠孢子",
         active_cooldown=95,
+        active_range=5.5,
+        active_aoe_radius=5.5,
+        active_self_centered=True,
     ),
     "earth_dragon": PowerDef(
         id="earth_dragon",
@@ -42,6 +49,9 @@ POWER_POOL: dict[str, PowerDef] = {
         push_mult=1.65,
         active_name="岩壁隆起",
         active_cooldown=100,
+        active_range=10.0,
+        active_aoe_radius=2.4,
+        special_shatter_mult=1.65,
     ),
     "metal_lion": PowerDef(
         id="metal_lion",
@@ -53,6 +63,11 @@ POWER_POOL: dict[str, PowerDef] = {
         push_mult=1.35,
         active_name="金剛咆哮",
         active_cooldown=85,
+        active_range=6.0,
+        active_aoe_radius=6.0,
+        active_self_centered=True,
+        special_ignores_defense=True,
+        vs_defend_dmg_mult=1.35,
     ),
     "water_dragon": PowerDef(
         id="water_dragon",
@@ -67,6 +82,10 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_3d=False,
         active_name="湧浪突進",
         active_cooldown=80,
+        active_range=8.5,
+        active_aoe_radius=4.5,
+        wet_drain_mult=0.8,
+        wet_speed_mult=1.18,
     ),
     # --- 主題二：PSY（6 種）---
     "invisible": PowerDef(
@@ -78,6 +97,8 @@ POWER_POOL: dict[str, PowerDef] = {
         stealth_in_grass=True,
         active_name="光學迷彩",
         active_cooldown=110,
+        active_instant=True,
+        hide_low_energy_fx=True,
     ),
     "stretch": PowerDef(
         id="stretch",
@@ -89,6 +110,7 @@ POWER_POOL: dict[str, PowerDef] = {
         pickup_radius_bonus=2.0,
         active_name="彈力拉近/推遠",
         active_cooldown=75,
+        active_range=9.5,
     ),
     "giant_strength": PowerDef(
         id="giant_strength",
@@ -99,6 +121,9 @@ POWER_POOL: dict[str, PowerDef] = {
         push_mult=2.00,
         active_name="投擲重壓",
         active_cooldown=90,
+        active_range=7.5,
+        active_aoe_radius=4.5,
+        wall_slam_damage=8.0,
     ),
     "mind_read": PowerDef(
         id="mind_read",
@@ -109,6 +134,11 @@ POWER_POOL: dict[str, PowerDef] = {
         dodge_cd_mult=0.72,
         active_name="心智透視/精神暗示",
         active_cooldown=90,
+        active_range=14.0,
+        active_aoe_radius=14.0,
+        active_self_centered=True,
+        dodge_invuln_ticks=9,
+        special_vision_mult=1.35,
     ),
     "blink": PowerDef(
         id="blink",
@@ -119,6 +149,9 @@ POWER_POOL: dict[str, PowerDef] = {
         dodge_cd_mult=0.75,
         active_name="空間跳躍",
         active_cooldown=70,
+        active_range=9.0,
+        revert_reset_cds=True,
+        revert_keep_energy=15.0,
     ),
     "telekinesis": PowerDef(
         id="telekinesis",
@@ -133,6 +166,8 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_3d=True,
         active_name="念動波",
         active_cooldown=80,
+        active_range=12.0,
+        active_aoe_radius=5.5,
     ),
     # --- 主題三：機械（4 種）---
     "motor": PowerDef(
@@ -144,6 +179,7 @@ POWER_POOL: dict[str, PowerDef] = {
         cooldown_mult=0.76,
         active_name="過載加速",
         active_cooldown=85,
+        active_instant=True,
     ),
     "engine_core": PowerDef(
         id="engine_core",
@@ -154,6 +190,9 @@ POWER_POOL: dict[str, PowerDef] = {
         drain_mult=0.90,
         active_name="燃壓轉換",
         active_cooldown=100,
+        active_instant=True,
+        finisher_regen_per_tick=0.0025,
+        special_monster_kill_energy=12.0,
     ),
     "iron_shell": PowerDef(
         id="iron_shell",
@@ -165,6 +204,8 @@ POWER_POOL: dict[str, PowerDef] = {
         knockback_resist=0.55,
         active_name="裝甲鎖定",
         active_cooldown=90,
+        active_instant=True,
+        special_defend_reflect_push=3.5,
     ),
     "circuit": PowerDef(
         id="circuit",
@@ -174,6 +215,12 @@ POWER_POOL: dict[str, PowerDef] = {
         cooldown_mult=0.68,
         active_name="高壓放電",
         active_cooldown=85,
+        active_range=5.5,
+        active_aoe_radius=5.5,
+        active_self_centered=True,
+        finisher_regen_per_tick=0.0025,
+        enchant_element=Element.ELECTRIC,
+        passive_shock_paralyze=True,
     ),
     # --- 主題四：野獸（5 種）---
     "forest_cat": PowerDef(
@@ -186,6 +233,9 @@ POWER_POOL: dict[str, PowerDef] = {
         stealth_in_grass=True,
         active_name="幻影位移",
         active_cooldown=65,
+        active_range=7.5,
+        stealth_speed_mult=1.18,
+        dodge_invuln_ticks=9,
     ),
     "killer_rabbit": PowerDef(
         id="killer_rabbit",
@@ -199,6 +249,7 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_damage=11.5,
         active_name="狂躁連跳",
         active_cooldown=55,
+        active_range=7.5,
     ),
     "silent_eagle": PowerDef(
         id="silent_eagle",
@@ -209,6 +260,10 @@ POWER_POOL: dict[str, PowerDef] = {
         grants_z_mobility=True,
         active_name="倒數飛行",
         active_cooldown=100,
+        active_instant=True,
+        flyer_mobility=True,
+        fly_duration=46,
+        special_air_xray=True,
     ),
     "deadly_snake": PowerDef(
         id="deadly_snake",
@@ -219,6 +274,9 @@ POWER_POOL: dict[str, PowerDef] = {
         inflict_status_dur_mult=1.65,
         active_name="毒牙突刺",
         active_cooldown=75,
+        active_range=7.0,
+        wake_crit_mult=1.9,
+        special_attack_poison_sleep=True,
     ),
     "bloody_wolf": PowerDef(
         id="bloody_wolf",
@@ -230,6 +288,9 @@ POWER_POOL: dict[str, PowerDef] = {
         speed_mult=1.18,
         active_name="嗜血狂襲",
         active_cooldown=80,
+        active_range=8.5,
+        special_kill_energy_gain=35.0,
+        special_kill_slot_gain=0.5,
     ),
     # --- 高級能力（T3，4 種）---
     "time_power": PowerDef(
@@ -241,6 +302,8 @@ POWER_POOL: dict[str, PowerDef] = {
         drain_mult=1.10,
         active_name="時間回溯",
         active_cooldown=110,
+        active_instant=True,
+        records_history=True,
         special_form_drain_mult=2.7,
         special_form_power_mult=1.65,
     ),
@@ -260,6 +323,7 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_3d=True,
         active_name="王者威壓",
         active_cooldown=100,
+        special_immune_statuses=(StatusType.POISON, StatusType.STUN),
         special_form_drain_mult=2.9,
         special_form_power_mult=1.70,
     ),
@@ -273,6 +337,9 @@ POWER_POOL: dict[str, PowerDef] = {
         drain_mult=1.15,
         active_name="天雷引流",
         active_cooldown=95,
+        active_range=12.0,
+        active_aoe_radius=5.5,
+        equip_random_enchant=True,
         special_form_drain_mult=2.8,
         special_form_power_mult=1.65,
     ),
@@ -291,6 +358,9 @@ POWER_POOL: dict[str, PowerDef] = {
         special_attack_3d=False,
         active_name="鐵御突進",
         active_cooldown=110,
+        active_range=8.5,
+        active_aoe_radius=3.8,
+        knockback_immune=True,
         special_form_drain_mult=2.8,
         special_form_power_mult=1.70,
     ),
@@ -336,6 +406,8 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         has_armor_finisher=True,
         armor_finisher_cost=1.0,
         special_cooldown=70,
+        special_range=8.0,
+        special_aoe_radius=5.2,
         attack_style="SLASH",
     ),
     "pew_bow": ArmorDef(
@@ -367,7 +439,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         push_force=4.2,
         def_bonus=0.38,
         speed_bonus=-0.06,
-        attack_style="SLAM",
+        attack_style="BASH",
     ),
     "breaker_hammer": ArmorDef(
         id="breaker_hammer",
@@ -484,6 +556,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         changes_basic_attack=False,
         speed_bonus=0.16,
         grants_z_mobility=True,
+        flyer_mobility=True,
         special_cooldown=70,
     ),
     "mole_claws": ArmorDef(
@@ -587,6 +660,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         speed_bonus=0.16,
         special_slot_cost=0.5,
         special_cooldown=55,
+        special_range=9.0,
     ),
     "immortal_rock_shield": ArmorDef(
         id="immortal_rock_shield",
@@ -597,6 +671,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         def_bonus=0.42,
         special_slot_cost=0.5,
         special_cooldown=80,
+        special_instant=True,
     ),
     "clairvoyance": ArmorDef(
         id="clairvoyance",
@@ -619,6 +694,9 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         has_armor_finisher=True,
         armor_finisher_cost=1.0,
         special_cooldown=90,
+        special_range=5.5,
+        special_aoe_radius=5.5,
+        special_self_centered=True,
     ),
     "reaper_scythe": ArmorDef(
         id="reaper_scythe",
@@ -634,7 +712,10 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         has_armor_finisher=True,
         armor_finisher_cost=1.0,
         special_cooldown=85,
-        attack_style="WHIP",
+        special_range=6.6,
+        special_aoe_radius=6.2,
+        special_self_centered=True,
+        attack_style="HEAVY_SLASH",
     ),
     "triple_cannon": ArmorDef(
         id="triple_cannon",
@@ -655,6 +736,7 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         has_armor_finisher=True,
         armor_finisher_cost=1.0,
         special_cooldown=95,
+        special_range=24.0,
     ),
     "creation_gauntlet": ArmorDef(
         id="creation_gauntlet",
@@ -672,6 +754,8 @@ ARMOR_POOL: dict[str, ArmorDef] = {
         has_armor_finisher=True,
         armor_finisher_cost=1.0,
         special_cooldown=90,
+        special_range=7.5,
+        special_aoe_radius=5.0,
     ),
 }
 
@@ -689,6 +773,9 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         range_radius=4.5,
         push_force=4.5,
         dash_distance=3.0,
+        aim_range=3.0 + 4.5 * 0.9,
+        enchant_profile=(2.05, 2.2, 3.5, 6, 2.5),
+        inherits_fighter_element=True,
     ),
     "fantasy_drop": FinisherDef(
         id="fantasy_drop",
@@ -702,6 +789,11 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         push_force=5.5,
         jumps_z=True,
         dash_distance=9.5,
+        aim_range=9.5,
+        prep_ticks=45,
+        prep_pose="DROP_JUMP",
+        prep_jump_air=True,
+        prep_color="#facc15",
     ),
     "sacred_dance": FinisherDef(
         id="sacred_dance",
@@ -715,6 +807,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         applies_status=StatusType.PARALYZE,
         status_duration=40,
         push_force=1.5,
+        aim_range=18.0,
     ),
     "strangle_slam": FinisherDef(
         id="strangle_slam",
@@ -728,6 +821,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         push_force=4.0,
         ignores_defense=True,
         dash_distance=4.0,
+        aim_range=4.0 + 4.5 * 0.9,
     ),
     "ki_fist": FinisherDef(
         id="ki_fist",
@@ -766,6 +860,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         applies_status=StatusType.BURN,
         status_duration=90,
         push_force=3.0,
+        aim_range=6.0 * 1.45,
     ),
     "tidal_surf": FinisherDef(
         id="tidal_surf",
@@ -782,6 +877,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         push_force=7.0,
         destruct_obstacles=True,
         dash_distance=5.5,
+        aim_range=5.5 + 5.5 * 0.9,
     ),
     "thunder_circle": FinisherDef(
         id="thunder_circle",
@@ -796,6 +892,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         applies_status=StatusType.PARALYZE,
         status_duration=38,
         push_force=2.0,
+        self_centered=True,
     ),
     "permafrost_spin": FinisherDef(
         id="permafrost_spin",
@@ -811,6 +908,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         status_duration=40,
         push_force=2.5,
         dash_distance=4.5,
+        aim_range=4.5 + 4.8 * 0.9,
     ),
     "venom_throw": FinisherDef(
         id="venom_throw",
@@ -825,6 +923,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         status_duration=110,
         push_force=1.0,
         is_3d=True,
+        aim_range=16.0,
     ),
     "requiem_lullaby": FinisherDef(
         id="requiem_lullaby",
@@ -838,6 +937,8 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         applies_status=StatusType.SLEEP,
         status_duration=70,
         push_force=0.0,
+        self_centered=True,
+        vfx_color="#a855f7",
     ),
     # --- 高級 Finisher（4 種）---
     "divine_judgment": FinisherDef(
@@ -853,6 +954,11 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         element=Element.ELECTRIC,
         push_force=4.0,
         is_3d=True,
+        aim_range=28.0,
+        prep_ticks=70,
+        prep_pose="RAISE_ONE",
+        prep_xray=True,
+        prep_color="#facc15",
     ),
     "iaido_finisher": FinisherDef(
         id="iaido_finisher",
@@ -867,6 +973,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         push_force=4.5,
         ignores_defense=True,
         dash_distance=9.0,
+        aim_range=9.0 + 7.0 * 0.5,
     ),
     "god_time_count": FinisherDef(
         id="god_time_count",
@@ -880,6 +987,7 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         range_radius=0.0,
         push_force=0.0,
         freeze_time_ticks=246,  # 12.3 秒（20 Tick/s）
+        aim_range=14.0,
     ),
     "true_final_fantasy_drop": FinisherDef(
         id="true_final_fantasy_drop",
@@ -898,6 +1006,12 @@ FINISHER_POOL: dict[str, FinisherDef] = {
         ignores_defense=True,
         destruct_obstacles=True,
         dash_distance=13.0,
+        aim_range=13.0,
+        prep_ticks=45,
+        prep_pose="DROP_JUMP",
+        prep_jump_air=True,
+        prep_color="#f97316",
+        enchant_profile=(2.15, 2.5, 3.8, 6, 3.0),
     ),
 }
 
@@ -912,3 +1026,145 @@ def get_drawable_armors(include_high: bool = True) -> list[str]:
 
 def get_drawable_finishers(include_high: bool = True) -> list[str]:
     return [fid for fid, f in FINISHER_POOL.items() if include_high or not f.is_high_tier]
+
+
+def get_elemental_loot_map() -> dict[Element, list[tuple[str, str]]]:
+    """從 ARMOR_POOL / FINISHER_POOL 動態推導各元素怪掉落表（單一真實來源）。"""
+    loot: dict[Element, list[tuple[str, str]]] = {}
+    for elem in (Element.FIRE, Element.WATER, Element.ELECTRIC, Element.WIND, Element.ICE):
+        items: list[tuple[str, str]] = [
+            ("ARMOR", aid)
+            for aid, a in ARMOR_POOL.items()
+            if a.attack_element == elem and a.tier <= 2
+        ]
+        items.extend(
+            ("FINISHER", fid)
+            for fid, f in FINISHER_POOL.items()
+            if f.element == elem and not f.is_high_tier
+        )
+        loot[elem] = items
+    return loot
+
+
+POWER_GUIDES: dict[str, dict[str, str]] = {
+    "fire_bird": {
+        "passive": "可切換「火焰羽矢」三維遠攻，空中移動速度提升。",
+        "active": "躍升至高空層，並在原地面產生火屬性持續傷害區域。",
+        "awakening": "所有攻擊附加火屬性灼燒，滯空時間延長。",
+    },
+    "wood_turtle": {
+        "passive": "能量流失減緩，中毒與灼燒持續時間縮短。",
+        "active": "展開霸體防禦護盾（不受擊退），同時對周圍單位累積睡眠。",
+        "awakening": "減傷與異常抗性提升，並強化能量維持。",
+    },
+    "earth_dragon": {
+        "passive": "防禦提升，碰撞推擠與擊退距離大幅延長。",
+        "active": "在前方生成可破壞的實體岩壁，阻擋水平彈道與視線。",
+        "awakening": "碎冰暴擊倍率提高，碰撞破障與推擠強化。",
+    },
+    "metal_lion": {
+        "passive": "攻擊與防禦提升，攻擊格擋中目標時造成額外破防傷害。",
+        "active": "釋放無視防禦的震波擊退敵人，打斷讀條或換裝中的目標並暈眩。",
+        "awakening": "所有攻擊直接無視敵方防禦與格擋。",
+    },
+    "water_dragon": {
+        "passive": "可切換「水彈」遠攻；處於潮濕狀態時減緩能量消耗。",
+        "active": "向前突進並在落點地面產生水窪區域（附加潮濕）。",
+        "awakening": "水屬性攻擊與潮濕地形續戰強化。",
+    },
+    "invisible": {
+        "passive": "移速提升；進入草叢地形時對無透視敵人隱形。",
+        "active": "立即進入光學隱形狀態（攻擊或施放必殺時顯形）。",
+        "awakening": "隱形期間隱藏低血量紅閃警告。",
+    },
+    "stretch": {
+        "passive": "所有近戰攻擊距離與自動拾取半徑擴大。",
+        "active": "向前伸展發動遠距突刺，命中後將敵人朝自身拉近。",
+        "awakening": "近戰觸及與輸出倍率進一步提升。",
+    },
+    "giant_strength": {
+        "passive": "攻擊力提升，碰撞推擠距離全場最高（容易撞牆暈眩）。",
+        "active": "重砸地面造成高倍率掩體破壞，並將周圍敵人強力轟飛。",
+        "awakening": "攻擊與碰撞擊飛效果強化。",
+    },
+    "mind_read": {
+        "passive": "自帶穿牆與草叢的範圍透視；閃避冷卻縮短。",
+        "active": "以自身為中心釋放心靈波，對大範圍內敵人累積睡眠。",
+        "awakening": "透視半徑擴大，並強化心靈壓制距離。",
+    },
+    "blink": {
+        "passive": "移速提升，閃避冷卻縮短。",
+        "active": "無視低矮掩體直接向目標方向空間瞬移一段距離。",
+        "awakening": "每次空間瞬移後，下一次攻擊必定觸發暴擊。",
+    },
+    "telekinesis": {
+        "passive": "拾取道具半徑大幅擴大；可切換「風系念動彈」三維遠攻。",
+        "active": "在前方引爆三維念力風暴，跨高度傷害並擊退範圍敵人。",
+        "awakening": "念力風暴命中高空單位時，將其強制震落至地面層。",
+    },
+    "motor": {
+        "passive": "移速提升，全技能與普攻冷卻縮短。",
+        "active": "進入過載狀態，短時間內加速普攻與冷卻輪轉（掉能微增）。",
+        "awakening": "輸出倍率與攻擊節奏強化。",
+    },
+    "engine_core": {
+        "passive": "變身掉能較慢，退回肉身後的高速回能大幅加快。",
+        "active": "消耗少量金幣直接回復大量變身能量（無金幣時仍回復基礎能量）。",
+        "awakening": "擊殺怪物額外回復變身能量。",
+    },
+    "iron_shell": {
+        "passive": "基礎減傷與抗擊退能力極高，不易被撞飛。",
+        "active": "獲得霸體與格擋狀態，免疫擊退並大幅減免傷害。",
+        "awakening": "格擋期間遭攻擊時，會將近戰攻擊者反彈震退。",
+    },
+    "circuit": {
+        "passive": "全技能冷卻縮短，並持續緩慢回復必殺槽。",
+        "active": "向周圍放電造成電屬性傷害（接觸水窪／電線可連鎖麻痺）。",
+        "awakening": "必殺槽回復與電系技能輪轉強化。",
+    },
+    "forest_cat": {
+        "passive": "移速提升、閃避冷卻最短，進入草叢自動隱形。",
+        "active": "獲得短暫無敵向前突進斬擊，並使下一次攻擊必定暴擊。",
+        "awakening": "移動與暴擊輸出能力強化。",
+    },
+    "killer_rabbit": {
+        "passive": "自帶跳躍Z軸機動；可切換近身高速連踢普攻。",
+        "active": "躍入高空層並向前突進一段距離，跨越低矮掩體。",
+        "awakening": "空中突襲與近身連踢輸出提升。",
+    },
+    "silent_eagle": {
+        "passive": "基礎視野半徑大幅擴大，自帶飛行Z軸機動。",
+        "active": "消耗半格必殺槽升空進入長時飛行狀態。",
+        "awakening": "飛行期間獲得穿牆透視視野，且滯空時間延長。",
+    },
+    "deadly_snake": {
+        "passive": "延長施加的異常狀態時間，打醒睡眠目標時暴擊倍率更高。",
+        "active": "向前突刺造成傷害，並直接對範圍敵人施加中毒（緩速＋冷卻延長）。",
+        "awakening": "所有攻擊都會自動對命中目標施加中毒狀態。",
+    },
+    "bloody_wolf": {
+        "passive": "攻擊力、防禦力與移速同步提升。",
+        "active": "向前長距離突進並揮出高傷害範圍斬擊。",
+        "awakening": "淘汰對手時立即回復大量變身能量與半格必殺槽。",
+    },
+    "time_power": {
+        "passive": "擁有全場最強的全技能與必殺冷卻縮減。",
+        "active": "回到數秒前自身所在的位置，並恢復至當時較高的能量值。",
+        "awakening": "能量消耗上升，輸出倍率與技能轉速強化。",
+    },
+    "perfect_lion": {
+        "passive": "高攻防速三圍；可切換「王者衝擊波」三維風系遠攻。",
+        "active": "立即清除自身所有異常狀態，並向四周轟出強推擠三維震波。",
+        "awakening": "免疫暈眩與中毒，且全能力輸出提升。",
+    },
+    "chaos_qilin": {
+        "passive": "高攻高機動；每次切換武裝時自動為武器附加隨機元素附魔。",
+        "active": "在前方召喚隨機元素範圍轟炸，觸發對應元素異常與地形反應。",
+        "awakening": "元素傷害與爆發倍率強化。",
+    },
+    "absolute_iron": {
+        "passive": "全場最高基礎防禦與抗推擠；可切換重型裝甲衝擊砲普攻。",
+        "active": "向前衝撞，沿途撞飛敵人與汽車並以高倍率破壞掩體。",
+        "awakening": "重型裝甲防禦與衝擊砲輸出強化。",
+    },
+}

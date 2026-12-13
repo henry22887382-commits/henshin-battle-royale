@@ -352,23 +352,15 @@
     }
   }
 
-  // 依類別名稱解析對應體素粒子層（預設為符文方框而非爆米花！）
+  // 依類別名稱查表解析對應體素粒子層（預設為符文方框而非爆米花！）
+  const LAYER_PROP_MAP = Object.assign(Object.create(null), {
+    spark: "pSpark", shard: "pShard", ember: "pEmber", crystal: "pCrystal",
+    drop: "pDrop", ribbon: "pRibbon", note: "pNote", rune: "pRuneBit",
+    star: "pStar", chip: "pChip", fire: "pFire", smoke: "pSmoke", puff: "pPuff",
+  });
   function resolveLayer(engine, name, fallback = "rune") {
-    const key = name || fallback;
-    if (key === "spark") return engine.pSpark;
-    if (key === "shard") return engine.pShard;
-    if (key === "ember") return engine.pEmber;
-    if (key === "crystal") return engine.pCrystal;
-    if (key === "drop") return engine.pDrop;
-    if (key === "ribbon") return engine.pRibbon;
-    if (key === "note") return engine.pNote;
-    if (key === "rune") return engine.pRuneBit;
-    if (key === "star") return engine.pStar;
-    if (key === "chip") return engine.pChip;
-    if (key === "fire") return engine.pFire;
-    if (key === "smoke") return engine.pSmoke;
-    if (key === "puff") return engine.pPuff;
-    return engine.pRuneBit || engine.pSpark;
+    const prop = LAYER_PROP_MAP[name || fallback];
+    return (prop && engine[prop]) || engine.pRuneBit || engine.pSpark;
   }
 
   // 飄浮體素顆粒環（向外擴散 / 向內收束 / 上升漂浮，依類別選擇專屬形狀，預設非爆米花）

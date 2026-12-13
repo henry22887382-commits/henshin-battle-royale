@@ -52,19 +52,11 @@
   }
 
   // 0.05m 真實 Armor 武器微體素精雕（100% 對齊 engine/pools.py 全部 28 種真實 ID + 自訂註冊標準）
-  const CUSTOM_WEAPONS = Object.create(null);
+  // 0.05m 武器微體素精雕統一註冊表（內建與外部擴充共用同一張 WEAPON_BUILDERS，零 if/else 鏈）
   const CUSTOM_MONSTERS = Object.create(null);
 
-  function buildWeaponMesh(weaponId, matteMat) {
-    const vb = new VoxelMeshBuilder(0.05, 0.015);
-    const id = weaponId || "";
-    if (CUSTOM_WEAPONS[id]) {
-      const custom = CUSTOM_WEAPONS[id](vb, matteMat, VoxelMeshBuilder);
-      if (custom) return custom;
-      return vb.buildMesh({ castShadow: true, receiveShadow: false, outline: true, matteMat });
-    }
-    if (id === "finisher_sword") {
-      // 必殺劍：立體翼形金護手 + 雙刃階梯劍身 + 中央發光血槽 + 銳利劍尖
+  const WEAPON_BUILDERS = Object.assign(Object.create(null), {
+    finisher_sword(vb) {
       vb.fillBox(-1, -5, -1, 1, 2, 1, 0x334155);
       vb.fillBox(-2, -6, -2, 2, -5, 2, 0xFACC15);
       vb.fillBox(-6, 2, -2, 6, 4, 2, 0xFACC15);
@@ -74,8 +66,8 @@
       vb.fillBox(-1, 5, -1, 1, 27, 1, "!#38BDF8");
       vb.fillBox(-2, 25, 0, 2, 28, 0, 0xE2E8F0);
       vb.fillBox(-1, 29, 0, 1, 31, 0, "!#FFFFFF");
-    } else if (id === "reaper_scythe") {
-      // 必殺鐮刀：長曲柄 + 骷髏金屬套環 + 雙層彎弧紅光鋸齒鐮刃！
+    },
+    reaper_scythe(vb) {
       vb.fillBox(-1, -8, -1, 1, 30, 1, 0x1E293B);
       vb.fillBox(-2, 25, -2, 2, 29, 2, 0x64748B);
       for (let i = 0; i <= 18; i++) {
@@ -85,101 +77,117 @@
         vb.put(2 + i, yOff - thick - 1, 0, "!#F43F5E");
         if (i > 4 && i < 15 && i % 3 === 0) vb.put(2 + i, yOff + 1, 0, 0x94A3B8);
       }
-    } else if (id === "stretch_spear" || id === "bounce_staff") {
-      // 伸縮槍 / 彈跳長棍：分段伸縮金屬環 + 鋒利稜形槍頭（或雙端彈簧環）
-      const isStaff = id === "bounce_staff";
-      vb.fillBox(-1, -10, -1, 1, 28, 1, isStaff ? 0x22C55E : 0x92400E);
+    },
+    stretch_spear(vb) {
+      vb.fillBox(-1, -10, -1, 1, 28, 1, 0x92400E);
       for (let y = 0; y <= 24; y += 6) vb.fillBox(-2, y, -2, 2, y + 1, 2, 0xFACC15);
-      if (isStaff) {
-        vb.fillBox(-3, 27, -3, 3, 31, 3, "!#4ADE80");
-        vb.fillBox(-3, -12, -3, 3, -9, 3, "!#4ADE80");
-      } else {
-        vb.fillBox(-3, 27, -1, 3, 31, 1, 0xE2E8F0);
-        vb.fillBox(-2, 32, -1, 2, 36, 1, "!#67E8F9");
-        vb.fillBox(-1, 37, 0, 1, 40, 0, "!#FFFFFF");
-      }
-    } else if (id === "breaker_hammer") {
-      // 破壞槌：倒角八角重鎚頭 + 雙側亮橘能量撞擊面 + 釘刺
+      vb.fillBox(-3, 27, -1, 3, 31, 1, 0xE2E8F0);
+      vb.fillBox(-2, 32, -1, 2, 36, 1, "!#67E8F9");
+      vb.fillBox(-1, 37, 0, 1, 40, 0, "!#FFFFFF");
+    },
+    bounce_staff(vb) {
+      vb.fillBox(-1, -10, -1, 1, 28, 1, 0x22C55E);
+      for (let y = 0; y <= 24; y += 6) vb.fillBox(-2, y, -2, 2, y + 1, 2, 0xFACC15);
+      vb.fillBox(-3, 27, -3, 3, 31, 3, "!#4ADE80");
+      vb.fillBox(-3, -12, -3, 3, -9, 3, "!#4ADE80");
+    },
+    breaker_hammer(vb) {
       vb.fillBox(-1, -6, -1, 1, 22, 1, 0x78350F);
       vb.fillBox(-8, 17, -4, 8, 27, 4, 0x475569);
       vb.fillBox(-7, 16, -5, 7, 28, 5, 0x64748B);
       vb.fillBox(-9, 18, -3, -8, 26, 3, "!#F97316");
       vb.fillBox(8, 18, -3, 9, 26, 3, "!#F97316");
       vb.fillBox(-2, 28, -2, 2, 30, 2, 0xFACC15);
-    } else if (id === "pew_bow") {
-      // 咻咻弓：優美弧形雙層弓臂 + 發光弓弦 + 搭弦光箭！
+    },
+    pew_bow(vb) {
       for (let y = -15; y <= 15; y++) {
         const z = Math.round(7 - (y * y) / 28);
         vb.fillBox(-1, y, z, 1, y, z + 1, Math.abs(y) > 10 ? 0xFACC15 : 0xB45309);
       }
-      vb.fillBox(0, -14, -1, 0, 14, -1, "!#38BDF8"); // 發光弓弦
-      vb.fillBox(0, 0, -1, 0, 0, 12, "!#FEF08A");    // 搭弦光箭
+      vb.fillBox(0, -14, -1, 0, 14, -1, "!#38BDF8");
+      vb.fillBox(0, 0, -1, 0, 0, 12, "!#FEF08A");
       vb.fillBox(-1, 0, 10, 1, 0, 13, "!#FFFFFF");
-    } else if (id === "triple_cannon") {
-      // 三連結炮：品字型三管重砲 + 散熱鰭片 + 發光砲口！
+    },
+    triple_cannon(vb) {
       vb.fillBox(-5, -2, -3, 5, 10, 5, 0x334155);
       for (const [cx, cz] of [[-3, 0], [3, 0], [0, 3]]) {
         vb.fillCyl(cx, 8, 24, cz, 2.0, 0x475569);
         vb.fillCyl(cx, 22, 25, cz, 1.4, "!#F97316");
       }
-      vb.fillBox(-6, 14, -3, 6, 16, 6, 0xFACC15); // 束砲箍環
-    } else if (id === "flamethrower") {
-      // 噴火槍：雙橘紅燃料罐 + 長噴火管 + 熾熱點火口
+      vb.fillBox(-6, 14, -3, 6, 16, 6, 0xFACC15);
+    },
+    flamethrower(vb) {
       vb.fillBox(-3, -2, -2, 3, 18, 3, 0x334155);
       vb.fillCyl(-4, 2, 12, 0, 2.2, 0xEA580C);
       vb.fillCyl(4, 2, 12, 0, 2.2, 0xEA580C);
       vb.fillCyl(0, 18, 25, 0, 2.0, 0x64748B);
       vb.fillBox(-1, 25, -1, 1, 27, 1, "!#FEF08A");
-    } else if (id === "clumsy_musket") {
-      // 笨火槍：木質槍托 + 喇叭型寬口鐵砲管
+    },
+    clumsy_musket(vb) {
       vb.fillBox(-2, -6, -4, 2, 4, 1, 0x92400E);
       vb.fillBox(-2, 4, -2, 2, 18, 2, 0x475569);
       vb.fillBox(-4, 17, -4, 4, 21, 4, 0x64748B);
       vb.fillBox(-2, 19, -2, 2, 21, 2, 0x0F172A);
-    } else if (id === "agile_whip") {
-      // 靈動鞭：護手握柄 + S 型捲曲青光能量鞭身
+    },
+    agile_whip(vb) {
       vb.fillBox(-1, -4, -1, 1, 4, 1, 0x475569);
       for (let i = 0; i < 22; i++) {
         const x = Math.round(Math.sin(i * 0.45) * 4.5);
         vb.fillBox(x, 4 + i, 0, x + 1, 5 + i, 1, i % 3 === 0 ? "!#4ADE80" : 0x16A34A);
       }
-    } else if (id === "stun_baton") {
-      // 電擊棒：絕緣握把 + 雙叉高壓電弧尖端
+    },
+    stun_baton(vb) {
       vb.fillBox(-1, -4, -1, 1, 16, 1, 0x1E293B);
       vb.fillBox(-2, 14, -2, 2, 18, 2, 0xFACC15);
       vb.fillBox(-3, 18, 0, -2, 24, 1, "!#FEF08A");
       vb.fillBox(2, 18, 0, 3, 24, 1, "!#FEF08A");
-    } else if (id === "poison_dagger") {
-      // 毒匕首：彎刃淬毒綠光短刃
+    },
+    poison_dagger(vb) {
       vb.fillBox(-1, -3, -1, 1, 2, 1, 0x1E293B);
       vb.fillBox(-3, 2, -1, 3, 3, 1, 0x64748B);
       vb.fillBox(-2, 4, 0, 1, 14, 0, 0xCBD5E1);
       vb.fillBox(1, 5, 0, 2, 16, 0, "!#4ADE80");
-    } else if (id === "hypnosis_flute") {
-      // 催眠笛：紫金長笛 + 發光音孔
+    },
+    hypnosis_flute(vb) {
       vb.fillBox(-1, -6, -1, 1, 20, 1, 0xFACC15);
       for (let y = 0; y <= 14; y += 4) vb.put(0, y, -2, "!#C084FC");
       vb.fillBox(-2, 19, -2, 2, 22, 2, "!#E879F9");
-    } else if (id === "impact_shield" || id === "immortal_rock_shield") {
-      // 衝擊盾 / 不滅巖盾：六角倒角巨盾 + 中央凸紋能量核
-      const isRock = id === "immortal_rock_shield";
-      vb.fillBox(-8, -4, -2, 8, 16, 1, isRock ? 0x78716C : 0x2563EB);
-      vb.fillBox(-6, -6, -2, 6, 18, 1, isRock ? 0x57534E : 0x1D4ED8);
+    },
+    impact_shield(vb) {
+      vb.fillBox(-8, -4, -2, 8, 16, 1, 0x2563EB);
+      vb.fillBox(-6, -6, -2, 6, 18, 1, 0x1D4ED8);
       vb.fillBox(-9, -2, -1, 9, 14, 0, 0xFACC15);
-      vb.fillBox(-3, 3, -3, 3, 9, -2, isRock ? "!#F59E0B" : "!#38BDF8");
-    } else if (id === "mole_claws" || id === "creation_gauntlet") {
-      // 鼴鼠爪 / 造物拳套：巨型裝甲拳套 + 三支發光銳爪
-      const isGauntlet = id === "creation_gauntlet";
-      vb.fillBox(-4, -2, -4, 4, 7, 4, isGauntlet ? 0xF59E0B : 0x78350F);
-      vb.fillBox(-4, 7, -2, -3, 15, 2, isGauntlet ? "!#FEF08A" : 0xCBD5E1);
-      vb.fillBox(-1, 7, -2, 1, 17, 2, isGauntlet ? "!#FFFFFF" : 0xE2E8F0);
-      vb.fillBox(3, 7, -2, 4, 15, 2, isGauntlet ? "!#FEF08A" : 0xCBD5E1);
-    } else {
-      // 無武器時的精緻變身戰術拳套
+      vb.fillBox(-3, 3, -3, 3, 9, -2, "!#38BDF8");
+    },
+    immortal_rock_shield(vb) {
+      vb.fillBox(-8, -4, -2, 8, 16, 1, 0x78716C);
+      vb.fillBox(-6, -6, -2, 6, 18, 1, 0x57534E);
+      vb.fillBox(-9, -2, -1, 9, 14, 0, 0xFACC15);
+      vb.fillBox(-3, 3, -3, 3, 9, -2, "!#F59E0B");
+    },
+    mole_claws(vb) {
+      vb.fillBox(-4, -2, -4, 4, 7, 4, 0x78350F);
+      vb.fillBox(-4, 7, -2, -3, 15, 2, 0xCBD5E1);
+      vb.fillBox(-1, 7, -2, 1, 17, 2, 0xE2E8F0);
+      vb.fillBox(3, 7, -2, 4, 15, 2, 0xCBD5E1);
+    },
+    creation_gauntlet(vb) {
+      vb.fillBox(-4, -2, -4, 4, 7, 4, 0xF59E0B);
+      vb.fillBox(-4, 7, -2, -3, 15, 2, "!#FEF08A");
+      vb.fillBox(-1, 7, -2, 1, 17, 2, "!#FFFFFF");
+      vb.fillBox(3, 7, -2, 4, 15, 2, "!#FEF08A");
+    },
+    _default(vb) {
       vb.fillBox(-3, -1, -3, 3, 5, 3, 0x334155);
       vb.fillBox(-3, 4, -3, 3, 6, 3, "!#38BDF8");
-    }
-    return vb.buildMesh({ castShadow: true, receiveShadow: false, outline: true, matteMat });
+    },
+  });
+
+  function buildWeaponMesh(weaponId, matteMat) {
+    const vb = new VoxelMeshBuilder(0.05, 0.015);
+    const builder = WEAPON_BUILDERS[weaponId || ""] || WEAPON_BUILDERS._default;
+    const customMesh = builder(vb, matteMat, VoxelMeshBuilder);
+    return customMesh || vb.buildMesh({ castShadow: true, receiveShadow: false, outline: true, matteMat });
   }
 
   // 腳底柔邊接觸陰影 + 陣營光環（對齊 soccer-train/web/main.js blobMaterial）
@@ -314,8 +322,8 @@
   const WEAPON_ID_SET = new Set([
     "finisher_sword", "reaper_scythe", "stretch_spear", "bounce_staff", "agile_whip",
     "stun_baton", "mole_claws", "poison_dagger", "impact_shield", "immortal_rock_shield",
-    "breaker_hammer", "creation_gauntlet", "hypnosis_flute", "pew_bow", "shotgun_arm",
-    "laser_gun", "flamethrower", "triple_cannon", "energy_gun",
+    "breaker_hammer", "creation_gauntlet", "hypnosis_flute", "pew_bow", "clumsy_musket",
+    "flamethrower", "triple_cannon", "shotgun_arm", "laser_gun", "energy_gun",
   ]);
   const PASSIVE_ARMOR_ACCENTS = {
     fire_armor: 0xF97316,
@@ -329,6 +337,149 @@
     clairvoyance: 0xC084FC,
     reflect_cloak: 0xA855F7,
   };
+
+  // ---- 角色背部與頭冠造型統一註冊表（內建與外部擴充共用，零 if/else 鏈）----
+  const BACK_BUILDERS = Object.assign(Object.create(null), {
+    turtle_shell(vb) {
+      vb.fillSphere(0, 6, 6, 6.2, (x) => (Math.abs(x) % 3 === 0 ? 0x14532D : 0x16A34A), false, 1.15);
+      vb.fillBox(-6, 1, 4, 6, 2, 7, 0xD4AE78);
+    },
+    clock_wheel(vb) {
+      for (let a = 0; a < 16; a++) {
+        const th = (a / 16) * Math.PI * 2;
+        vb.put(Math.round(Math.cos(th) * 9), 9 + Math.round(Math.sin(th) * 9), 6, "!#FACC15");
+      }
+      vb.fillBox(0, 9, 6, 0, 16, 6, "!#FFFFFF");
+      vb.fillBox(0, 9, 6, 5, 9, 6, "!#FEF08A");
+    },
+    exhaust(vb) {
+      vb.fillBox(-5, 3, 4, 5, 10, 7, 0x334155);
+      vb.fillCyl(-4, 8, 16, 6, 1.4, 0xCBD5E1);
+      vb.fillCyl(4, 8, 16, 6, 1.4, 0xCBD5E1);
+      vb.put(-4, 17, 6, "!#F97316"); vb.put(4, 17, 6, "!#F97316");
+    },
+    armor_pack(vb) {
+      vb.fillBox(-6, 2, 4, 6, 12, 8, 0x334155);
+      vb.fillBox(-6, 12, 2, -4, 16, 8, 0x64748B);
+      vb.fillBox(4, 12, 2, 6, 16, 8, 0x64748B);
+      vb.put(-5, 14, 1, "!#F97316"); vb.put(5, 14, 1, "!#F97316");
+    },
+    coil_pack(vb) {
+      vb.fillBox(-5, 4, 4, 5, 10, 6, 0x1E293B);
+      vb.fillCyl(-5, 8, 17, 6, 1.2, 0x94A3B8);
+      vb.fillCyl(5, 8, 17, 6, 1.2, 0x94A3B8);
+      vb.fillSphere(-5, 18, 6, 2.0, "!#FACC15");
+      vb.fillSphere(5, 18, 6, 2.0, "!#FACC15");
+    },
+    psy_ring(vb) {
+      for (let a = 0; a < 12; a++) {
+        const th = (a / 12) * Math.PI * 2;
+        vb.put(Math.round(Math.cos(th) * 8), 8 + Math.round(Math.sin(th) * 8), 6, "!#E879F9");
+      }
+    },
+    royal_cape(vb, { armors, isSpecial, suitSub, accent }) {
+      const cCol = armors.includes("reflect_cloak") ? 0x38BDF8 : (isSpecial ? 0xDC2626 : suitSub);
+      vb.fillBox(-6, -3, 5, 6, 10, 5, cCol);
+      vb.fillBox(-7, -5, 6, 7, 4, 6, cCol);
+      vb.fillBox(-6, -5, 6, 6, -4, 6, accent);
+    },
+    tail(vb, { suitSub }) {
+      for (let i = 0; i < 9; i++) {
+        vb.fillBox(-1, 1 + Math.floor(i / 2), 4 + i, 1, 2 + Math.floor(i / 2), 5 + i, suitSub);
+      }
+    },
+    rabbit_tail(vb) { vb.fillSphere(0, 2, 6, 2.8, 0xF8FAFC); },
+    fin_pack(vb, { accent, visor }) {
+      vb.fillBox(-1, 3, 5, 1, 12, 9, accent);
+      vb.fillBox(-1, 5, 9, 1, 10, 11, visor);
+    },
+  });
+  BACK_BUILDERS.thruster = BACK_BUILDERS.exhaust;
+  BACK_BUILDERS.cape = BACK_BUILDERS.royal_cape;
+  BACK_BUILDERS.tail_spikes = BACK_BUILDERS.tail;
+
+  const CREST_BUILDERS = Object.assign(Object.create(null), {
+    rabbit_ears(vb) {
+      vb.fillBox(-4, 13, -1, -2, 23, 1, 0xF8FAFC);
+      vb.fillBox(2, 13, -1, 4, 23, 1, 0xF8FAFC);
+      vb.fillBox(-3, 14, -2, -3, 21, -1, 0xFDA4AF);
+      vb.fillBox(3, 14, -2, 3, 21, -1, 0xFDA4AF);
+      vb.fillBox(-4, 23, -2, -2, 25, 0, 0xF8FAFC);
+    },
+    wolf_ears(vb, { suitSub, accent }) {
+      vb.fillBox(-6, 12, -2, -3, 17, 2, suitSub);
+      vb.fillBox(-5, 17, -1, -4, 19, 1, suitSub);
+      vb.fillBox(3, 12, -2, 6, 17, 2, suitSub);
+      vb.fillBox(4, 17, -1, 5, 19, 1, suitSub);
+      vb.fillBox(-5, 13, -2, -4, 16, -2, accent);
+      vb.fillBox(4, 13, -2, 5, 16, -2, accent);
+    },
+    lion_mane(vb, { accent }) {
+      for (let a = 0; a < 12; a++) {
+        const th = (a / 12) * Math.PI * 2;
+        const mx = Math.round(Math.cos(th) * 8);
+        const my = 6 + Math.round(Math.sin(th) * 8);
+        vb.fillBox(mx - 1, my - 1, -2, mx + 1, my + 1, 3, accent);
+      }
+    },
+    fire_bird(vb, { accent, cr }) {
+      vb.fillBox(-2, 2, -8, 2, 4, -7, 0xFACC15);
+      vb.put(0, 1, -9, 0xF59E0B);
+      vb.fillBox(-1, 13, -4, 1, 18, 4, cr === "fire_bird" ? "!#F97316" : accent);
+      vb.fillBox(-1, 15, 4, 1, 19, 7, cr === "fire_bird" ? "!#FEF08A" : 0xF8FAFC);
+    },
+    dragon_horns(vb, { accent, cr }) {
+      const hCol = cr === "qilin_horns" ? "!#FACC15" : accent;
+      for (let i = 0; i < 8; i++) {
+        vb.fillBox(-4 - Math.floor(i / 2), 12 + i, -2 + Math.floor(i / 2), -3 - Math.floor(i / 2), 13 + i, -1 + Math.floor(i / 2), hCol);
+        vb.fillBox(3 + Math.floor(i / 2), 12 + i, -2 + Math.floor(i / 2), 4 + Math.floor(i / 2), 13 + i, -1 + Math.floor(i / 2), hCol);
+      }
+    },
+    cobra_hood(vb, { suitSub, accent }) {
+      vb.fillBox(-9, 3, 1, 9, 13, 3, suitSub);
+      vb.fillBox(-8, 5, 0, -6, 11, 1, accent);
+      vb.fillBox(6, 5, 0, 8, 11, 1, accent);
+    },
+    third_eye(vb, { visor }) {
+      vb.fillBox(-1, 9, -7, 1, 11, -7, "!#E879F9");
+      for (let a = 0; a < 12; a++) {
+        const th = (a / 12) * Math.PI * 2;
+        vb.put(Math.round(Math.cos(th) * 6), 16, Math.round(Math.sin(th) * 6), visor);
+      }
+    },
+    mech_antenna(vb, { accent }) {
+      vb.fillBox(-1, 13, -3, 1, 16, 4, accent);
+      vb.fillBox(-7, 8, 0, -7, 18, 0, 0xCBD5E1);
+      vb.put(-7, 19, 0, "!#FACC15");
+    },
+    tank_turret(vb, { suitSub }) {
+      vb.fillBox(-7, 9, -6, 7, 14, 6, suitSub);
+      vb.fillBox(-4, 14, -4, 4, 16, 4, 0x334155);
+      vb.fillBox(-1, 14, -10, 1, 15, -4, 0x94A3B8);
+      vb.put(0, 15, -10, "!#F97316");
+    },
+    crown(vb) {
+      vb.fillBox(-5, 13, -5, 5, 15, 5, "!#FACC15");
+      for (let a = 0; a < 14; a++) {
+        const th = (a / 14) * Math.PI * 2;
+        vb.put(Math.round(Math.cos(th) * 7), 18, Math.round(Math.sin(th) * 7), "!#FEF08A");
+      }
+    },
+    _default(vb) {
+      vb.fillBox(-1, 10, -7, 1, 12, -7, "!#FACC15");
+      vb.fillBox(-5, 12, -7, -2, 14, -7, "!#FACC15");
+      vb.fillBox(2, 12, -7, 5, 14, -7, "!#FACC15");
+      vb.fillBox(-7, 14, -7, -5, 16, -7, "!#FACC15");
+      vb.fillBox(5, 14, -7, 7, 16, -7, "!#FACC15");
+    },
+  });
+  CREST_BUILDERS.cat_ears = CREST_BUILDERS.wolf_ears;
+  CREST_BUILDERS.eagle_beak = CREST_BUILDERS.fire_bird;
+  CREST_BUILDERS.water_horns = CREST_BUILDERS.dragon_horns;
+  CREST_BUILDERS.qilin_horns = CREST_BUILDERS.dragon_horns;
+  CREST_BUILDERS.psy_halo = CREST_BUILDERS.third_eye;
+  CREST_BUILDERS.lightning_fin = CREST_BUILDERS.mech_antenna;
+  CREST_BUILDERS.heavy_helm = CREST_BUILDERS.tank_turret;
 
   function buildFighterRig(fighter, idx) {
     const pal = FIGHTER_PALETTES[idx % FIGHTER_PALETTES.length];
@@ -429,61 +580,10 @@
       // 腹甲橫條細節
       torsoVb.fillBox(-3, 4, -5, 3, 4, -4, accent);
 
-      // 依 Power 打造專屬背部結構（龜殼 / 時鐘輪 / 排氣管 / 反應爐 / 獸尾 / 披風）
+      // 依 Power 查表打造專屬背部結構（零 if/else 鏈）
       const back = armors.includes("reflect_cloak") ? "royal_cape" : pSpec.back;
-      if (back === "turtle_shell") {
-        torsoVb.fillSphere(0, 6, 6, 6.2, (x, y, z) => (Math.abs(x) % 3 === 0 ? 0x14532D : 0x16A34A), false, 1.15);
-        torsoVb.fillBox(-6, 1, 4, 6, 2, 7, 0xD4AE78);
-      } else if (back === "clock_wheel") {
-        // 時間之力：背後金色齒輪時鐘環 + 指針！
-        for (let a = 0; a < 16; a++) {
-          const th = (a / 16) * Math.PI * 2;
-          torsoVb.put(Math.round(Math.cos(th) * 9), 9 + Math.round(Math.sin(th) * 9), 6, "!#FACC15");
-        }
-        torsoVb.fillBox(0, 9, 6, 0, 16, 6, "!#FFFFFF");
-        torsoVb.fillBox(0, 9, 6, 5, 9, 6, "!#FEF08A");
-      } else if (back === "exhaust" || back === "thruster") {
-        // 馬達/引擎：雙銀色排氣煙囪 + 噴口火光
-        torsoVb.fillBox(-5, 3, 4, 5, 10, 7, 0x334155);
-        torsoVb.fillCyl(-4, 8, 16, 6, 1.4, 0xCBD5E1);
-        torsoVb.fillCyl(4, 8, 16, 6, 1.4, 0xCBD5E1);
-        torsoVb.put(-4, 17, 6, "!#F97316"); torsoVb.put(4, 17, 6, "!#F97316");
-      } else if (back === "armor_pack") {
-        // 鐵甲/絕對鐵御：超厚重裝砲塔背包 + 雙肩砲管！
-        torsoVb.fillBox(-6, 2, 4, 6, 12, 8, 0x334155);
-        torsoVb.fillBox(-6, 12, 2, -4, 16, 8, 0x64748B);
-        torsoVb.fillBox(4, 12, 2, 6, 16, 8, 0x64748B);
-        torsoVb.put(-5, 14, 1, "!#F97316"); torsoVb.put(5, 14, 1, "!#F97316");
-      } else if (back === "coil_pack") {
-        // 電路/混沌麒麟：雙特斯拉線圈電弧背包
-        torsoVb.fillBox(-5, 4, 4, 5, 10, 6, 0x1E293B);
-        torsoVb.fillCyl(-5, 8, 17, 6, 1.2, 0x94A3B8);
-        torsoVb.fillCyl(5, 8, 17, 6, 1.2, 0x94A3B8);
-        torsoVb.fillSphere(-5, 18, 6, 2.0, "!#FACC15");
-        torsoVb.fillSphere(5, 18, 6, 2.0, "!#FACC15");
-      } else if (back === "psy_ring") {
-        // 讀心/念力：懸浮紫青念力光輪
-        for (let a = 0; a < 12; a++) {
-          const th = (a / 12) * Math.PI * 2;
-          torsoVb.put(Math.round(Math.cos(th) * 8), 8 + Math.round(Math.sin(th) * 8), 6, "!#E879F9");
-        }
-      } else if (back === "royal_cape" || back === "cape") {
-        // 披風（帶飄逸褶皺階梯）
-        const cCol = armors.includes("reflect_cloak") ? 0x38BDF8 : (isSpecial ? 0xDC2626 : suitSub);
-        torsoVb.fillBox(-6, -3, 5, 6, 10, 5, cCol);
-        torsoVb.fillBox(-7, -5, 6, 7, 4, 6, cCol);
-        torsoVb.fillBox(-6, -5, 6, 6, -4, 6, accent);
-      } else if (back === "tail" || back === "tail_spikes") {
-        // 獸尾 / 龍尾
-        for (let i = 0; i < 9; i++) {
-          torsoVb.fillBox(-1, 1 + Math.floor(i / 2), 4 + i, 1, 2 + Math.floor(i / 2), 5 + i, suitSub);
-        }
-      } else if (back === "rabbit_tail") {
-        torsoVb.fillSphere(0, 2, 6, 2.8, 0xF8FAFC);
-      } else if (back === "fin_pack") {
-        torsoVb.fillBox(-1, 3, 5, 1, 12, 9, accent);
-        torsoVb.fillBox(-1, 5, 9, 1, 10, 11, visor);
-      }
+      const backFn = BACK_BUILDERS[back];
+      if (backFn) backFn(torsoVb, { armors, isSpecial, suitSub, accent, visor });
     }
     const torsoMesh = torsoVb.buildMesh({ castShadow: true, receiveShadow: true, outline: true, matteMat });
     torsoMesh.position.y = 0.45;
@@ -527,82 +627,10 @@
       headVb.fillBox(-3, 1, -7, 3, 3, -6, 0xE2E8F0); // 面罩下顎
       headVb.put(-1, 2, -7, 0x475569); headVb.put(1, 2, -7, 0x475569);
 
-      // 24 種真實 Power 專屬頭飾精雕
+      // 24 種真實 Power 專屬頭飾查表精雕（零 if/else 鏈）
       const cr = isSpecial ? "crown" : pSpec.crest;
-      if (cr === "rabbit_ears") {
-        // 殺人兔：修長微彎紅白長兔耳
-        headVb.fillBox(-4, 13, -1, -2, 23, 1, 0xF8FAFC);
-        headVb.fillBox(2, 13, -1, 4, 23, 1, 0xF8FAFC);
-        headVb.fillBox(-3, 14, -2, -3, 21, -1, 0xFDA4AF);
-        headVb.fillBox(3, 14, -2, 3, 21, -1, 0xFDA4AF);
-        headVb.fillBox(-4, 23, -2, -2, 25, 0, 0xF8FAFC); // 折耳尖
-      } else if (cr === "wolf_ears" || cr === "cat_ears") {
-        // 血腥狼 / 森林貓：尖銳立體獸耳 + 頰毛
-        headVb.fillBox(-6, 12, -2, -3, 17, 2, suitSub);
-        headVb.fillBox(-5, 17, -1, -4, 19, 1, suitSub);
-        headVb.fillBox(3, 12, -2, 6, 17, 2, suitSub);
-        headVb.fillBox(4, 17, -1, 5, 19, 1, suitSub);
-        headVb.fillBox(-5, 13, -2, -4, 16, -2, accent);
-        headVb.fillBox(4, 13, -2, 5, 16, -2, accent);
-      } else if (cr === "lion_mane") {
-        // 金獅 / 完美獅子：整圈放射狀立體金色獅鬃！
-        for (let a = 0; a < 12; a++) {
-          const th = (a / 12) * Math.PI * 2;
-          const mx = Math.round(Math.cos(th) * 8);
-          const my = 6 + Math.round(Math.sin(th) * 8);
-          headVb.fillBox(mx - 1, my - 1, -2, mx + 1, my + 1, 3, accent);
-        }
-      } else if (cr === "fire_bird" || cr === "eagle_beak") {
-        // 火鳥 / 無聲鷹：銳利鳥喙面罩 + 後掠羽冠
-        headVb.fillBox(-2, 2, -8, 2, 4, -7, 0xFACC15);
-        headVb.put(0, 1, -9, 0xF59E0B);
-        headVb.fillBox(-1, 13, -4, 1, 18, 4, cr === "fire_bird" ? "!#F97316" : accent);
-        headVb.fillBox(-1, 15, 4, 1, 19, 7, cr === "fire_bird" ? "!#FEF08A" : 0xF8FAFC);
-      } else if (cr === "dragon_horns" || cr === "water_horns" || cr === "qilin_horns") {
-        // 土龍 / 水蛟 / 混沌麒麟：雙分岔彎曲龍角/雷角！
-        const hCol = cr === "qilin_horns" ? "!#FACC15" : accent;
-        for (let i = 0; i < 8; i++) {
-          headVb.fillBox(-4 - Math.floor(i / 2), 12 + i, -2 + Math.floor(i / 2), -3 - Math.floor(i / 2), 13 + i, -1 + Math.floor(i / 2), hCol);
-          headVb.fillBox(3 + Math.floor(i / 2), 12 + i, -2 + Math.floor(i / 2), 4 + Math.floor(i / 2), 13 + i, -1 + Math.floor(i / 2), hCol);
-        }
-      } else if (cr === "cobra_hood") {
-        // 致命蛇：眼鏡蛇寬大展開兜帽！
-        headVb.fillBox(-9, 3, 1, 9, 13, 3, suitSub);
-        headVb.fillBox(-8, 5, 0, -6, 11, 1, accent);
-        headVb.fillBox(6, 5, 0, 8, 11, 1, accent);
-      } else if (cr === "third_eye" || cr === "psy_halo") {
-        // 讀心 / 念力 / 閃現 / 隱形：額頭發光第三眼 + 頭頂光環
-        headVb.fillBox(-1, 9, -7, 1, 11, -7, "!#E879F9");
-        for (let a = 0; a < 12; a++) {
-          const th = (a / 12) * Math.PI * 2;
-          headVb.put(Math.round(Math.cos(th) * 6), 16, Math.round(Math.sin(th) * 6), visor);
-        }
-      } else if (cr === "mech_antenna" || cr === "lightning_fin") {
-        // 馬達 / 引擎 / 電路：雙通訊天線 + 中央散熱鰭
-        headVb.fillBox(-1, 13, -3, 1, 16, 4, accent);
-        headVb.fillBox(-7, 8, 0, -7, 18, 0, 0xCBD5E1);
-        headVb.put(-7, 19, 0, "!#FACC15");
-      } else if (cr === "tank_turret" || cr === "heavy_helm") {
-        // 絕對鐵御 / 鐵甲 / 巨力：裝甲車砲塔重盔 + 測距雷達
-        headVb.fillBox(-7, 9, -6, 7, 14, 6, suitSub);
-        headVb.fillBox(-4, 14, -4, 4, 16, 4, 0x334155);
-        headVb.fillBox(-1, 14, -10, 1, 15, -4, 0x94A3B8); // 額頭微型砲管！
-        headVb.put(0, 15, -10, "!#F97316");
-      } else if (cr === "crown") {
-        // 時間之力 / 特殊形態：皇冠 + 懸浮黃金光環
-        headVb.fillBox(-5, 13, -5, 5, 15, 5, "!#FACC15");
-        for (let a = 0; a < 14; a++) {
-          const th = (a / 14) * Math.PI * 2;
-          headVb.put(Math.round(Math.cos(th) * 7), 18, Math.round(Math.sin(th) * 7), "!#FEF08A");
-        }
-      } else {
-        // 經典英雄 V 字天線
-        headVb.fillBox(-1, 10, -7, 1, 12, -7, "!#FACC15");
-        headVb.fillBox(-5, 12, -7, -2, 14, -7, "!#FACC15");
-        headVb.fillBox(2, 12, -7, 5, 14, -7, "!#FACC15");
-        headVb.fillBox(-7, 14, -7, -5, 16, -7, "!#FACC15");
-        headVb.fillBox(5, 14, -7, 7, 16, -7, "!#FACC15");
-      }
+      const crestFn = CREST_BUILDERS[cr] || CREST_BUILDERS._default;
+      crestFn(headVb, { suitSub, accent, visor, cr });
     }
     headPivot.add(headVb.buildMesh({ castShadow: true, receiveShadow: true, outline: true, matteMat }));
     bodyTilt.add(headPivot);
@@ -848,44 +876,56 @@
   // 6. 0.05m 精細體素投射物工廠（箭矢、火球團、重砲彈、月牙劍氣、梭形光彈）
   // ============================================================================
   const projTemplateCache = new Map();
-  function getProjectileMesh(style, elem) {
-    const key = `proj_${style}_${elem}`;
-    if (projTemplateCache.has(key)) return projTemplateCache.get(key).clone();
-    const pal = elementColors(elem);
-    const vb = new VoxelMeshBuilder(0.05, 0.02);
-
-    if (style === "ARROW") {
-      // 對齊 battle_fx.py m_arrow：箭桿 + 銳利箭頭 + 十字箭羽 + 發亮拖尾條！
+  const PROJECTILE_BUILDERS = Object.assign(Object.create(null), {
+    ARROW(vb, pal) {
       vb.fillBox(0, 0, -10, 0, 0, 8, 0xC8965A);
       vb.fillBox(-1, 0, 6, 1, 0, 10, "!#FFFFFF");
       vb.put(0, 0, 11, pal.core, true);
       vb.fillBox(0, -1, -9, 0, 1, -6, 0xF8FAFC);
       vb.fillBox(-1, 0, -9, 1, 0, -6, 0xF8FAFC);
       vb.fillBox(0, 0, -24, 0, 0, -10, pal.core, true);
-    } else if (style === "WAVE") {
-      // 橫向立體實心體素月牙劍氣刃
-      for (let i = -10; i <= 10; i++) {
-        const curve = Math.round(5 - (i * i) / 22);
-        vb.fillBox(i, -1, curve - 1, i, 1, curve + 1, pal.main, true);
-        vb.put(i, 0, curve + 2, pal.core, true);
+    },
+    WAVE(vb, pal, elem) {
+      const waveMain = elem === "NONE" ? 0xC084FC : pal.main;
+      const waveCore = elem === "NONE" ? "!#E9D5FF" : pal.core;
+      for (let i = -8; i <= 8; i++) {
+        const arc1 = Math.round(5 - (i * i) / 16);
+        vb.fillBox(i, -1, arc1, i, 1, arc1 + 1, waveMain, true);
+        if (Math.abs(i) <= 5) {
+          const arc2 = Math.round(1 - (i * i) / 12);
+          vb.put(i, 0, arc2, waveCore, true);
+        }
       }
-    } else if (style === "KI_BLAST") {
-      // 氣功拳：超大體積發光氣功彈（直徑 ~1.2m）
-      vb.fillSphere(0, 0, 0, 11.5, (x, y, z, frac) => (frac < 0.45 ? "!#FFFFFF" : (frac < 0.78 ? 0x38BDF8 : 0x0284C7)), true, 1.0, 1.4, 3);
+    },
+    KI_BLAST(vb, pal, elem) {
+      const mainC = elem === "NONE" ? 0x38BDF8 : pal.main;
+      const darkC = elem === "NONE" ? 0x0284C7 : pal.dark;
+      vb.fillSphere(0, 0, 0, 11.5, (x, y, z, frac) => (frac < 0.45 ? "!#FFFFFF" : (frac < 0.78 ? mainC : darkC)), true, 1.0, 1.4, 3);
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        vb.put(Math.round(Math.cos(a) * 13), Math.round(Math.sin(a) * 4), Math.round(Math.sin(a) * 13), "!#BAE6FD", true);
+        vb.put(Math.round(Math.cos(a) * 13), Math.round(Math.sin(a) * 4), Math.round(Math.sin(a) * 13), pal.core, true);
       }
-    } else if (style === "FLAME" || style === "CANNON") {
-      // 多色實心體素火球/電漿砲彈（中心最亮）
-      const r = style === "CANNON" ? 7.5 : 6.0;
-      vb.fillSphere(0, 0, 0, r, (x, y, z, frac) => (frac < 0.45 ? pal.core : (frac < 0.78 ? pal.main : pal.dark)), true, 1.0, 1.4, 3);
-    } else {
-      // SHOOT / SPREAD：流線發光體素梭彈
+    },
+    FLAME(vb, pal) {
+      vb.fillSphere(0, 0, 0, 6.0, (x, y, z, frac) => (frac < 0.45 ? pal.core : (frac < 0.78 ? pal.main : pal.dark)), true, 1.0, 1.4, 3);
+    },
+    CANNON(vb, pal) {
+      vb.fillSphere(0, 0, 0, 7.5, (x, y, z, frac) => (frac < 0.45 ? pal.core : (frac < 0.78 ? pal.main : pal.dark)), true, 1.0, 1.4, 3);
+    },
+    _default(vb, pal) {
       vb.fillBox(-2, -2, -5, 2, 2, 5, pal.main, true);
       vb.fillBox(-1, -1, -7, 1, 1, 7, pal.core, true);
       vb.fillBox(0, 0, -13, 0, 0, -6, pal.main, true);
-    }
+    },
+  });
+
+  function getProjectileMesh(style, elem) {
+    const key = `proj_${style}_${elem}`;
+    if (projTemplateCache.has(key)) return projTemplateCache.get(key).clone();
+    const pal = elementColors(elem);
+    const vb = new VoxelMeshBuilder(0.05, 0.02);
+    const builder = PROJECTILE_BUILDERS[style] || PROJECTILE_BUILDERS._default;
+    builder(vb, pal, elem);
     const mesh = vb.buildMesh({ castShadow: false, receiveShadow: false, outline: false });
     projTemplateCache.set(key, mesh);
     return mesh.clone();
@@ -898,7 +938,7 @@
   }
   function registerWeaponModel(id, builderFn, opts = {}) {
     if (!id || typeof builderFn !== "function") return;
-    CUSTOM_WEAPONS[id] = builderFn;
+    WEAPON_BUILDERS[id] = builderFn;
     if (opts.isWeapon !== false) WEAPON_ID_SET.add(id);
   }
   function registerMonsterModel(id, builderFn) {
@@ -906,6 +946,12 @@
   }
   function registerFighterPalette(palette) {
     if (palette && palette.main !== undefined) FIGHTER_PALETTES.push(palette);
+  }
+  function registerBackModel(id, builderFn) {
+    if (id && typeof builderFn === "function") BACK_BUILDERS[id] = builderFn;
+  }
+  function registerCrestModel(id, builderFn) {
+    if (id && typeof builderFn === "function") CREST_BUILDERS[id] = builderFn;
   }
 
   Object.assign(Art, {
@@ -924,5 +970,7 @@
     registerWeaponModel,
     registerMonsterModel,
     registerFighterPalette,
+    registerBackModel,
+    registerCrestModel,
   });
 })(window);

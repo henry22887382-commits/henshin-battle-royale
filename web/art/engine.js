@@ -17,8 +17,8 @@
     spawnSlashArc3D, spawnThrustCone3D, spawnLightning3D, spawn3DBeam, spawnWarningRune3D,
     spawnElemReaction, resetVfxCursor, processNewVfx, updateVfx,
     VfxRegistry, registerSkillVfx, registerReactionVfx, registerElementVfx, registerTransformVfx,
-    registerPowerStyle, registerWeaponModel, registerMonsterModel, registerFighterPalette,
-    updateAnimations,
+    registerPowerStyle, registerWeaponModel, registerMonsterModel, registerFighterPalette, registerBackModel, registerCrestModel,
+    updateAnimations, registerAnimStyle, registerPendingPose,
   } = Art;
 
   class ArtEngine {
@@ -715,6 +715,10 @@
   ArtEngine.registerWeaponModel = registerWeaponModel;
   ArtEngine.registerMonsterModel = registerMonsterModel;
   ArtEngine.registerFighterPalette = registerFighterPalette;
+  ArtEngine.registerBackModel = registerBackModel;
+  ArtEngine.registerCrestModel = registerCrestModel;
+  ArtEngine.registerAnimStyle = registerAnimStyle;
+  ArtEngine.registerPendingPose = registerPendingPose;
 
   global.ArtEngine = ArtEngine;
   global.elementCssV2 = (e) => elementColors(e).css;

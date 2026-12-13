@@ -5,6 +5,167 @@
   "use strict";
   const Art = global.__Art;
 
+  function _animSlam(ud, anim, p) {
+    if (p < 0.34) {
+      const w = p / 0.34;
+      ud.bodyTilt.rotation.x = -0.28 * w + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-2.9 * w, 0, -0.2);
+      ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.2);
+    } else if (p < 0.62) {
+      const a = (p - 0.34) / 0.28;
+      ud.bodyTilt.rotation.x = -0.28 + 0.68 * a + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-2.9 + 3.25 * a, 0, -0.15);
+      ud.leftArmPivot.rotation.set(-2.7 + 3.0 * a, 0, 0.15);
+    } else {
+      const r = (p - 0.62) / 0.38;
+      ud.bodyTilt.rotation.x = 0.40 * (1 - r) + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(0.35 * (1 - r), 0, -0.1 * (1 - r));
+      ud.leftArmPivot.rotation.set(0.30 * (1 - r), 0, 0.1 * (1 - r));
+    }
+  }
+
+  function _animPunch(ud, anim, p, comboFlip) {
+    const punchArm = comboFlip > 0 ? ud.rightArmPivot : ud.leftArmPivot;
+    const offArm = comboFlip > 0 ? ud.leftArmPivot : ud.rightArmPivot;
+    if (p < 0.28) {
+      const w = p / 0.28;
+      ud.bodyTilt.rotation.y = 0.42 * w * comboFlip;
+      punchArm.rotation.set(-0.4 * w, 0, -0.3 * comboFlip * w);
+      offArm.rotation.set(-0.9, 0, 0.2 * comboFlip);
+    } else if (p < 0.56) {
+      const a = (p - 0.28) / 0.28;
+      ud.bodyTilt.rotation.y = (0.42 - 0.95 * a) * comboFlip;
+      ud.bodyTilt.rotation.x = 0.25 * a + anim.knockTiltX;
+      punchArm.rotation.set(-1.65, 0, 0);
+      offArm.rotation.set(0.35 * a, 0, 0.2 * comboFlip);
+    } else {
+      const r = (p - 0.56) / 0.44;
+      ud.bodyTilt.rotation.y = -0.53 * (1 - r) * comboFlip;
+      punchArm.rotation.set(-1.65 * (1 - r), 0, 0);
+      offArm.rotation.set(0.35 * (1 - r), 0, 0);
+    }
+  }
+
+  function _animBash(ud, anim, p) {
+    const bash = Math.sin(p * Math.PI);
+    ud.bodyTilt.rotation.x = 0.28 * bash + anim.knockTiltX;
+    ud.leftArmPivot.rotation.set(-1.35 * bash, 0, -0.45);
+    ud.rightArmPivot.rotation.set(-0.4, 0, 0.2);
+  }
+
+  function _animThrust(ud, anim, p) {
+    if (p < 0.30) {
+      const w = p / 0.30;
+      ud.bodyTilt.rotation.y = 0.48 * w;
+      ud.bodyTilt.rotation.x = -0.12 * w + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-0.35 - 0.5 * w, 0, -0.35 * w);
+      ud.leftArmPivot.rotation.set(-0.8 * w, 0, 0.2);
+    } else if (p < 0.58) {
+      const a = (p - 0.30) / 0.28;
+      ud.bodyTilt.rotation.y = 0.48 - 0.98 * a;
+      ud.bodyTilt.rotation.x = -0.12 + 0.40 * a + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-1.65, 0, 0);
+      ud.leftArmPivot.rotation.set(0.55 * a, 0, 0.25);
+    } else {
+      const r = (p - 0.58) / 0.42;
+      ud.bodyTilt.rotation.y = -0.50 * (1 - r);
+      ud.bodyTilt.rotation.x = 0.28 * (1 - r) + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-1.65 * (1 - r), 0, 0);
+      ud.leftArmPivot.rotation.set(0.55 * (1 - r), 0, 0.25 * (1 - r));
+    }
+  }
+
+  function _animSlash(ud, anim, p, comboFlip, style) {
+    const wide = style === "HEAVY_SLASH" ? 1.35 : 1.0;
+    const offWindup = style === "HEAVY_SLASH" ? -1.4 : -0.6;
+    if (p < 0.30) {
+      const w = p / 0.30;
+      ud.bodyTilt.rotation.y = 0.55 * w * comboFlip * wide;
+      ud.bodyTilt.rotation.x = -0.15 * w + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-1.7 * w, 0, -1.25 * w * comboFlip);
+      ud.leftArmPivot.rotation.set(offWindup * w, 0, 0.3);
+    } else if (p < 0.58) {
+      const a = (p - 0.30) / 0.28;
+      ud.bodyTilt.rotation.y = (0.55 - 1.25 * a) * comboFlip * wide;
+      ud.bodyTilt.rotation.x = -0.15 + 0.42 * a + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-1.25, 0, (-1.25 + 2.65 * a) * comboFlip);
+      ud.leftArmPivot.rotation.set(0.45 * a, 0, 0.25);
+    } else {
+      const r = (p - 0.58) / 0.42;
+      ud.bodyTilt.rotation.y = -0.70 * (1 - r) * comboFlip * wide;
+      ud.bodyTilt.rotation.x = 0.27 * (1 - r) + anim.knockTiltX;
+      ud.rightArmPivot.rotation.set(-1.25 * (1 - r), 0, 1.40 * (1 - r) * comboFlip);
+      ud.leftArmPivot.rotation.set(0.45 * (1 - r), 0, 0.2 * (1 - r));
+    }
+  }
+
+  function _animCastRoar(ud, anim, p) {
+    const roar = Math.sin(p * Math.PI);
+    ud.bodyTilt.rotation.x = -0.34 * roar + anim.knockTiltX;
+    ud.headPivot.rotation.x = -0.35 * roar;
+    ud.leftArmPivot.rotation.set(-2.1 * roar, 0, 0.65 * roar);
+    ud.rightArmPivot.rotation.set(-2.1 * roar, 0, -0.65 * roar);
+  }
+
+  function _animCastChannel(ud, _anim, p) {
+    const ch = Math.sin(p * Math.PI);
+    ud.leftArmPivot.rotation.set(-1.35 * ch, 0, -0.45 * ch);
+    ud.rightArmPivot.rotation.set(-1.35 * ch, 0, 0.45 * ch);
+  }
+
+  function _animArrow(ud, _anim, p) {
+    ud.bodyTilt.rotation.y = 0.45;
+    ud.leftArmPivot.rotation.set(-1.55, 0, 0.15);
+    ud.rightArmPivot.rotation.set(-1.55, 0, p < 0.45 ? -0.45 : 0.1);
+  }
+
+  function _animRangedRecoil(ud, anim, p, _comboFlip, style) {
+    const rec = p < 0.25 ? 0 : (p < 0.55 ? Math.sin(((p - 0.25) / 0.30) * Math.PI) : 0);
+    const kick = style === "CANNON" ? 0.52 : 0.32;
+    ud.bodyTilt.rotation.x = 0.10 - kick * rec + anim.knockTiltX;
+    ud.rightArmPivot.rotation.set(-1.55 - kick * 1.2 * rec, 0, 0);
+    ud.leftArmPivot.rotation.set(-1.35 - kick * 0.7 * rec, 0, -0.2);
+  }
+
+  const ANIM_STYLE_HANDLERS = {
+    SLAM: _animSlam,
+    PUNCH: _animPunch,
+    BASH: _animBash,
+    THRUST: _animThrust,
+    STAB: _animThrust,
+    WHIP: _animSlash,
+    SLASH: _animSlash,
+    HEAVY_SLASH: _animSlash,
+    CAST_ROAR: _animCastRoar,
+    CAST_CHANNEL: _animCastChannel,
+    ARROW: _animArrow,
+    CANNON: _animRangedRecoil,
+    SHOOT: _animRangedRecoil,
+    SPREAD: _animRangedRecoil,
+    FLAME: _animRangedRecoil,
+    WAVE: _animRangedRecoil,
+    KI_BLAST: _animRangedRecoil,
+  };
+
+  const PENDING_POSE_HANDLERS = {
+    RAISE_ONE(ud) {
+      ud.rightArmPivot.rotation.set(-2.65, 0, -0.2);
+      ud.leftArmPivot.rotation.set(-0.5, 0, 0.25);
+    },
+    DROP_JUMP(ud) {
+      ud.leftArmPivot.rotation.set(-2.4, 0, 0.4);
+      ud.rightArmPivot.rotation.set(-2.4, 0, -0.4);
+    },
+  };
+
+  function registerAnimStyle(style, handler) {
+    if (style && typeof handler === "function") ANIM_STYLE_HANDLERS[style] = handler;
+  }
+
+  function registerPendingPose(pose, handler) {
+    if (pose && typeof handler === "function") PENDING_POSE_HANDLERS[pose] = handler;
+  }
+
     function updateAnimations(engine, dt) {
       engine.animClock += dt;
       const dtScale = Math.min(3.0, dt * 20.0);
@@ -326,7 +487,7 @@
           const airMax = Math.max(1, f.z_air_max || 18);
           const subAir = Math.max(0, (f.z_air_timer || 0) - Math.min(1.0, ud.tickAge * 20.0));
           const jp = Math.min(1.0, Math.max(0.0, 1.0 - (subAir / airMax)));
-          const isDropPrep = f.pending_finisher_id === "fantasy_drop" || f.pending_finisher_id === "true_final_fantasy_drop";
+          const isDropPrep = f.pending_finisher_pose === "DROP_JUMP";
           ud.bodyTilt.rotation.x = (isDropPrep ? -0.15 : (jp < 0.5 ? 0.28 : 0.10)) + anim.knockTiltX;
           ud.leftLegPivot.rotation.x = isDropPrep ? 0.9 : (jp < 0.65 ? 0.78 : -0.32);
           ud.rightLegPivot.rotation.x = isDropPrep ? 0.9 : (jp < 0.65 ? -0.62 : 0.32);
@@ -344,125 +505,17 @@
           ud.rightLegPivot.rotation.x = -swing;
         }
 
-        // 武器分型 60fps 連擊 / 射擊 / 技能施法 / 二段必殺蓄力姿勢
+        // 武器分型 60fps 連擊 / 射擊 / 技能施法 / 二段必殺蓄力姿勢（表驅動）
         if (f.attack_anim_ticks > 0) {
           const aStyle = f.attack_anim_style || "SLASH";
-          const wid = f.weapon_id || "";
           const comboFlip = (f.attack_combo_step || 0) === 1 ? -1 : 1;
           const maxT = Math.max(8, f.attack_anim_max || 12);
           const subAtk = Math.max(0, f.attack_anim_ticks - Math.min(1.0, ud.tickAge * 20.0));
           const p = Math.min(1.0, Math.max(0.0, 1.0 - (subAtk / maxT)));
-
-          if (aStyle === "SLAM" || wid === "breaker_hammer") {
-            if (p < 0.34) {
-              const w = p / 0.34;
-              ud.bodyTilt.rotation.x = -0.28 * w + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-2.9 * w, 0, -0.2);
-              ud.leftArmPivot.rotation.set(-2.7 * w, 0, 0.2);
-            } else if (p < 0.62) {
-              const a = (p - 0.34) / 0.28;
-              ud.bodyTilt.rotation.x = -0.28 + 0.68 * a + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-2.9 + 3.25 * a, 0, -0.15);
-              ud.leftArmPivot.rotation.set(-2.7 + 3.0 * a, 0, 0.15);
-            } else {
-              const r = (p - 0.62) / 0.38;
-              ud.bodyTilt.rotation.x = 0.40 * (1 - r) + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(0.35 * (1 - r), 0, -0.1 * (1 - r));
-              ud.leftArmPivot.rotation.set(0.30 * (1 - r), 0, 0.1 * (1 - r));
-            }
-          } else if (aStyle === "PUNCH" || wid === "creation_gauntlet" || wid === "mole_claws") {
-            const punchArm = comboFlip > 0 ? ud.rightArmPivot : ud.leftArmPivot;
-            const offArm = comboFlip > 0 ? ud.leftArmPivot : ud.rightArmPivot;
-            if (p < 0.28) {
-              const w = p / 0.28;
-              ud.bodyTilt.rotation.y = 0.42 * w * comboFlip;
-              punchArm.rotation.set(-0.4 * w, 0, -0.3 * comboFlip * w);
-              offArm.rotation.set(-0.9, 0, 0.2 * comboFlip);
-            } else if (p < 0.56) {
-              const a = (p - 0.28) / 0.28;
-              ud.bodyTilt.rotation.y = (0.42 - 0.95 * a) * comboFlip;
-              ud.bodyTilt.rotation.x = 0.25 * a + anim.knockTiltX;
-              punchArm.rotation.set(-1.65, 0, 0);
-              offArm.rotation.set(0.35 * a, 0, 0.2 * comboFlip);
-            } else {
-              const r = (p - 0.56) / 0.44;
-              ud.bodyTilt.rotation.y = -0.53 * (1 - r) * comboFlip;
-              punchArm.rotation.set(-1.65 * (1 - r), 0, 0);
-              offArm.rotation.set(0.35 * (1 - r), 0, 0);
-            }
-          } else if (wid === "impact_shield" || wid === "immortal_rock_shield") {
-            const bash = Math.sin(p * Math.PI);
-            ud.bodyTilt.rotation.x = 0.28 * bash + anim.knockTiltX;
-            ud.leftArmPivot.rotation.set(-1.35 * bash, 0, -0.45);
-            ud.rightArmPivot.rotation.set(-0.4, 0, 0.2);
-          } else if (aStyle === "THRUST" || aStyle === "STAB") {
-            if (p < 0.30) {
-              const w = p / 0.30;
-              ud.bodyTilt.rotation.y = 0.48 * w;
-              ud.bodyTilt.rotation.x = -0.12 * w + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-0.35 - 0.5 * w, 0, -0.35 * w);
-              ud.leftArmPivot.rotation.set(-0.8 * w, 0, 0.2);
-            } else if (p < 0.58) {
-              const a = (p - 0.30) / 0.28;
-              ud.bodyTilt.rotation.y = 0.48 - 0.98 * a;
-              ud.bodyTilt.rotation.x = -0.12 + 0.40 * a + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-1.65, 0, 0);
-              ud.leftArmPivot.rotation.set(0.55 * a, 0, 0.25);
-            } else {
-              const r = (p - 0.58) / 0.42;
-              ud.bodyTilt.rotation.y = -0.50 * (1 - r);
-              ud.bodyTilt.rotation.x = 0.28 * (1 - r) + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-1.65 * (1 - r), 0, 0);
-              ud.leftArmPivot.rotation.set(0.55 * (1 - r), 0, 0.25 * (1 - r));
-            }
-          } else if (aStyle === "WHIP" || aStyle === "SLASH") {
-            const wide = wid === "reaper_scythe" ? 1.35 : 1.0;
-            if (p < 0.30) {
-              const w = p / 0.30;
-              ud.bodyTilt.rotation.y = 0.55 * w * comboFlip * wide;
-              ud.bodyTilt.rotation.x = -0.15 * w + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-1.7 * w, 0, -1.25 * w * comboFlip);
-              ud.leftArmPivot.rotation.set(wid === "reaper_scythe" ? -1.4 * w : -0.6 * w, 0, 0.3);
-            } else if (p < 0.58) {
-              const a = (p - 0.30) / 0.28;
-              ud.bodyTilt.rotation.y = (0.55 - 1.25 * a) * comboFlip * wide;
-              ud.bodyTilt.rotation.x = -0.15 + 0.42 * a + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-1.25, 0, (-1.25 + 2.65 * a) * comboFlip);
-              ud.leftArmPivot.rotation.set(0.45 * a, 0, 0.25);
-            } else {
-              const r = (p - 0.58) / 0.42;
-              ud.bodyTilt.rotation.y = -0.70 * (1 - r) * comboFlip * wide;
-              ud.bodyTilt.rotation.x = 0.27 * (1 - r) + anim.knockTiltX;
-              ud.rightArmPivot.rotation.set(-1.25 * (1 - r), 0, 1.40 * (1 - r) * comboFlip);
-              ud.leftArmPivot.rotation.set(0.45 * (1 - r), 0, 0.2 * (1 - r));
-            }
-          } else if (aStyle === "CAST_ROAR") {
-            const roar = Math.sin(p * Math.PI);
-            ud.bodyTilt.rotation.x = -0.34 * roar + anim.knockTiltX;
-            ud.headPivot.rotation.x = -0.35 * roar;
-            ud.leftArmPivot.rotation.set(-2.1 * roar, 0, 0.65 * roar);
-            ud.rightArmPivot.rotation.set(-2.1 * roar, 0, -0.65 * roar);
-          } else if (aStyle === "CAST_CHANNEL") {
-            const ch = Math.sin(p * Math.PI);
-            ud.leftArmPivot.rotation.set(-1.35 * ch, 0, -0.45 * ch);
-            ud.rightArmPivot.rotation.set(-1.35 * ch, 0, 0.45 * ch);
-          } else if (aStyle === "ARROW") {
-            ud.bodyTilt.rotation.y = 0.45;
-            ud.leftArmPivot.rotation.set(-1.55, 0, 0.15);
-            ud.rightArmPivot.rotation.set(-1.55, 0, p < 0.45 ? -0.45 : 0.1);
-          } else {
-            const rec = p < 0.25 ? 0 : (p < 0.55 ? Math.sin(((p - 0.25) / 0.30) * Math.PI) : 0);
-            const kick = aStyle === "CANNON" ? 0.52 : 0.32;
-            ud.bodyTilt.rotation.x = 0.10 - kick * rec + anim.knockTiltX;
-            ud.rightArmPivot.rotation.set(-1.55 - kick * 1.2 * rec, 0, 0);
-            ud.leftArmPivot.rotation.set(-1.35 - kick * 0.7 * rec, 0, -0.2);
-          }
-        } else if (f.pending_finisher_id === "divine_judgment") {
-          ud.rightArmPivot.rotation.set(-2.65, 0, -0.2);
-          ud.leftArmPivot.rotation.set(-0.5, 0, 0.25);
-        } else if (f.pending_finisher_id === "fantasy_drop" || f.pending_finisher_id === "true_final_fantasy_drop") {
-          ud.leftArmPivot.rotation.set(-2.4, 0, 0.4);
-          ud.rightArmPivot.rotation.set(-2.4, 0, -0.4);
+          const styleFn = ANIM_STYLE_HANDLERS[aStyle] || _animRangedRecoil;
+          styleFn(ud, anim, p, comboFlip, aStyle);
+        } else if (f.pending_finisher_pose && PENDING_POSE_HANDLERS[f.pending_finisher_pose]) {
+          PENDING_POSE_HANDLERS[f.pending_finisher_pose](ud, anim);
         } else if (f.defending) {
           ud.leftArmPivot.rotation.set(-1.15, 0, -0.65);
           ud.rightArmPivot.rotation.set(-0.65, 0, 0.35);
@@ -499,5 +552,5 @@
     }
 
 
-  Object.assign(Art, { updateAnimations });
+  Object.assign(Art, { updateAnimations, ANIM_STYLE_HANDLERS, PENDING_POSE_HANDLERS, registerAnimStyle, registerPendingPose });
 })(window);

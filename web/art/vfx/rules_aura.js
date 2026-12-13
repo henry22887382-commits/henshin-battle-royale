@@ -11,7 +11,7 @@
     emitVoxelRing, emitVoxelHelix, emitVoxelColumn,
     spawnLightning3D,
     burstFire, burstWater, burstElectric, burstIce, burstByElement,
-    VfxRegistry, runRegisteredVfx,
+    VfxRegistry, runRegisteredVfx, registerSkillVfx, registerTransformVfx,
   } = Art;
 
   // 神之御數專用：純體素方塊 12 刻度時鐘陣 + 逆轉驟停體素指針
@@ -143,69 +143,60 @@
     },
   };
 
-  // ---- 變身 / 特殊形態覺醒 / 魔物重生 / Boss 現身 ----
+  // 將內建必殺環全部寫入統一註冊表 VfxRegistry.skills
+  for (const [id, fn] of Object.entries(FINISHER_RING_FX)) {
+    registerSkillVfx(id, (engine, { wx, wy, wz, r }) => fn(engine, wx, wy, wz, r));
+  }
+
+  // ---- 變身 / 特殊形態覺醒 / 魔物重生 / Boss 現身統一註冊進 VfxRegistry.transforms ----
+  registerTransformVfx("awaken", (engine, { wx, wy, wz, r }) => {
+    emitVoxelColumn(engine, wx, wy + 0.1, wz, 1.7, 14, 0xFACC15, 0xFDE047, { count: 34, life: 0.64 });
+    emitVoxelHelix(engine, wx, wy + 0.1, wz, 2.5, 6.2, 0xFACC15, 0xF59E0B, { strands: 3, steps: 14, life: 0.72 });
+    emitVoxelRing(engine, wx, wy + 0.35, wz, r * 1.05, 0xFDE047, { altColor: 0xF59E0B, layer: "star", count: 16, rise: 2.6, life: 0.64 });
+    emitSparks(engine, wx, wy + 1.2, wz, 20, 0xFACC15, 14);
+    engine.onShake(0.50);
+  });
+  registerTransformVfx("boss_spawn", (engine, { wx, wy, wz, r }) => {
+    emitVoxelColumn(engine, wx, wy + 0.1, wz, 2.6, 20, 0x9333EA, 0xF43F5E, { count: 48, life: 0.78 });
+    emitVoxelRing(engine, wx, wy + 0.35, wz, r * 1.2, 0xA855F7, { altColor: 0xF43F5E, count: 28, rise: 2.2, life: 0.68 });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      spawnLightning3D(engine, wx, wy + 10, wz, wx + Math.cos(a) * r, wy + 0.2, wz + Math.sin(a) * r, 0xC084FC, 0.20, 7);
+    }
+    engine.onShake(0.70);
+  });
+  registerTransformVfx("monster_spawn", (engine, { wx, wy, wz, r }) => {
+    emitVoxelRing(engine, wx, wy + 0.25, wz, r * 0.95, 0x38BDF8, { altColor: 0xBAE6FD, implode: true, count: 16, rise: 1.6, size: 0.65, life: 0.50 });
+  });
+  registerSkillVfx("divine_judgment", (engine, { wx, wy, wz, r }) => {
+    emitVoxelColumn(engine, wx, wy + 0.2, wz, r * 0.42, 20, 0xFACC15, 0xF59E0B, { count: 42, downward: true, life: 0.60 });
+    emitVoxelRing(engine, wx, wy + 0.3, wz, r * 1.1, 0xFACC15, { altColor: 0xF59E0B, layer: "spark", count: 26, rise: 1.8, life: 0.52 });
+    emitVoxelRing(engine, wx, wy + 1.0, wz, r * 0.75, 0xFDE047, { layer: "star", count: 12, rise: 2.8, life: 0.54 });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      spawnLightning3D(engine, wx, 24, wz, wx + Math.cos(a) * r * 0.78, wy + 0.15, wz + Math.sin(a) * r * 0.78, 0xFDE047, 0.22, 8);
+    }
+    engine.onShake(0.70);
+  });
+
   function handleTransformBurst(engine, v, wx, wy, wz, colHex) {
     const r = v.r || 4.0;
-    const sub = v.subtype || "";
-    if (runRegisteredVfx(VfxRegistry.transforms, sub, engine, { v, wx, wy, wz, r, colHex })) return;
-
-    if (sub === "awaken") {
-      // 特殊形態覺醒：三股黃金升華螺旋顆粒流＋衝天金色顆粒柱＋星雨（低遮蔽無中心死白）
-      emitVoxelColumn(engine, wx, wy + 0.1, wz, 1.7, 14, 0xFACC15, 0xFDE047, { count: 34, life: 0.64 });
-      emitVoxelHelix(engine, wx, wy + 0.1, wz, 2.5, 6.2, 0xFACC15, 0xF59E0B, { strands: 3, steps: 14, life: 0.72 });
-      emitVoxelRing(engine, wx, wy + 0.35, wz, r * 1.05, 0xFDE047, { altColor: 0xF59E0B, layer: "star", count: 16, rise: 2.6, life: 0.64 });
-      emitSparks(engine, wx, wy + 1.2, wz, 20, 0xFACC15, 14);
-      engine.onShake(0.50);
-      return;
-    }
-
-    if (sub === "boss_spawn") {
-      // Boss 現身：暗紫體素深淵柱＋六道紫雷＋大範圍暗紫飄浮灰燼
-      emitVoxelColumn(engine, wx, wy + 0.1, wz, 2.6, 20, 0x9333EA, 0xF43F5E, { count: 48, life: 0.78 });
-      emitVoxelRing(engine, wx, wy + 0.35, wz, r * 1.2, 0xA855F7, { altColor: 0xF43F5E, count: 28, rise: 2.2, life: 0.68 });
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        spawnLightning3D(engine, wx, wy + 10, wz, wx + Math.cos(a) * r, wy + 0.2, wz + Math.sin(a) * r, 0xC084FC, 0.20, 7);
-      }
-      engine.onShake(0.70);
-      return;
-    }
-
-    if (sub === "monster_spawn") {
-      // 魔物重生：貼地向內收斂的青色體素微粒
-      emitVoxelRing(engine, wx, wy + 0.25, wz, r * 0.95, 0x38BDF8, { altColor: 0xBAE6FD, implode: true, count: 16, rise: 1.6, size: 0.65, life: 0.50 });
-      return;
-    }
-
-    // 一般變身：青藍雙股螺旋上衝體素顆粒＋爆散星火（低遮蔽）
+    if (runRegisteredVfx(VfxRegistry.transforms, v.subtype || "", engine, { v, wx, wy, wz, r, colHex })) return;
     emitVoxelHelix(engine, wx, wy + 0.1, wz, 1.8, 4.4, colHex, 0x7DD3FC, { strands: 2, steps: 12, life: 0.52 });
     emitVoxelRing(engine, wx, wy + 0.35, wz, r * 0.88, colHex, { altColor: 0x7DD3FC, layer: "spark", count: 16, rise: 1.4, life: 0.42 });
     engine.onShake(0.28);
   }
 
-  // ---- 天降光柱（聖裁 / Boss 天雷）----
   function handleBeamStrike(engine, v, wx, wy, wz) {
     const r = v.r || 6.0;
     if (runRegisteredVfx(VfxRegistry.skills, v.finisher_id || "", engine, { v, wx, wy, wz, r, kind: v.kind })) return;
-    if (v.finisher_id === "divine_judgment") {
-      // 聖裁：天際傾瀉金橙體素光柱顆粒＋四道落地聖雷＋低遮蔽星爆（無死白遮蔽）
-      emitVoxelColumn(engine, wx, wy + 0.2, wz, r * 0.42, 20, 0xFACC15, 0xF59E0B, { count: 42, downward: true, life: 0.60 });
-      emitVoxelRing(engine, wx, wy + 0.3, wz, r * 1.1, 0xFACC15, { altColor: 0xF59E0B, layer: "spark", count: 26, rise: 1.8, life: 0.52 });
-      emitVoxelRing(engine, wx, wy + 1.0, wz, r * 0.75, 0xFDE047, { layer: "star", count: 12, rise: 2.8, life: 0.54 });
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + 0.4;
-        spawnLightning3D(engine, wx, 24, wz, wx + Math.cos(a) * r * 0.78, wy + 0.15, wz + Math.sin(a) * r * 0.78, 0xFDE047, 0.22, 8);
-      }
-      engine.onShake(0.70);
-    } else {
-      emitVoxelColumn(engine, wx, wy + 0.2, wz, r * 0.42, 20, 0xA855F7, 0xFACC15, { count: 44, downward: true, life: 0.58 });
-      emitVoxelRing(engine, wx, wy + 0.28, wz, r * 1.0, 0xC084FC, { altColor: 0xFACC15, layer: "spark", count: 24, life: 0.48 });
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2;
-        spawnLightning3D(engine, wx, 20, wz, wx + Math.cos(a) * r * 0.65, wy + 0.15, wz + Math.sin(a) * r * 0.65, 0xFACC15, 0.22, 7);
-      }
-      engine.onShake(0.65);
+    emitVoxelColumn(engine, wx, wy + 0.2, wz, r * 0.42, 20, 0xA855F7, 0xFACC15, { count: 44, downward: true, life: 0.58 });
+    emitVoxelRing(engine, wx, wy + 0.28, wz, r * 1.0, 0xC084FC, { altColor: 0xFACC15, layer: "spark", count: 24, life: 0.48 });
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      spawnLightning3D(engine, wx, 20, wz, wx + Math.cos(a) * r * 0.65, wy + 0.15, wz + Math.sin(a) * r * 0.65, 0xFACC15, 0.22, 7);
     }
+    engine.onShake(0.65);
   }
 
   // ---- 神之御數（時間暫停）----
@@ -237,11 +228,8 @@
 
   function handleRing(engine, v, wx, wy, wz, colHex) {
     const r = v.r || 3.5;
-    const fid = v.finisher_id || "";
-    if (runRegisteredVfx(VfxRegistry.skills, fid, engine, { v, wx, wy, wz, r, colHex, kind: v.kind })) return;
-    if (fid && FINISHER_RING_FX[fid]) {
-      FINISHER_RING_FX[fid](engine, wx, wy, wz, r);
-    } else if (v.element && v.element !== "NONE") {
+    if (runRegisteredVfx(VfxRegistry.skills, v.finisher_id || "", engine, { v, wx, wy, wz, r, colHex, kind: v.kind })) return;
+    if (v.element && v.element !== "NONE") {
       burstByElement(engine, v.element, wx, wy, wz, r, 0.95);
     } else {
       emitVoxelRing(engine, wx, wy + 0.3, wz, r * 0.9, colHex, { layer: "spark", count: 16, life: 0.38 });
