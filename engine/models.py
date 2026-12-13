@@ -202,6 +202,9 @@ class Fighter:
     attack_mode: AttackMode = AttackMode.ARMOR
     enchant_charges: int = 0
     enchant_element: Element = Element.NONE
+    enchant_source_id: str = ""
+    enchant_status: StatusType | None = None
+    enchant_status_dur: int = 0
     invuln_ticks: int = 0
     defend_ticks: int = 0
     stealth_ticks: int = 0
@@ -382,6 +385,8 @@ class Projectile:
     style: str = "SHOOT"
     destruct_mult: float = 1.0
     elev: float = 0.0
+    status: StatusType | None = None
+    status_dur: int = 0
 
 
 @dataclass

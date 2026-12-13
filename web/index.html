@@ -494,7 +494,18 @@
 </div>
 
 <script src="/vendor/three.min.js"></script>
-<script src="/art_engine.js?v=8"></script>
+<script src="/art/voxel_core.js?v=2"></script>
+<script src="/art/props.js?v=2"></script>
+<script src="/art/models.js?v=8"></script>
+<script src="/art/map_builder.js?v=7"></script>
+<script src="/art/vfx/core.js?v=7"></script>
+<script src="/art/vfx/elements.js?v=7"></script>
+<script src="/art/vfx/melee.js?v=7"></script>
+<script src="/art/vfx/rules_aura.js?v=7"></script>
+<script src="/art/vfx/projectiles_env.js?v=4"></script>
+<script src="/art/vfx/dispatcher.js?v=4"></script>
+<script src="/art/animator.js?v=8"></script>
+<script src="/art/engine.js?v=4"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
 const container = document.getElementById("webgl-container");
@@ -2679,12 +2690,16 @@ async function pollState() {
       console.error("[pollState]", e);
     }
   }
-  setTimeout(pollState, 45);
+  setTimeout(pollState, document.hidden ? 600 : 45);
 }
 
 let lastAnimTime = performance.now();
 function animate(now = performance.now()) {
   requestAnimationFrame(animate);
+  if (document.hidden) {
+    lastAnimTime = now;
+    return;
+  }
   const dt = Math.min(0.05, Math.max(0.001, (now - lastAnimTime) / 1000));
   lastAnimTime = now;
   const dtScale = dt * 60.0;
