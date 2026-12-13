@@ -6,7 +6,6 @@ import math
 import secrets
 import threading
 import time
-import zlib
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,19 +17,12 @@ from arena.build_sdk import build_arena_sdk, build_protocol_spec
 from arena.sandbox import SubprocessBotAdapter
 from bots.sample_bots import SimpleTacticalBot, TacticalZBot
 from engine.models import ActionType, BotAction
+from engine.replay import ActionReplayPlayer, ActionReplayRecorder, REPLAY_FORMAT
 from engine.simulation import GameSimulation, TICK_RATE
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 MAX_POST_BYTES = 524288
-
-
-def _pack_frame(snap: dict[str, Any]) -> bytes:
-    return zlib.compress(json.dumps(snap, ensure_ascii=False).encode("utf-8"), level=1)
-
-
-def _unpack_frame(blob: bytes) -> dict[str, Any]:
-    return json.loads(zlib.decompress(blob).decode("utf-8"))
 
 
 def _finite_float(val: Any, default: float = 0.0) -> float:
@@ -57,17 +49,21 @@ def _list_saved_replays() -> list[dict[str, Any]]:
                 items.append(cached[1])
                 continue
             raw = json.loads(p.read_text(encoding="utf-8"))
-            meta = raw.get("meta") if isinstance(raw, dict) else {}
+            if not isinstance(raw, dict) or raw.get("format") != REPLAY_FORMAT:
+                continue
+            meta = raw.get("meta")
             if not isinstance(meta, dict):
                 meta = {}
+            actions = raw.get("actions", [])
+            action_len = len(actions) if isinstance(actions, list) else 0
             entry = {
                 "file": p.name,
                 "title": str(meta.get("title") or p.stem),
                 "winner": str(meta.get("winner") or ""),
                 "total_kills": int(meta.get("total_kills") or 0),
                 "total_damage": float(meta.get("total_damage") or 0.0),
-                "ticks": int(meta.get("ticks") or 0),
-                "frame_count": len(raw.get("frames", [])) if isinstance(raw, dict) else 0,
+                "ticks": int(meta.get("ticks") or action_len),
+                "frame_count": action_len + 1,
             }
             _REPLAY_META_CACHE[p.name] = (mt, entry)
             items.append(entry)
@@ -86,7 +82,12 @@ class SimulationController:
         self.seed = secrets.randbits(31)
         self.match_id = 1
         self.draft_fighter_id = "f_1"
-        self.replay_frames: list[bytes] = []
+        self.replay_lock = threading.Lock()
+        self.recorder: ActionReplayRecorder | None = None
+        self.external_replay: ActionReplayPlayer | None = None
+        self._live_replay_player: ActionReplayPlayer | None = None
+        self._live_replay_match_id: int = -1
+        self._live_replay_draft_len: int = -1
         self.adapters: list[SubprocessBotAdapter] = []
         self._ensure_protocol_synced()
         self.registry = BotRegistry(ROOT)
@@ -97,7 +98,19 @@ class SimulationController:
         self._state_cache_raw: bytes = b""
         self._state_cache_gzip: bytes = b""
         self.sim = self._new_sim(enter_draft=True)
-        self.replay_frames.append(_pack_frame(self.sim.get_render_snapshot()))
+
+    def get_replay_count(self) -> int:
+        if self.external_replay is not None:
+            return self.external_replay.frame_count
+        if self.recorder is not None:
+            return self.recorder.frame_count
+        return 0
+
+    def _clear_replay_players(self) -> None:
+        self.external_replay = None
+        self._live_replay_player = None
+        self._live_replay_match_id = -1
+        self._live_replay_draft_len = -1
 
     def _ensure_protocol_synced(self) -> None:
         try:
@@ -158,6 +171,8 @@ class SimulationController:
             bot_factories=roster,
             skip_draft_ids=skip_ids,
         )
+        self.recorder = ActionReplayRecorder.attach(sim)
+        self._clear_replay_players()
         static_map = sim.get_static_map_info()
         for idx, ad in subproc_entries:
             fid = f"f_{idx + 1}"
@@ -212,7 +227,6 @@ class SimulationController:
             self.sim = self._new_sim(enter_draft=enter_draft)
             self.phase = "DRAFT" if enter_draft else "RUNNING"
             self.paused = enter_draft
-            self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
             self.invalidate_state_cache()
 
     def reroll_prematch_roster(self, apply_if_draft: bool = True) -> list[dict[str, Any]]:
@@ -222,7 +236,6 @@ class SimulationController:
             if apply_if_draft and self.phase == "DRAFT":
                 self.match_id += 1
                 self.sim = self._new_sim(enter_draft=True)
-                self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
             self.invalidate_state_cache()
             return [e.to_public_dict() for e in self.selected_roster]
 
@@ -234,7 +247,6 @@ class SimulationController:
             if apply_if_draft and self.phase == "DRAFT":
                 self.match_id += 1
                 self.sim = self._new_sim(enter_draft=True)
-                self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
             self.invalidate_state_cache()
             return {
                 "config": self.bot_config.to_dict(),
@@ -247,7 +259,7 @@ class SimulationController:
             self.sim.set_human_control(take_over_id)
             self.phase = "RUNNING"
             self.paused = False
-            self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+            self._clear_replay_players()
             self.invalidate_state_cache()
 
     def select_and_start_draft(self, fid: str, pid: str, take_over: bool) -> bool:
@@ -257,7 +269,7 @@ class SimulationController:
                 self.sim.set_human_control(fid if take_over else None)
                 self.phase = "RUNNING"
                 self.paused = False
-                self.replay_frames = [_pack_frame(self.sim.get_render_snapshot())]
+                self._clear_replay_players()
                 self.invalidate_state_cache()
             return ok
 
@@ -265,21 +277,12 @@ class SimulationController:
         next_deadline = time.perf_counter()
         while True:
             try:
-                frame_to_pack: dict[str, Any] | None = None
                 with self.lock:
                     spd = max(0.25, min(4.0, self.speed_mult))
                     interval = 1.0 / (TICK_RATE * spd)
                     if self.phase == "RUNNING" and not self.paused and not self.sim.is_finished():
                         self.sim.step()
                         self.invalidate_state_cache()
-                        if self.sim.tick % 5 == 0 or self.sim.is_finished():
-                            if len(self.replay_frames) < 3600:
-                                frame_to_pack = self.sim.get_render_snapshot()
-                if frame_to_pack is not None:
-                    packed = _pack_frame(frame_to_pack)
-                    with self.lock:
-                        if len(self.replay_frames) < 3600:
-                            self.replay_frames.append(packed)
                 now = time.perf_counter()
                 next_deadline = max(now, next_deadline + interval)
                 sleep_for = next_deadline - now
@@ -350,7 +353,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     CTRL.speed_mult,
                     viewer_id,
                     human_id,
-                    len(CTRL.replay_frames),
+                    CTRL.get_replay_count(),
                     CTRL.draft_fighter_id if CTRL.phase == "DRAFT" else "",
                 )
                 if CTRL._state_cache_key == cache_key and CTRL._state_cache_raw:
@@ -364,7 +367,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     snap["speed"] = CTRL.speed_mult
                     snap["schedule_mode"] = CTRL.schedule_mode
                     snap["human_id"] = human_id
-                    snap["replay_count"] = len(CTRL.replay_frames)
+                    snap["replay_count"] = CTRL.get_replay_count()
                     if CTRL.phase == "DRAFT":
                         snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
                     raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -417,26 +420,44 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 idx = int(qs.get("index", ["0"])[0])
             except (TypeError, ValueError):
                 idx = 0
-            blob = None
-            meta = {}
-            with CTRL.lock:
-                if CTRL.replay_frames:
-                    idx = max(0, min(len(CTRL.replay_frames) - 1, idx))
-                    blob = CTRL.replay_frames[idx]
-                    meta = {
-                        "match_id": CTRL.match_id,
-                        "phase": "REPLAY",
-                        "paused": True,
-                        "speed": CTRL.speed_mult,
-                        "schedule_mode": CTRL.schedule_mode,
-                        "replay_index": idx,
-                        "replay_count": len(CTRL.replay_frames),
-                    }
-            if blob is None:
-                self._send_json({"error": "No replay"}, status=HTTPStatus.NOT_FOUND)
-                return
-            frame = _unpack_frame(blob)
-            frame.update(meta)
+            with CTRL.replay_lock:
+                with CTRL.lock:
+                    ext = CTRL.external_replay
+                    rec = CTRL.recorder
+                    match_id = CTRL.match_id
+                    speed_mult = CTRL.speed_mult
+                    schedule_mode = CTRL.schedule_mode
+                    if ext is not None:
+                        player = ext
+                    elif rec is not None:
+                        draft_len = len(rec.draft_ops)
+                        if (
+                            CTRL._live_replay_player is None
+                            or CTRL._live_replay_match_id != match_id
+                            or CTRL._live_replay_draft_len != draft_len
+                        ):
+                            CTRL._live_replay_player = ActionReplayPlayer(rec.to_payload())
+                            CTRL._live_replay_match_id = match_id
+                            CTRL._live_replay_draft_len = draft_len
+                        else:
+                            CTRL._live_replay_player.sync_actions(rec.actions)
+                        player = CTRL._live_replay_player
+                    else:
+                        player = None
+                if player is None or player.frame_count <= 0:
+                    self._send_json({"error": "No replay"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                idx = max(0, min(player.frame_count - 1, idx))
+                frame = player.get_frame(idx)
+                frame.update({
+                    "match_id": match_id,
+                    "phase": "REPLAY",
+                    "paused": True,
+                    "speed": speed_mult,
+                    "schedule_mode": schedule_mode,
+                    "replay_index": idx,
+                    "replay_count": player.frame_count,
+                })
             self._send_json(frame)
             return
 
@@ -597,21 +618,20 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 return
             try:
                 data = json.loads(target.read_text(encoding="utf-8"))
-                frames = data.get("frames", [])
-                if not isinstance(frames, list) or not frames:
-                    self._send_json({"error": "Empty replay"}, status=HTTPStatus.BAD_REQUEST)
-                    return
-                packed = [_pack_frame(f) for f in frames]
+                player = ActionReplayPlayer(data)
             except Exception as exc:
                 self._send_json({"error": f"Failed to load replay: {exc}"}, status=HTTPStatus.BAD_REQUEST)
                 return
-            with CTRL.lock:
-                CTRL.paused = True
-                CTRL.phase = "RUNNING"
-                CTRL.match_id += 1
-                CTRL.schedule_mode = str(data.get("schedule_mode", CTRL.schedule_mode))
-                CTRL.replay_frames = packed
-            self._send_json({"ok": True, "replay_count": len(packed), "meta": data.get("meta", {})})
+            with CTRL.replay_lock:
+                with CTRL.lock:
+                    CTRL.paused = True
+                    CTRL.phase = "RUNNING"
+                    CTRL.match_id += 1
+                    CTRL.schedule_mode = str(data.get("schedule_mode", CTRL.schedule_mode))
+                    CTRL.external_replay = player
+                    CTRL._live_replay_player = None
+                    CTRL.invalidate_state_cache()
+            self._send_json({"ok": True, "replay_count": player.frame_count, "meta": player.meta})
             return
 
         if route == "/api/action":

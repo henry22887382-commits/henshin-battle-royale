@@ -69,6 +69,9 @@ class GameSimulation:
         bot_factories: list[tuple[str, Callable[[dict[str, Any]], BotAction]]] | None = None,
         skip_draft_ids: set[str] | None = None,
     ) -> None:
+        self.seed = int(seed)
+        self.skip_draft_ids: set[str] = set(skip_draft_ids or ())
+        self.action_recorder: Any = None
         self.rng = random.Random(seed)
         self.tick = 0
         self.schedule_mode = schedule_mode
@@ -296,6 +299,8 @@ class GameSimulation:
         f.coins -= 10
         # 重抽有 25% 機率出現含高級能力（T3）的大池選項
         self.draft_options[fighter_id] = self._roll_power_choices(allow_rare=(self.rng.random() < 0.25))
+        if self.action_recorder is not None:
+            self.action_recorder.record_draft_op("reroll", fighter_id)
         return self.get_draft_state(fighter_id)
 
     def select_draft_power(self, fighter_id: str, power_id: str) -> bool:
@@ -307,6 +312,8 @@ class GameSimulation:
             return False
         f.driver.equipped_power = power_id
         self.add_event("DRAFT", f"{f.name} 開局選定海克斯 Power「{POWER_POOL[power_id].name}」", f.x, f.y, "#38bdf8")
+        if self.action_recorder is not None:
+            self.action_recorder.record_draft_op("select", fighter_id, power_id)
         return True
 
     def _next_id(self, prefix: str) -> str:
@@ -450,9 +457,11 @@ class GameSimulation:
         alive = sum(1 for f in self.fighters if f.form != FormState.ELIMINATED)
         return alive <= 1 or self.tick >= MAX_MATCH_TICKS
 
-    def step(self) -> None:
+    def step(self, override_actions: dict[str, BotAction] | None = None) -> None:
         if self.is_finished():
             return
+        if self.tick == 0 and self.action_recorder is not None and override_actions is None:
+            self.action_recorder.capture_pre_match(self)
         self.tick += 1
         if self.vfx_queue:
             kept_vfx: deque[dict[str, Any]] = deque(maxlen=80)
@@ -485,41 +494,52 @@ class GameSimulation:
 
         # 2. 收集每個存活角色的觀測與指令（含模擬人腦延遲）
         actions: dict[str, BotAction] = {}
-        for f in self.fighters:
-            if f.form == FormState.ELIMINATED:
-                continue
-            if self.time_freeze_ticks > 0 and f.id != self.time_freeze_owner:
-                actions[f.id] = BotAction()
-                continue
-
-            if f.is_human_controlled:
-                q = self.human_action_queue.get(f.id)
-                mv = self.human_move_state.get(f.id)
-                if mv and (self.tick - mv[4]) <= 12:
-                    mx, my, ax, ay, _ = mv
-                else:
-                    mx, my, ax, ay = 0.0, 0.0, f.facing_x, f.facing_y
-                if q:
-                    queued = q.popleft()
-                    queued.move_x = mx
-                    queued.move_y = my
-                    queued.aim_x = ax
-                    queued.aim_y = ay
-                    actions[f.id] = queued
-                else:
-                    actions[f.id] = BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
-            else:
-                obs = self.build_observation(f)
-                q = self.obs_queues[f.id]
-                q.append(obs)
-                if len(q) > self.human_delay_ticks:
-                    delayed_obs = q.popleft()
-                    try:
-                        actions[f.id] = self.bot_callbacks[f.id](delayed_obs)
-                    except Exception:
-                        actions[f.id] = BotAction()
-                else:
+        if override_actions is not None:
+            for f in self.fighters:
+                if f.form == FormState.ELIMINATED:
+                    continue
+                if self.time_freeze_ticks > 0 and f.id != self.time_freeze_owner:
                     actions[f.id] = BotAction()
+                    continue
+                actions[f.id] = override_actions.get(f.id, BotAction())
+        else:
+            for f in self.fighters:
+                if f.form == FormState.ELIMINATED:
+                    continue
+                if self.time_freeze_ticks > 0 and f.id != self.time_freeze_owner:
+                    actions[f.id] = BotAction()
+                    continue
+
+                if f.is_human_controlled:
+                    q = self.human_action_queue.get(f.id)
+                    mv = self.human_move_state.get(f.id)
+                    if mv and (self.tick - mv[4]) <= 12:
+                        mx, my, ax, ay, _ = mv
+                    else:
+                        mx, my, ax, ay = 0.0, 0.0, f.facing_x, f.facing_y
+                    if q:
+                        queued = q.popleft()
+                        queued.move_x = mx
+                        queued.move_y = my
+                        queued.aim_x = ax
+                        queued.aim_y = ay
+                        actions[f.id] = queued
+                    else:
+                        actions[f.id] = BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay)
+                else:
+                    obs = self.build_observation(f)
+                    q = self.obs_queues[f.id]
+                    q.append(obs)
+                    if len(q) > self.human_delay_ticks:
+                        delayed_obs = q.popleft()
+                        try:
+                            actions[f.id] = self.bot_callbacks[f.id](delayed_obs)
+                        except Exception:
+                            actions[f.id] = BotAction()
+                    else:
+                        actions[f.id] = BotAction()
+            if self.action_recorder is not None:
+                self.action_recorder.record_tick(actions)
 
         # 3. 更新參賽者狀態、能量循環、移動與動作執行
         for f in self.fighters:

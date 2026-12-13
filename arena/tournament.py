@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 
 from arena.sandbox import SubprocessBotAdapter
 from engine.models import FormState
+from engine.replay import ActionReplayRecorder
 from engine.simulation import GameSimulation
 
 PLACEMENT_POINTS = [10, 6, 4, 2, 1, 0]
@@ -51,7 +52,7 @@ def run_sandboxed_match(
         skip_draft_ids=all_fids,
     )
     static_map = sim.get_static_map_info()
-    replay_frames: list[dict[str, Any]] = []
+    recorder = ActionReplayRecorder.attach(sim) if save_replay_path else None
 
     try:
         # 1. 啟動所有子進程並傳送 init + 執行開局海克斯抽卡
@@ -79,14 +80,8 @@ def run_sandboxed_match(
 
         # 2. 主對戰迴圈
         t0 = time.perf_counter()
-        if save_replay_path:
-            replay_frames.append(sim.get_render_snapshot())
-
         while not sim.is_finished() and sim.tick < max_ticks:
             sim.step()
-            if save_replay_path and (sim.tick % 5 == 0 or sim.is_finished()):
-                if len(replay_frames) < 2400:
-                    replay_frames.append(sim.get_render_snapshot())
 
         wall_s = time.perf_counter() - t0
     finally:
@@ -128,12 +123,8 @@ def run_sandboxed_match(
             "telemetry": tel,
         })
 
-    if save_replay_path:
-        save_replay_path.parent.mkdir(parents=True, exist_ok=True)
-        save_replay_path.write_text(
-            json.dumps({"seed": seed, "schedule_mode": schedule_mode, "frames": replay_frames}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    if save_replay_path and recorder is not None:
+        recorder.save(save_replay_path)
 
     return {
         "seed": seed,

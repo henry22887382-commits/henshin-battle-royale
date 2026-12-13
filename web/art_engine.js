@@ -2538,8 +2538,19 @@
       });
     }
 
-    processNewVfx(vfxList, replayMode) {
-      if (!vfxList || replayMode) return;
+    resetVfxCursor(st) {
+      let maxId = 0;
+      if (st && Array.isArray(st.vfx)) {
+        for (const v of st.vfx) {
+          if (v && v.id && v.id > maxId) maxId = v.id;
+        }
+      }
+      this.lastProcessedVfxId = maxId;
+      this.floatingTexts.length = 0;
+    }
+
+    processNewVfx(vfxList, suppressVfx) {
+      if (!vfxList || suppressVfx) return;
       let maxId = this.lastProcessedVfxId;
       for (const v of vfxList) {
         if (!v.id || v.id <= this.lastProcessedVfxId) continue;
@@ -2579,11 +2590,40 @@
             }
           }
           if (v.dmg >= 15 && this.onShake) this.onShake(Math.min(1.5, v.dmg * 0.05), v.x, v.y);
-          const txt = v.tag ? `${v.tag} -${v.dmg}` : (v.blocked ? `格擋 -${v.dmg}` : `-${v.dmg}`);
+          const dmgVal = Math.max(1, Math.round(Number(v.dmg) || 0));
+          const isCrit = dmgVal >= 22 || !!v.tag;
+          const isHeavy = !isCrit && dmgVal >= 12;
+          const isBlocked = !!v.blocked;
+          // 連續命中同位置時左右交替扇形散開，避免多段傷害重疊
+          this._dmgSide = (this._dmgSide || 1) * -1;
+          let ox = this._dmgSide * (0.35 + Math.random() * 0.45);
+          let oy = (Math.random() - 0.5) * 0.5;
+          let oz = wz + 1.65;
+          for (let j = this.floatingTexts.length - 1; j >= Math.max(0, this.floatingTexts.length - 8); j--) {
+            const other = this.floatingTexts[j];
+            if (other.kind === "dmg" && other.age < 0.22) {
+              const dist = Math.hypot((v.x + ox) - other.x, (v.y + oy) - other.y);
+              if (dist < 1.1) {
+                oz += 0.55;
+                ox += this._dmgSide * 0.45;
+                break;
+              }
+            }
+          }
+          const col = isBlocked ? "#93c5fd" : (v.tag ? "#fde047" : (isCrit ? "#fb923c" : (v.element && v.element !== "NONE" ? pal.css : "#f8fafc")));
           this.floatingTexts.push({
-            x: v.x + (Math.random() - 0.5) * 0.7, y: v.y, z: wz + 1.8,
-            text: txt, color: v.tag ? "#facc15" : (v.blocked ? "#60a5fa" : pal.css),
-            big: v.dmg >= 18 || !!v.tag, life: 36, maxLife: 36,
+            kind: "dmg",
+            x: v.x + ox * 0.65, y: v.y + oy * 0.65, z: oz,
+            vx: this._dmgSide * (isBlocked ? 1.4 : (0.65 + Math.random() * 0.6)),
+            vy: (Math.random() - 0.5) * 0.5,
+            vz: isBlocked ? 1.8 : (isCrit ? 3.2 : (isHeavy ? 2.7 : 2.3)),
+            gravity: 6.5,
+            text: `${dmgVal}`,
+            color: col,
+            tier: isBlocked ? "block" : (isCrit ? "crit" : (isHeavy ? "heavy" : "normal")),
+            age: 0,
+            duration: isCrit ? 0.78 : (isBlocked ? 0.52 : 0.62),
+            life: 38, maxLife: 38,
           });
         } else if (v.kind === "TRANSFORM_BURST") {
           const hex = v.color === "#facc15" ? 0xFACC15 : 0x38BDF8;
@@ -2592,8 +2632,6 @@
           this.emitSparks(v.x, v.y, wz, 14, hex, 12);
           this.emitPuffs(v.x, v.y, 0.3, 8, hex, 1.4, 4.0, 1.0);
           if (this.onShake) this.onShake(1.4, v.x, v.y);
-          const burstLabel = v.label || (v.color === "#facc15" ? "★ 特殊形態覺醒 ★" : "⚡ 變身無敵!");
-          this.floatingTexts.push({ x: v.x, y: v.y, z: wz + 2.5, text: burstLabel, color: v.color || "#38bdf8", big: true, life: 42, maxLife: 42 });
         } else if (v.kind === "REVERT_BURST") {
           const col = parseHex(v.color, 0xFACC15);
           this.pRing.emit({ x: v.x, y: 0.14, z: v.y, life: 0.35, s0: 0.3, s1: 1.3, color: col, pop: 0.02 });
@@ -2639,7 +2677,6 @@
           this.emitSparks(v.x, v.y, 1.0, 12, 0xFFF2B0, 14);
           this.emitChips(v.x, v.y, 1.0, 10, [0x3A3234, 0x9A6A3E, 0xE8483E], 9.0);
           if (this.onShake) this.onShake(2.5, v.x, v.y);
-          this.floatingTexts.push({ x: v.x, y: v.y, z: 3.2, text: "💥 BOOM!", color: "#f97316", big: true, life: 38, maxLife: 38 });
         } else if (v.kind === "BEAM_STRIKE") {
           const brad = (v.r || 5.2) * 1.22;
           this.spawn3DBeam(v.x, v.y, brad, 0xFACC15, 0.62);
@@ -2653,7 +2690,6 @@
           this.emitChips(v.x, v.y, 1.2, 14, [0xEF4444, 0xFACC15, 0xFFFFFF], 9.5);
           this.emitSparks(v.x, v.y, 1.4, 14, 0xFCA5A5, 13);
           if (this.onShake) this.onShake(2.2, v.x, v.y);
-          this.floatingTexts.push({ x: v.x, y: v.y, z: 3.5, text: "☠ ELIMINATED!", color: "#ef4444", big: true, life: 48, maxLife: 48 });
         } else if (v.kind === "TIME_FREEZE_RING") {
           const rad = Math.max(10.0, v.r || 24.0);
           this.pFlash.emit({ x: v.x, y: wz + 0.5, z: v.y, life: 0.24, s0: 2.2, s1: 4.5, pop: 0.025 });
@@ -2747,13 +2783,6 @@
         } else if (v.kind === "ELEM_REACTION") {
           this.spawnElemReaction(v, wz);
         }
-        // 全 24 種 Power 主動技 / 武裝必殺技頭頂飄出招式名（按 Q / X 一目了然！）
-        if (v.label) {
-          this.floatingTexts.push({
-            x: v.x, y: v.y, z: wz + 2.3,
-            text: v.label, color: v.color || "#fef08a", big: true, life: 36, maxLife: 36,
-          });
-        }
       }
       this.lastProcessedVfxId = maxId;
     }
@@ -2779,7 +2808,6 @@
         }
         this.emitSparks(rx, ry, 1.0, 12, 0xFDE047, 12);
         if (this.onShake) this.onShake(1.6, rx, ry);
-        this.floatingTexts.push({ x: rx, y: ry, z: 3.1, text: "♨ 蒸發爆發!", color: "#fde047", big: true, life: 40, maxLife: 40 });
       } else if (kind === "ELECTRO_WATER") {
         // 水窪導電：4 道跳躍折線電弧 + 藍黃雙環 + 電火星
         for (let i = 0; i < 4; i++) {
@@ -2794,14 +2822,12 @@
         this.pRing.emit({ x: rx, y: 0.22, z: ry, life: 0.50, s0: 0.25, s1: rad * 0.45, color: 0x38BDF8, pop: 0.02 });
         this.emitSparks(rx, ry, 0.5, 14, 0xFACC15, 11);
         if (this.onShake) this.onShake(1.1, rx, ry);
-        this.floatingTexts.push({ x: rx, y: ry, z: 2.8, text: "⚡ 感電傳導!", color: "#facc15", big: true, life: 36, maxLife: 36 });
       } else if (kind === "ELECTRO_SHOCK") {
         // 潮濕感電麻痺：2 道短電弧 + 四角星 + 黃藍電花
         this.spawnLightning3D(rx - 0.8, ry - 0.6, wz + 0.5, rx + 0.8, ry + 0.6);
         this.spawnLightning3D(rx + 0.7, ry - 0.7, wz + 0.2, rx - 0.7, ry + 0.7);
         this.pStar.emit({ x: rx, y: wz + 0.6, z: ry, life: 0.22, s0: 1.3, s1: 2.3, pop: 0.02 });
         this.emitSparks(rx, ry, wz + 0.4, 10, 0xFACC15, 10);
-        this.floatingTexts.push({ x: rx, y: ry, z: wz + 2.4, text: "⚡ 感電麻痺!", color: "#facc15", big: true, life: 34, maxLife: 34 });
       } else if (kind === "WIND_FIRE") {
         // 風助火勢：翠綠旋轉氣流環 + 火焰龍捲升騰
         this.pRing.emit({ x: rx, y: 0.16, z: ry, life: 0.52, s0: 0.4, s1: rad * 0.62, color: 0x4ADE80, pop: 0.02 });
@@ -2818,13 +2844,11 @@
         }
         this.emitSparks(rx, ry, 1.0, 10, 0x4ADE80, 12);
         if (this.onShake) this.onShake(1.2, rx, ry);
-        this.floatingTexts.push({ x: rx, y: ry, z: 3.0, text: "🌪 風助火勢!", color: "#fb923c", big: true, life: 38, maxLife: 38 });
       } else if (kind === "FREEZE_WATER") {
         // 水面凍結：冰藍擴散環 + 飛濺冰晶塊 + 寒氣白團
         this.pRing.emit({ x: rx, y: 0.15, z: ry, life: 0.46, s0: 0.3, s1: rad * 0.58, color: 0x67E8F9, pop: 0.02 });
         this.emitChips(rx, ry, 0.3, 10, [0x67E8F9, 0xBAE6FD, 0xFFFFFF], 7.5);
         this.emitPuffs(rx, ry, 0.3, 8, 0xE0F2FE, rad * 0.4, 2.5, 0.95);
-        this.floatingTexts.push({ x: rx, y: ry, z: 2.7, text: "❄ 水面凍結!", color: "#67e8f9", big: true, life: 36, maxLife: 36 });
       } else if (kind === "SHATTER") {
         // 碎冰暴擊：白閃 + 冰藍衝擊環 + 14 塊飛濺碎冰塊！
         this.pFlash.emit({ x: rx, y: wz + 0.5, z: ry, life: 0.14, s0: 1.2, s1: 2.4, pop: 0.02 });
@@ -2864,7 +2888,6 @@
           });
         }
         this.emitPuffs(rx, ry, 0.6, 6, 0xE0F2FE, 0.8, 3.2, 0.95);
-        this.floatingTexts.push({ x: rx, y: ry, z: 2.9, text: "💦 消防栓爆裂!", color: "#38bdf8", big: true, life: 38, maxLife: 38 });
       }
     }
 
@@ -3134,7 +3157,7 @@
     }
 
     // ---- 同步引擎狀態到 3D 場景 ----
-    syncState(st, replayMode, dtScale = 1.0) {
+    syncState(st, suppressVfx = false, dtScale = 1.0) {
       if (!this.staticBuilt) this.buildStaticArena(st);
 
       // 1. 縮圈格子狀態更新
@@ -3575,7 +3598,7 @@
       }
       for (const [id, m] of this.projMeshes) {
         if (!seenProj.has(id)) {
-          if (!replayMode && m.userData.lastX !== undefined) {
+          if (!suppressVfx && m.userData.lastX !== undefined) {
             const pal = elementColors(m.userData.element);
             const heavy = m.userData.style === "CANNON" || m.userData.style === "FLAME" || m.userData.style === "KI_BLAST";
             this.pStar.emit({ x: m.userData.lastX, y: m.userData.lastZ, z: m.userData.lastY, life: 0.18, s0: heavy ? 2.1 : 1.2, s1: heavy ? 3.5 : 2.1, pop: 0.02 });
@@ -3587,7 +3610,7 @@
         }
       }
 
-      this.processNewVfx(st.vfx, replayMode);
+      this.processNewVfx(st.vfx, suppressVfx);
     }
 
     getInterpolatedEntityPos(kind, id) {

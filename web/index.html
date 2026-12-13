@@ -692,8 +692,8 @@ function resetVisualEffects() {
   shakeIntensity = 0;
   art.resetVisualEffects();
 }
-function syncScene(st) {
-  art.syncState(st, replayMode, 1.0);
+function syncScene(st, suppressVfx = false) {
+  art.syncState(st, suppressVfx, 1.0);
 }
 
 const _projVec = new THREE.Vector3();
@@ -1030,13 +1030,39 @@ function renderHudOverlay(dtScale = 1.0) {
       }
     }
 
-    hudCtx.fillStyle = f.is_human ? "#38bdf8" : "#f8fafc";
+    // 讀條 / 切換改為血條下方 2px 細指示條，不堆文字
+    if (f.casting || f.switching) {
+      hudCtx.fillStyle = f.casting ? "#facc15" : "#38bdf8";
+      hudCtx.fillRect(p.x - barW / 2, p.y - 1, barW, 2);
+    }
+    // 異常狀態改為血條右側彩色小圓點徽章（不拼英文 enum 字串）
+    if (f.statuses && f.statuses.length) {
+      const stColors = {
+        FREEZE: "#67e8f9", FROZEN: "#67e8f9", WET: "#38bdf8",
+        BURN: "#fb923c", PARALYZE: "#fde047", PARALYZED: "#fde047",
+        STUN: "#facc15", SLEEP: "#c084fc", POISON: "#4ade80",
+      };
+      for (let si = 0; si < Math.min(4, f.statuses.length); si++) {
+        const dotX = p.x + barW / 2 + 6 + si * 7;
+        const dotY = p.y - 9;
+        hudCtx.beginPath();
+        hudCtx.arc(dotX, dotY, 2.6, 0, Math.PI * 2);
+        hudCtx.fillStyle = stColors[f.statuses[si]] || "#e2e8f0";
+        hudCtx.fill();
+        hudCtx.lineWidth = 1;
+        hudCtx.strokeStyle = "rgba(15,23,42,0.9)";
+        hudCtx.stroke();
+      }
+    }
+
     hudCtx.font = "bold 11px sans-serif";
     hudCtx.textAlign = "center";
-    const statusStr = f.statuses.length
-      ? ` [${f.statuses.join("/")}]`
-      : (f.casting ? " [販賣機讀條!]" : (f.switching ? " [切換中]" : ""));
-    hudCtx.fillText(f.name + statusStr, p.x, p.y - 18);
+    hudCtx.lineJoin = "round";
+    hudCtx.lineWidth = 2.4;
+    hudCtx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+    hudCtx.strokeText(f.name, p.x, p.y - 18);
+    hudCtx.fillStyle = f.is_human ? "#38bdf8" : "#f8fafc";
+    hudCtx.fillText(f.name, p.x, p.y - 18);
     if (replayMode && showDecisions && f.last_decision) {
       hudCtx.fillStyle = "#7dd3fc";
       hudCtx.font = "10px sans-serif";
@@ -1052,35 +1078,88 @@ function renderHudOverlay(dtScale = 1.0) {
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw, 5);
     hudCtx.fillStyle = m.is_boss ? "#d946ef" : (m.is_elite ? "#f59e0b" : "#f43f5e");
     hudCtx.fillRect(p.x - bw / 2, p.y - 8, bw * (m.hp / m.max_hp), 5);
-    const elemTag = { FIRE: "🔥", WATER: "💧", ELECTRIC: "⚡", WIND: "🌪", ICE: "❄" }[m.element] || "";
-    const mTitle = m.is_boss ? "中央 BOSS" : (m.is_elite ? `${elemTag}菁英` : (m.kind === "ELEMENTAL" ? `${elemTag}元素怪` : (m.kind === "RANGED" ? `${elemTag}砲手` : (m.kind === "CHARGER" ? "衝鋒怪" : ""))));
-    if (mTitle) {
-      hudCtx.fillStyle = m.is_boss ? "#f5d0fe" : (m.is_elite ? "#fde68a" : "#e2e8f0");
+    if (m.is_boss || m.is_elite) {
+      hudCtx.fillStyle = m.is_boss ? "#f5d0fe" : "#fde68a";
       hudCtx.font = "bold 10px sans-serif";
       hudCtx.textAlign = "center";
-      hudCtx.fillText(mTitle, p.x, p.y - 12);
+      hudCtx.fillText(m.is_boss ? "BOSS" : "菁英", p.x, p.y - 12);
     }
   }
 
   // 所有攻擊刀光、突刺、衝擊波、閃電與法陣均已由 3D GPU 粒子與能量網格渲染（不再於 2D HUD 畫線）
 
-  // 浮動傷害數字與暴擊彈字（dtScale 幀率無關）
+  // 浮動傷害數字與暴擊彈字（參考 ARPG/MOBA：拋物線彈跳 + 彈性縮放 + 圓角粗描邊 + 雙色漸層）
+  const dtSec = dtScale / 60.0;
   for (let i = floatingTexts.length - 1; i >= 0; i--) {
     const ft = floatingTexts[i];
+    if (ft.kind === "dmg") {
+      ft.age = (ft.age || 0) + dtSec;
+      const dur = ft.duration || 0.75;
+      if (ft.age >= dur) {
+        floatingTexts.splice(i, 1);
+        continue;
+      }
+      // 物理拋物線（水平阻尼 + 重力）
+      const drag = Math.exp(-3.2 * dtSec);
+      ft.vx *= drag;
+      ft.vy *= drag;
+      ft.x += ft.vx * dtSec;
+      ft.y += ft.vy * dtSec;
+      ft.z += ft.vz * dtSec;
+      ft.vz -= (ft.gravity || 12.0) * dtSec;
+      if (ft.z < 0.4) { ft.z = 0.4; ft.vz = Math.max(0, ft.vz); }
+
+      const sp = projectToScreen(ft.x, ft.z, ft.y);
+      if (!sp.visible) continue;
+
+      const u = ft.age / dur;
+      const peak = ft.tier === "crit" ? 1.24 : (ft.tier === "heavy" ? 1.14 : 1.08);
+      let scale = 1.0;
+      if (ft.age < 0.07) {
+        const k = ft.age / 0.07;
+        scale = 0.75 + (peak - 0.75) * (1 - Math.pow(1 - k, 2));
+      } else if (ft.age < 0.16) {
+        const k = (ft.age - 0.07) / 0.09;
+        scale = peak + (1.0 - peak) * k;
+      }
+      const alpha = u > 0.65 ? Math.max(0, 1 - (u - 0.65) / 0.35) : 1.0;
+      const basePx = ft.tier === "crit" ? 14 : (ft.tier === "heavy" ? 12 : (ft.tier === "block" ? 10 : 11));
+      const weight = ft.tier === "crit" || ft.tier === "heavy" ? 800 : 700;
+
+      hudCtx.save();
+      hudCtx.globalAlpha = ft.tier === "block" ? alpha * 0.75 : alpha;
+      hudCtx.translate(sp.x, sp.y);
+      hudCtx.scale(scale, scale);
+      hudCtx.font = `${weight} ${basePx}px "Segoe UI", system-ui, sans-serif`;
+      hudCtx.textAlign = "center";
+      hudCtx.textBaseline = "middle";
+      hudCtx.lineJoin = "round";
+      hudCtx.lineWidth = ft.tier === "crit" ? 3.0 : 2.4;
+      hudCtx.strokeStyle = "rgba(15, 23, 42, 0.88)";
+      hudCtx.strokeText(ft.text, 0, 0);
+      hudCtx.fillStyle = ft.color || "#f8fafc";
+      hudCtx.fillText(ft.text, 0, 0);
+      hudCtx.restore();
+      continue;
+    }
+
+    // 非傷害類狀態提示（如 KO / 變身 / 蒸發）
     ft.life -= dtScale;
-    ft.z += 0.06 * dtScale;
+    ft.z += 0.055 * dtScale;
     if (ft.life <= 0) {
       floatingTexts.splice(i, 1);
       continue;
     }
     const alpha = Math.min(1, ft.life / (ft.maxLife * 0.45));
     const sp = projectToScreen(ft.x, ft.z, ft.y);
+    if (!sp.visible) continue;
     hudCtx.save();
     hudCtx.globalAlpha = alpha;
     hudCtx.font = ft.big ? "900 15px sans-serif" : "bold 12px sans-serif";
     hudCtx.textAlign = "center";
-    hudCtx.lineWidth = 3;
-    hudCtx.strokeStyle = "rgba(2, 6, 23, 0.9)";
+    hudCtx.lineJoin = "round";
+    hudCtx.lineWidth = 3.5;
+    hudCtx.strokeStyle = "rgba(2, 6, 23, 0.92)";
     hudCtx.strokeText(ft.text, sp.x, sp.y);
     hudCtx.fillStyle = ft.color;
     hudCtx.fillText(ft.text, sp.x, sp.y);
@@ -1100,18 +1179,19 @@ function renderHudOverlay(dtScale = 1.0) {
         const pt = projectToScreen((c + 0.5) * cell, 1.5, (r + 0.5) * cell);
         if (!pt.visible || pt.x < -40 || pt.x > hudW + 40 || pt.y < -40 || pt.y > hudH + 40) continue;
         const sec = Math.max(0, cd / 20).toFixed(1);
-        hudCtx.fillStyle = "rgba(124, 45, 18, 0.85)";
+        hudCtx.fillStyle = "rgba(124, 45, 18, 0.78)";
         hudCtx.beginPath();
-        hudCtx.roundRect(pt.x - 56, pt.y - 16, 112, 26, 8);
+        hudCtx.roundRect(pt.x - 28, pt.y - 13, 56, 22, 6);
         hudCtx.fill();
         hudCtx.fillStyle = "#fef08a";
-        hudCtx.fillText(`⚠ 塌陷 ${sec}s`, pt.x, pt.y + 3);
+        hudCtx.font = "800 13px \"Segoe UI\", system-ui, sans-serif";
+        hudCtx.fillText(`${sec}s`, pt.x, pt.y + 3);
       }
     }
     hudCtx.restore();
   }
 
-  // 神之御數全場時停濾鏡（紫金色時空凝滯暗角）
+  // 全場時停濾鏡（紫金色時空凝滯暗角 + 頂部極簡倒數條）
   if (state.time_freeze_ticks > 0) {
     hudCtx.save();
     const grad = hudCtx.createRadialGradient(
@@ -1119,21 +1199,24 @@ function renderHudOverlay(dtScale = 1.0) {
       hudW * 0.5, hudH * 0.5, Math.max(hudW, hudH) * 0.7
     );
     grad.addColorStop(0, "rgba(168,85,247,0.02)");
-    grad.addColorStop(1, "rgba(88,28,135,0.45)");
+    grad.addColorStop(1, "rgba(88,28,135,0.42)");
     hudCtx.fillStyle = grad;
     hudCtx.fillRect(0, 0, hudW, hudH);
     const cx = hudW * 0.5;
-    hudCtx.fillStyle = "rgba(30, 10, 60, 0.86)";
-    hudCtx.strokeStyle = "#c084fc";
-    hudCtx.lineWidth = 2;
+    const barW = 140;
+    const pct = Math.max(0, Math.min(1, state.time_freeze_ticks / 246));
+    hudCtx.fillStyle = "rgba(15, 10, 30, 0.72)";
     hudCtx.beginPath();
-    hudCtx.roundRect(cx - 210, 10, 420, 34, 17);
+    hudCtx.roundRect(cx - barW / 2 - 8, 12, barW + 16, 24, 12);
     hudCtx.fill();
-    hudCtx.stroke();
-    hudCtx.fillStyle = "#f3e8ff";
-    hudCtx.font = "900 15px sans-serif";
+    hudCtx.fillStyle = "#a855f7";
+    hudCtx.beginPath();
+    hudCtx.roundRect(cx - barW / 2, 28, barW * pct, 3, 2);
+    hudCtx.fill();
+    hudCtx.fillStyle = "#e9d5ff";
+    hudCtx.font = "700 12px \"Segoe UI\", system-ui, sans-serif";
     hudCtx.textAlign = "center";
-    hudCtx.fillText(`⏳ 神之御數·時間暫停 ${(state.time_freeze_ticks / 20).toFixed(1)}s（非施放者凍結）`, cx, 32);
+    hudCtx.fillText(`${(state.time_freeze_ticks / 20).toFixed(1)}s`, cx, 24);
     hudCtx.restore();
   }
 
@@ -1800,45 +1883,170 @@ document.getElementById("btn-shop-toggle").onclick = () => {
   renderSkillBarAndShop();
 };
 
-async function loadReplayFrame(idx) {
+let replayLoadSeq = 0;
+let replayTickStep = 5;
+let replayLastFrame = null;
+let replayTimer = null;
+let replayPrefetch = { idx: -1, promise: null };
+
+function getReplaySpeed() {
+  const active = document.querySelector("#toolbar .spd.active");
+  const spd = active ? Number(active.dataset.s) : 1;
+  return Number.isFinite(spd) && spd > 0 ? spd : 1;
+}
+
+function clearReplayPrefetch() {
+  replayPrefetch = { idx: -1, promise: null };
+}
+
+function prefetchReplayFrame(idx) {
+  if (idx < 0 || idx >= replayCount) return;
+  if (replayPrefetch.idx === idx && replayPrefetch.promise) return;
+  replayPrefetch = {
+    idx,
+    promise: fetch(`/api/replay?index=${idx}`)
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null),
+  };
+}
+
+function stopReplayTimer() {
+  if (replayTimer !== null) {
+    clearTimeout(replayTimer);
+    replayTimer = null;
+  }
+}
+
+async function fetchReplayFrameData(idx) {
+  if (replayPrefetch.idx === idx && replayPrefetch.promise) {
+    const p = replayPrefetch.promise;
+    clearReplayPrefetch();
+    const cached = await p;
+    if (cached) return cached;
+  }
   const res = await fetch(`/api/replay?index=${idx}`);
-  if (!res.ok) return;
-  const frame = await res.json();
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+async function loadReplayFrame(idx, opts = {}) {
+  const { suppressVfx = false, resetCursor = false } = opts;
+  const seq = ++replayLoadSeq;
+  const frame = await fetchReplayFrameData(idx);
+  if (!frame || seq !== replayLoadSeq) return false;
+  const prev = replayLastFrame;
   replayIndex = frame.replay_index || 0;
   replayCount = frame.replay_count || 1;
+  const jumpedBackward = !!(prev && (replayIndex < prev.index || (frame.tick !== undefined && prev.tick !== undefined && frame.tick < prev.tick)));
+  if (prev && replayIndex !== prev.index && frame.tick !== undefined && prev.tick !== undefined) {
+    const dIdx = Math.abs(replayIndex - prev.index);
+    const dTick = Math.abs(frame.tick - prev.tick);
+    if (dIdx > 0 && dTick > 0) {
+      replayTickStep = Math.max(1, Math.min(30, dTick / dIdx));
+    }
+  }
+  replayLastFrame = { index: replayIndex, tick: frame.tick };
   state = frame;
   const slider = document.getElementById("replay-slider");
   slider.max = Math.max(0, replayCount - 1);
   slider.value = replayIndex;
   document.getElementById("replay-label").textContent = `${replayIndex + 1} / ${replayCount} (T${frame.tick})`;
-  syncScene(state);
+  if (resetCursor || jumpedBackward) {
+    art.resetVfxCursor(frame);
+  }
+  syncScene(state, suppressVfx || jumpedBackward);
   updateSidebar();
   renderMinimap();
+  return true;
+}
+
+function computeReplayStep() {
+  const speed = getReplaySpeed();
+  const frameMs = (replayTickStep * 50) / speed;
+  const stride = frameMs < 24 ? Math.max(1, Math.round(24 / frameMs)) : 1;
+  return { stride, targetMs: Math.max(16, frameMs * stride) };
+}
+
+function scheduleReplayNext(delayOverride = null) {
+  stopReplayTimer();
+  if (!replayMode || !replayPlaying) return;
+  const { stride, targetMs } = computeReplayStep();
+  const nextIdxPreview = Math.min(replayCount - 1, replayIndex + stride);
+  if (nextIdxPreview > replayIndex) prefetchReplayFrame(nextIdxPreview);
+  const delay = delayOverride !== null ? delayOverride : targetMs;
+  replayTimer = setTimeout(async () => {
+    replayTimer = null;
+    if (!replayMode || !replayPlaying) return;
+    if (replayIndex >= replayCount - 1) {
+      replayPlaying = false;
+      document.getElementById("btn-replay-play").textContent = "播放";
+      return;
+    }
+    const curStep = computeReplayStep();
+    const nextIdx = Math.min(replayCount - 1, replayIndex + curStep.stride);
+    const t0 = performance.now();
+    const ok = await loadReplayFrame(nextIdx, { suppressVfx: false });
+    if (!ok || !replayMode || !replayPlaying) return;
+    const elapsed = performance.now() - t0;
+    const afterStep = computeReplayStep();
+    const nextDelay = Math.max(12, afterStep.targetMs - elapsed);
+    scheduleReplayNext(nextDelay);
+  }, delay);
 }
 
 document.getElementById("btn-replay-toggle").onclick = async () => {
   pollEpoch++;
+  stopReplayTimer();
+  clearReplayPrefetch();
   replayMode = !replayMode;
   replayPlaying = false;
+  replayLastFrame = null;
+  replayTickStep = 5;
+  document.getElementById("btn-replay-play").textContent = "播放";
   document.getElementById("replay-bar").classList.toggle("visible", replayMode);
   if (replayMode) {
     const targetIdx = Math.max(0, (state?.replay_count || 1) - 1);
-    await loadReplayFrame(targetIdx);
+    await loadReplayFrame(targetIdx, { suppressVfx: true, resetCursor: true });
+  } else if (state) {
+    art.resetVfxCursor(state);
   }
 };
 document.getElementById("btn-replay-exit").onclick = () => {
   pollEpoch++;
+  stopReplayTimer();
+  clearReplayPrefetch();
   replayMode = false;
   replayPlaying = false;
+  replayLastFrame = null;
+  document.getElementById("btn-replay-play").textContent = "播放";
   document.getElementById("replay-bar").classList.remove("visible");
+  if (state) art.resetVfxCursor(state);
 };
-document.getElementById("btn-replay-play").onclick = () => {
+document.getElementById("btn-replay-play").onclick = async () => {
   replayPlaying = !replayPlaying;
   document.getElementById("btn-replay-play").textContent = replayPlaying ? "暫停" : "播放";
+  if (replayPlaying) {
+    if (replayIndex >= replayCount - 1 && replayCount > 1) {
+      clearReplayPrefetch();
+      await loadReplayFrame(0, { suppressVfx: true, resetCursor: true });
+    }
+    scheduleReplayNext();
+  } else {
+    stopReplayTimer();
+  }
 };
-document.getElementById("btn-replay-prev").onclick = () => loadReplayFrame(Math.max(0, replayIndex - 1));
-document.getElementById("btn-replay-next").onclick = () => loadReplayFrame(Math.min(replayCount - 1, replayIndex + 1));
-document.getElementById("replay-slider").oninput = (e) => loadReplayFrame(Number(e.target.value));
+document.getElementById("btn-replay-prev").onclick = () => {
+  clearReplayPrefetch();
+  loadReplayFrame(Math.max(0, replayIndex - 1), { suppressVfx: true, resetCursor: true });
+};
+document.getElementById("btn-replay-next").onclick = () => {
+  clearReplayPrefetch();
+  loadReplayFrame(Math.min(replayCount - 1, replayIndex + 1), { suppressVfx: false });
+};
+document.getElementById("replay-slider").oninput = (e) => {
+  clearReplayPrefetch();
+  loadReplayFrame(Number(e.target.value), { suppressVfx: true, resetCursor: true });
+};
 document.getElementById("chk-show-decisions").onchange = (e) => {
   showDecisions = e.target.checked;
   updateSidebar();
@@ -1870,20 +2078,19 @@ document.getElementById("saved-replay-select").onchange = async (e) => {
   });
   if (!res.ok) return;
   pollEpoch++;
+  stopReplayTimer();
+  clearReplayPrefetch();
   replayMode = true;
   replayPlaying = true;
+  replayLastFrame = null;
+  replayTickStep = 1;
   document.getElementById("replay-bar").classList.add("visible");
   document.getElementById("btn-replay-play").textContent = "暫停";
   document.getElementById("draft-modal").classList.remove("visible");
-  await loadReplayFrame(0);
+  await loadReplayFrame(0, { suppressVfx: true, resetCursor: true });
+  if (replayMode && replayPlaying) scheduleReplayNext(50);
 };
 refreshSavedReplays();
-setInterval(() => {
-  if (replayMode && replayPlaying) {
-    if (replayIndex < replayCount - 1) loadReplayFrame(replayIndex + 1);
-    else { replayPlaying = false; document.getElementById("btn-replay-play").textContent = "播放"; }
-  }
-}, 220);
 
 function updateFollowBtn() {
   document.getElementById("btn-follow").textContent = "跟隨接管: " + (followControlled ? "開" : "關");
@@ -2212,6 +2419,9 @@ document.querySelectorAll(".spd").forEach(btn => {
   btn.onclick = async () => {
     document.querySelectorAll(".spd").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
+    if (replayMode && replayPlaying) {
+      scheduleReplayNext(0);
+    }
     await fetch("/api/control", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -2225,8 +2435,11 @@ document.getElementById("btn-reset").onclick = async () => {
   btnReset.disabled = true;
   const mode = document.getElementById("mode-select").value;
   if (replayMode) {
+    stopReplayTimer();
     replayMode = false;
     replayPlaying = false;
+    replayLastFrame = null;
+    document.getElementById("btn-replay-play").textContent = "播放";
     document.getElementById("replay-bar").classList.remove("visible");
   }
   pollEpoch++;
