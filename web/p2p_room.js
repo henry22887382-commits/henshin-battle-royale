@@ -42,6 +42,9 @@
 
     getHumanFighterIds() {
       const ids = new Set(["f_1"]);
+      for (const p of this.peers) {
+        if (p && p.fighter_id) ids.add(p.fighter_id);
+      }
       for (const [, conn] of this.connections) {
         if (conn.dc && conn.dc.readyState === "open" && conn.fighterId) {
           ids.add(conn.fighterId);

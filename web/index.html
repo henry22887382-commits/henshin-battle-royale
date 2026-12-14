@@ -799,6 +799,22 @@
 <script src="/p2p_room.js?v=1"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
+const soloRoomId = sessionStorage.getItem("arena_room_id") || ("S_" + Math.random().toString(36).slice(2, 8).toUpperCase());
+sessionStorage.setItem("arena_room_id", soloRoomId);
+let activeRoomId = soloRoomId;
+let cloudGuestFid = "";
+const _origFetch = window.fetch.bind(window);
+window.fetch = function(input, init) {
+  const url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+  if (url.startsWith("/api/") && !url.startsWith("/api/p2p/") && !url.startsWith("/api/replays") && !url.startsWith("/api/protocol")) {
+    const opts = Object.assign({}, init || {});
+    const hdrs = new Headers(opts.headers || {});
+    if (!hdrs.has("X-Room-Id")) hdrs.set("X-Room-Id", activeRoomId);
+    opts.headers = hdrs;
+    return _origFetch(input, opts);
+  }
+  return _origFetch(input, init);
+};
 const container = document.getElementById("webgl-container");
 const camCtrl = new window.__Art.CameraController();
 const p2pRoom = new window.__P2PRoom({
@@ -3051,6 +3067,8 @@ document.getElementById("btn-p2p-create").onclick = async () => {
   const name = document.getElementById("p2p-player-name").value.trim();
   try {
     const info = await p2pRoom.createRoom(name);
+    activeRoomId = info.code;
+    cloudGuestFid = "";
     document.getElementById("p2p-host-info").style.display = "block";
     document.getElementById("p2p-code-display").textContent = info.code;
     document.getElementById("btn-p2p-start").style.display = "";
@@ -3066,7 +3084,9 @@ document.getElementById("btn-p2p-join").onclick = async () => {
   const code = document.getElementById("p2p-join-code").value.trim().toUpperCase();
   const name = document.getElementById("p2p-player-name").value.trim();
   try {
-    await p2pRoom.joinRoom(code, name);
+    const info = await p2pRoom.joinRoom(code, name);
+    activeRoomId = info.code;
+    cloudGuestFid = info.fighter_id || "f_2";
     document.getElementById("p2p-host-info").style.display = "none";
     document.getElementById("btn-p2p-start").style.display = "none";
   } catch (e) {
@@ -3075,6 +3095,8 @@ document.getElementById("btn-p2p-join").onclick = async () => {
 };
 document.getElementById("btn-p2p-leave").onclick = () => {
   p2pRoom.leaveRoom();
+  cloudGuestFid = "";
+  activeRoomId = soloRoomId;
   document.getElementById("p2p-host-info").style.display = "none";
   document.getElementById("btn-p2p-start").style.display = "none";
 };
@@ -3378,7 +3400,8 @@ async function pollState() {
   if (!replayMode && !p2pRoom.isGuestConnected()) {
     const myEpoch = pollEpoch;
     try {
-      const res = await fetch("/api/state");
+      const stateUrl = cloudGuestFid ? `/api/state?viewer_id=${encodeURIComponent(cloudGuestFid)}` : "/api/state";
+      const res = await fetch(stateUrl);
       const nextState = await res.json();
       if (replayMode || myEpoch !== pollEpoch) {
         setTimeout(pollState, 45);
@@ -3391,10 +3414,16 @@ async function pollState() {
       const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
       state = nextState;
       replayCount = state.replay_count || 0;
-      const serverHuman = state.human_id || null;
+      if (cloudGuestFid && state.phase === "RUNNING" && lobbyVisible) {
+        lobbyVisible = false;
+        document.getElementById("lobby-overlay").classList.remove("visible");
+        document.getElementById("p2p-modal").classList.remove("visible");
+      }
+      const serverHuman = cloudGuestFid || state.human_id || null;
       if (serverHuman !== controlledId) {
         controlledId = serverHuman;
         followControlled = !!serverHuman;
+        sidebarCollapsed = !!serverHuman;
         updateFollowBtn();
         updateToolbarVisibility();
       }

@@ -3,6 +3,8 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import os
+import re
 import secrets
 import threading
 import time
@@ -73,8 +75,10 @@ def _list_saved_replays() -> list[dict[str, Any]]:
 
 
 class SimulationController:
-    def __init__(self) -> None:
+    def __init__(self, registry: BotRegistry | None = None) -> None:
         self.lock = threading.Lock()
+        self.last_access = time.time()
+        self._stop_event = threading.Event()
         self.phase = "DRAFT"  # "DRAFT" | "RUNNING"
         self.paused = True
         self.speed_mult = 1.0
@@ -91,14 +95,22 @@ class SimulationController:
         self._live_replay_draft_len: int = -1
         self.adapters: list[SubprocessBotAdapter] = []
         self._ensure_protocol_synced()
-        self.registry = BotRegistry(ROOT)
-        self.registry.start_background_sync(interval_s=8.0)
+        if registry is None:
+            self.registry = BotRegistry(ROOT)
+            self.registry.start_background_sync(interval_s=8.0)
+        else:
+            self.registry = registry
         self.bot_config = MatchBotConfig()
         self.selected_roster: list[BotEntry] = self.registry.draw_roster(self.bot_config, seed=self.seed)
         self._state_cache_key: tuple[Any, ...] | None = None
         self._state_cache_raw: bytes = b""
         self._state_cache_gzip: bytes = b""
         self.sim = self._new_sim(enter_draft=True)
+
+    def close(self) -> None:
+        self._stop_event.set()
+        with self.lock:
+            self._close_adapters()
 
     def get_replay_count(self) -> int:
         if self.external_replay is not None:
@@ -293,7 +305,7 @@ class SimulationController:
 
     def step_loop(self) -> None:
         next_deadline = time.perf_counter()
-        while True:
+        while not self._stop_event.is_set():
             try:
                 with self.lock:
                     spd = max(0.25, min(4.0, self.speed_mult))
@@ -313,7 +325,65 @@ class SimulationController:
                 time.sleep(0.05)
 
 
-CTRL = SimulationController()
+class RoomManager:
+    """多房間獨立模擬管理器：共單一 BotRegistry，非預設房間閒置逾時自動釋放記憶體。"""
+
+    def __init__(self, registry: BotRegistry) -> None:
+        self._lock = threading.Lock()
+        self.registry = registry
+        self.rooms: dict[str, SimulationController] = {}
+        self.max_rooms = max(2, int(os.environ.get("MAX_ROOMS", "32")))
+        self.idle_ttl_s = max(60.0, float(os.environ.get("ROOM_IDLE_TTL_S", "600")))
+
+    @staticmethod
+    def sanitize_room_id(raw: str | None) -> str:
+        s = re.sub(r"[^A-Za-z0-9_-]+", "", (raw or "").strip())[:24]
+        return s or "default"
+
+    def _prune_idle_locked(self, now: float) -> None:
+        expired = [
+            rid for rid, c in self.rooms.items()
+            if rid != "default" and (now - c.last_access) > self.idle_ttl_s
+        ]
+        for rid in expired:
+            c = self.rooms.pop(rid, None)
+            if c is not None:
+                c.close()
+
+    def get_or_create(self, raw_room_id: str | None = None) -> SimulationController | None:
+        rid = self.sanitize_room_id(raw_room_id)
+        now = time.time()
+        with self._lock:
+            self._prune_idle_locked(now)
+            ctrl = self.rooms.get(rid)
+            if ctrl is not None:
+                ctrl.last_access = now
+                return ctrl
+            if len(self.rooms) >= self.max_rooms:
+                return None
+            ctrl = SimulationController(registry=self.registry)
+            ctrl.last_access = now
+            self.rooms[rid] = ctrl
+            t = threading.Thread(target=ctrl.step_loop, name=f"room-{rid}", daemon=True)
+            t.start()
+            return ctrl
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self.rooms)
+
+    def close_room(self, raw_room_id: str) -> None:
+        rid = self.sanitize_room_id(raw_room_id)
+        with self._lock:
+            c = self.rooms.pop(rid, None)
+            if c is not None:
+                c.close()
+
+
+SHARED_REGISTRY = BotRegistry(ROOT)
+SHARED_REGISTRY.start_background_sync(interval_s=8.0)
+ROOMS = RoomManager(SHARED_REGISTRY)
+CTRL = ROOMS.get_or_create("default")
 
 
 _P2P_LOCK = threading.Lock()
@@ -367,74 +437,93 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
 
+    def _get_ctrl(self, parsed: Any = None) -> SimulationController | None:
+        raw_room = ""
+        if parsed is not None and getattr(parsed, "query", ""):
+            qs = parse_qs(parsed.query)
+            raw_room = str(qs.get("room", [""])[0] or "")
+        if not raw_room:
+            raw_room = str(self.headers.get("X-Room-Id", "") or "")
+        ctrl = ROOMS.get_or_create(raw_room or "default")
+        if ctrl is None:
+            self._send_json({"ok": False, "error": "伺服器房間數已達上限，請稍後再試"}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+        return ctrl
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         route = parsed.path
 
+        if route == "/healthz":
+            self._send_json({"ok": True, "rooms": ROOMS.count(), "max_rooms": ROOMS.max_rooms})
+            return
+
         if route == "/api/state":
+            ctrl = self._get_ctrl(parsed)
+            if ctrl is None:
+                return
             qs = parse_qs(parsed.query)
             req_viewer = qs.get("viewer_id", [None])[0]
             accept_gz = "gzip" in self.headers.get("Accept-Encoding", "").lower()
             if req_viewer:
-                with CTRL.lock:
-                    req_f = CTRL.sim.fighter_by_id.get(req_viewer)
-                    v_id = req_viewer if (CTRL.phase == "RUNNING" and req_f is not None and req_f.form.value != "ELIMINATED") else None
-                    snap = CTRL.sim.get_render_snapshot(viewer_id=v_id)
-                    snap["match_id"] = CTRL.match_id
-                    snap["phase"] = CTRL.phase
-                    snap["paused"] = CTRL.paused
-                    snap["speed"] = CTRL.speed_mult
-                    snap["schedule_mode"] = CTRL.schedule_mode
+                with ctrl.lock:
+                    req_f = ctrl.sim.fighter_by_id.get(req_viewer)
+                    v_id = req_viewer if (ctrl.phase == "RUNNING" and req_f is not None and req_f.form.value != "ELIMINATED") else None
+                    snap = ctrl.sim.get_render_snapshot(viewer_id=v_id)
+                    snap["match_id"] = ctrl.match_id
+                    snap["phase"] = ctrl.phase
+                    snap["paused"] = ctrl.paused
+                    snap["speed"] = ctrl.speed_mult
+                    snap["schedule_mode"] = ctrl.schedule_mode
                     snap["human_id"] = req_viewer
-                    snap["human_ids"] = sorted(f.id for f in CTRL.sim.fighters if f.is_human_controlled)
-                    snap["replay_count"] = CTRL.get_replay_count()
-                    if CTRL.phase == "DRAFT":
-                        snap["draft"] = CTRL.sim.get_draft_state(req_viewer)
+                    snap["human_ids"] = sorted(f.id for f in ctrl.sim.fighters if f.is_human_controlled)
+                    snap["replay_count"] = ctrl.get_replay_count()
+                    if ctrl.phase == "DRAFT":
+                        snap["draft"] = ctrl.sim.get_draft_state(req_viewer)
                 self._send_json(snap)
                 return
 
             cached_raw: bytes | None = None
             cached_gz: bytes | None = None
-            with CTRL.lock:
-                human_f = next((f for f in CTRL.sim.fighters if f.is_human_controlled), None)
+            with ctrl.lock:
+                human_f = next((f for f in ctrl.sim.fighters if f.is_human_controlled), None)
                 human_id = human_f.id if human_f else None
-                human_ids = sorted(f.id for f in CTRL.sim.fighters if f.is_human_controlled)
+                human_ids = sorted(f.id for f in ctrl.sim.fighters if f.is_human_controlled)
                 viewer_id = (
                     human_id
-                    if (CTRL.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
+                    if (ctrl.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
                     else None
                 )
                 cache_key = (
-                    CTRL.match_id,
-                    CTRL.sim.tick,
-                    CTRL.phase,
-                    CTRL.paused,
-                    CTRL.speed_mult,
+                    ctrl.match_id,
+                    ctrl.sim.tick,
+                    ctrl.phase,
+                    ctrl.paused,
+                    ctrl.speed_mult,
                     viewer_id,
                     tuple(human_ids),
-                    CTRL.get_replay_count(),
-                    CTRL.draft_fighter_id if CTRL.phase == "DRAFT" else "",
+                    ctrl.get_replay_count(),
+                    ctrl.draft_fighter_id if ctrl.phase == "DRAFT" else "",
                 )
-                if CTRL._state_cache_key == cache_key and CTRL._state_cache_raw:
-                    cached_raw = CTRL._state_cache_raw
-                    cached_gz = CTRL._state_cache_gzip
+                if ctrl._state_cache_key == cache_key and ctrl._state_cache_raw:
+                    cached_raw = ctrl._state_cache_raw
+                    cached_gz = ctrl._state_cache_gzip
                 else:
-                    snap = CTRL.sim.get_render_snapshot(viewer_id=viewer_id)
-                    snap["match_id"] = CTRL.match_id
-                    snap["phase"] = CTRL.phase
-                    snap["paused"] = CTRL.paused
-                    snap["speed"] = CTRL.speed_mult
-                    snap["schedule_mode"] = CTRL.schedule_mode
+                    snap = ctrl.sim.get_render_snapshot(viewer_id=viewer_id)
+                    snap["match_id"] = ctrl.match_id
+                    snap["phase"] = ctrl.phase
+                    snap["paused"] = ctrl.paused
+                    snap["speed"] = ctrl.speed_mult
+                    snap["schedule_mode"] = ctrl.schedule_mode
                     snap["human_id"] = human_id
                     snap["human_ids"] = human_ids
-                    snap["replay_count"] = CTRL.get_replay_count()
-                    if CTRL.phase == "DRAFT":
-                        snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
+                    snap["replay_count"] = ctrl.get_replay_count()
+                    if ctrl.phase == "DRAFT":
+                        snap["draft"] = ctrl.sim.get_draft_state(ctrl.draft_fighter_id)
                     raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     gz = gzip.compress(raw, compresslevel=4) if len(raw) > 1024 else b""
-                    CTRL._state_cache_key = cache_key
-                    CTRL._state_cache_raw = raw
-                    CTRL._state_cache_gzip = gz
+                    ctrl._state_cache_key = cache_key
+                    ctrl._state_cache_raw = raw
+                    ctrl._state_cache_gzip = gz
                     cached_raw = raw
                     cached_gz = gz
             try:
@@ -481,47 +570,53 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/bots":
-            with CTRL.lock:
-                preview = [e.to_public_dict() for e in CTRL.selected_roster]
-                cfg = CTRL.bot_config.to_dict()
-                phase = CTRL.phase
+            ctrl = self._get_ctrl(parsed)
+            if ctrl is None:
+                return
+            with ctrl.lock:
+                preview = [e.to_public_dict() for e in ctrl.selected_roster]
+                cfg = ctrl.bot_config.to_dict()
+                phase = ctrl.phase
             self._send_json({
-                "bots": CTRL.registry.list_bots(),
+                "bots": ctrl.registry.list_bots(),
                 "config": cfg,
                 "preview_seats": preview,
                 "phase": phase,
-                "background_status": CTRL.registry.status_summary(),
+                "background_status": ctrl.registry.status_summary(),
             })
             return
 
         if route == "/api/replay":
+            ctrl = self._get_ctrl(parsed)
+            if ctrl is None:
+                return
             qs = parse_qs(parsed.query)
             try:
                 idx = int(qs.get("index", ["0"])[0])
             except (TypeError, ValueError):
                 idx = 0
-            with CTRL.replay_lock:
-                with CTRL.lock:
-                    ext = CTRL.external_replay
-                    rec = CTRL.recorder
-                    match_id = CTRL.match_id
-                    speed_mult = CTRL.speed_mult
-                    schedule_mode = CTRL.schedule_mode
+            with ctrl.replay_lock:
+                with ctrl.lock:
+                    ext = ctrl.external_replay
+                    rec = ctrl.recorder
+                    match_id = ctrl.match_id
+                    speed_mult = ctrl.speed_mult
+                    schedule_mode = ctrl.schedule_mode
                     if ext is not None:
                         player = ext
                     elif rec is not None:
                         draft_len = len(rec.draft_ops)
                         if (
-                            CTRL._live_replay_player is None
-                            or CTRL._live_replay_match_id != match_id
-                            or CTRL._live_replay_draft_len != draft_len
+                            ctrl._live_replay_player is None
+                            or ctrl._live_replay_match_id != match_id
+                            or ctrl._live_replay_draft_len != draft_len
                         ):
-                            CTRL._live_replay_player = ActionReplayPlayer(rec.to_payload())
-                            CTRL._live_replay_match_id = match_id
-                            CTRL._live_replay_draft_len = draft_len
+                            ctrl._live_replay_player = ActionReplayPlayer(rec.to_payload())
+                            ctrl._live_replay_match_id = match_id
+                            ctrl._live_replay_draft_len = draft_len
                         else:
-                            CTRL._live_replay_player.sync_actions(rec.actions)
-                        player = CTRL._live_replay_player
+                            ctrl._live_replay_player.sync_actions(rec.actions)
+                        player = ctrl._live_replay_player
                     else:
                         player = None
                 if player is None or player.frame_count <= 0:
@@ -554,7 +649,8 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_POST(self) -> None:
-        route = urlsplit(self.path).path
+        parsed = urlsplit(self.path)
+        route = parsed.path
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except (TypeError, ValueError):
@@ -571,28 +667,6 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 payload = {}
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send_json({"error": "Invalid JSON"}, status=HTTPStatus.BAD_REQUEST)
-            return
-
-        if route == "/api/control":
-            with CTRL.lock:
-                if "paused" in payload:
-                    CTRL.paused = bool(payload["paused"])
-                if "speed" in payload:
-                    spd = _finite_float(payload["speed"], CTRL.speed_mult)
-                    CTRL.speed_mult = max(0.25, min(4.0, spd))
-                if "human_id" in payload:
-                    hid = payload["human_id"]
-                    CTRL.human_ids = {str(hid)} if hid else set()
-                    CTRL.sim.set_human_controls(CTRL.human_ids)
-                CTRL.invalidate_state_cache()
-            self._send_json({"ok": True})
-            return
-
-        if route == "/api/multi_human":
-            fids_raw = payload.get("fighter_ids", [])
-            fids = {str(x) for x in fids_raw if x} if isinstance(fids_raw, list) else set()
-            CTRL.set_human_controls(fids)
-            self._send_json({"ok": True, "human_ids": sorted(fids)})
             return
 
         if route == "/api/p2p/create":
@@ -657,20 +731,6 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
-        if route == "/api/reset":
-            mode = str(payload.get("schedule_mode", "STANDARD"))
-            enter_draft = bool(payload.get("enter_draft", True))
-            reroll_bots = payload.get("reroll_bots")
-            num_f = payload.get("num_fighters")
-            CTRL.reset(
-                schedule_mode=mode,
-                enter_draft=enter_draft,
-                reroll_bots=(bool(reroll_bots) if reroll_bots is not None else None),
-                num_fighters=(int(num_f) if isinstance(num_f, (int, float, str)) and str(num_f).strip().lstrip("-").isdigit() else None),
-            )
-            self._send_json({"ok": True})
-            return
-
         if route == "/api/protocol/regenerate":
             sync_comp = bool(payload.get("sync_competitors", True))
             sdk_path = build_arena_sdk(sync_competitors=sync_comp)
@@ -684,15 +744,55 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             })
             return
 
+        ctrl = self._get_ctrl(parsed)
+        if ctrl is None:
+            return
+
+        if route == "/api/control":
+            with ctrl.lock:
+                if "paused" in payload:
+                    ctrl.paused = bool(payload["paused"])
+                if "speed" in payload:
+                    spd = _finite_float(payload["speed"], ctrl.speed_mult)
+                    ctrl.speed_mult = max(0.25, min(4.0, spd))
+                if "human_id" in payload:
+                    hid = payload["human_id"]
+                    ctrl.human_ids = {str(hid)} if hid else set()
+                    ctrl.sim.set_human_controls(ctrl.human_ids)
+                ctrl.invalidate_state_cache()
+            self._send_json({"ok": True})
+            return
+
+        if route == "/api/multi_human":
+            fids_raw = payload.get("fighter_ids", [])
+            fids = {str(x) for x in fids_raw if x} if isinstance(fids_raw, list) else set()
+            ctrl.set_human_controls(fids)
+            self._send_json({"ok": True, "human_ids": sorted(fids)})
+            return
+
+        if route == "/api/reset":
+            mode = str(payload.get("schedule_mode", "STANDARD"))
+            enter_draft = bool(payload.get("enter_draft", True))
+            reroll_bots = payload.get("reroll_bots")
+            num_f = payload.get("num_fighters")
+            ctrl.reset(
+                schedule_mode=mode,
+                enter_draft=enter_draft,
+                reroll_bots=(bool(reroll_bots) if reroll_bots is not None else None),
+                num_fighters=(int(num_f) if isinstance(num_f, (int, float, str)) and str(num_f).strip().lstrip("-").isdigit() else None),
+            )
+            self._send_json({"ok": True})
+            return
+
         if route == "/api/bots/config":
             apply_if_draft = bool(payload.get("apply_if_draft", True))
-            res = CTRL.update_bot_config(payload, apply_if_draft=apply_if_draft)
+            res = ctrl.update_bot_config(payload, apply_if_draft=apply_if_draft)
             self._send_json({"ok": True, **res})
             return
 
         if route == "/api/bots/reroll":
             apply_if_draft = bool(payload.get("apply_if_draft", True))
-            seats = CTRL.reroll_prematch_roster(apply_if_draft=apply_if_draft)
+            seats = ctrl.reroll_prematch_roster(apply_if_draft=apply_if_draft)
             self._send_json({"ok": True, "preview_seats": seats})
             return
 
@@ -700,7 +800,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             filename = str(payload.get("filename", "uploaded_bot.py"))
             code = payload.get("code", "")
             display_name = str(payload.get("name", ""))
-            ok, res = CTRL.registry.upload_bot(filename=filename, code=code, display_name=display_name)
+            ok, res = ctrl.registry.upload_bot(filename=filename, code=code, display_name=display_name)
             status = HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST
             self._send_json(res, status=status)
             return
@@ -710,7 +810,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             filename = str(payload.get("filename", ""))
             display_name = str(payload.get("name", ""))
             auto_sync = bool(payload.get("auto_sync", False))
-            ok, res = CTRL.registry.fetch_bot(
+            ok, res = ctrl.registry.fetch_bot(
                 source=source,
                 filename=filename,
                 display_name=display_name,
@@ -721,42 +821,42 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/bots/rescan":
-            bots = CTRL.registry.rescan()
-            synced = CTRL.registry.sync_fetch_sources()
+            bots = ctrl.registry.rescan()
+            synced = ctrl.registry.sync_fetch_sources()
             self._send_json({
                 "ok": True,
-                "bots": CTRL.registry.list_bots() if synced else bots,
+                "bots": ctrl.registry.list_bots() if synced else bots,
                 "synced": synced,
-                "background_status": CTRL.registry.status_summary(),
+                "background_status": ctrl.registry.status_summary(),
             })
             return
 
         if route == "/api/bots/delete":
             bot_id = str(payload.get("bot_id", ""))
-            ok = CTRL.registry.delete_uploaded_bot(bot_id)
+            ok = ctrl.registry.delete_uploaded_bot(bot_id)
             self._send_json({"ok": ok}, status=(HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND))
             return
 
         if route == "/api/draft/reroll":
-            fid = str(payload.get("fighter_id", CTRL.draft_fighter_id))
-            with CTRL.lock:
-                CTRL.draft_fighter_id = fid
-                draft = CTRL.sim.reroll_power_draft(fid)
-                CTRL.invalidate_state_cache()
+            fid = str(payload.get("fighter_id", ctrl.draft_fighter_id))
+            with ctrl.lock:
+                ctrl.draft_fighter_id = fid
+                draft = ctrl.sim.reroll_power_draft(fid)
+                ctrl.invalidate_state_cache()
             self._send_json({"ok": True, "draft": draft})
             return
 
         if route == "/api/draft/select":
-            fid = str(payload.get("fighter_id", CTRL.draft_fighter_id))
+            fid = str(payload.get("fighter_id", ctrl.draft_fighter_id))
             pid = str(payload.get("power_id", ""))
             take_over = bool(payload.get("take_over", True))
-            ok = CTRL.select_and_start_draft(fid, pid, take_over)
+            ok = ctrl.select_and_start_draft(fid, pid, take_over)
             self._send_json({"ok": ok})
             return
 
         if route == "/api/draft/start":
             tid = payload.get("take_over_id")
-            CTRL.start_from_draft(str(tid) if tid else None)
+            ctrl.start_from_draft(str(tid) if tid else None)
             self._send_json({"ok": True})
             return
 
@@ -772,15 +872,15 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"error": f"Failed to load replay: {exc}"}, status=HTTPStatus.BAD_REQUEST)
                 return
-            with CTRL.replay_lock:
-                with CTRL.lock:
-                    CTRL.paused = True
-                    CTRL.phase = "RUNNING"
-                    CTRL.match_id += 1
-                    CTRL.schedule_mode = str(data.get("schedule_mode", CTRL.schedule_mode))
-                    CTRL.external_replay = player
-                    CTRL._live_replay_player = None
-                    CTRL.invalidate_state_cache()
+            with ctrl.replay_lock:
+                with ctrl.lock:
+                    ctrl.paused = True
+                    ctrl.phase = "RUNNING"
+                    ctrl.match_id += 1
+                    ctrl.schedule_mode = str(data.get("schedule_mode", ctrl.schedule_mode))
+                    ctrl.external_replay = player
+                    ctrl._live_replay_player = None
+                    ctrl.invalidate_state_cache()
             self._send_json({"ok": True, "replay_count": player.frame_count, "meta": player.meta})
             return
 
@@ -811,19 +911,19 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     target_x=tx_val if math.isfinite(tx_val) else None,
                     target_y=ty_val if math.isfinite(ty_val) else None,
                 )
-                with CTRL.lock:
-                    CTRL.sim.submit_human_action(str(fid), act)
+                with ctrl.lock:
+                    ctrl.sim.submit_human_action(str(fid), act)
             self._send_json({"ok": True})
             return
 
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
 
-def main(host: str = "127.0.0.1", port: int = 8765) -> None:
-    t = threading.Thread(target=CTRL.step_loop, daemon=True)
-    t.start()
-    httpd = ReusableThreadingHTTPServer((host, port), ArenaHandler)
-    print(f"《變身大亂鬥》2.5D 觀察窗伺服器已啟動：http://{host}:{port}")
+def main(host: str | None = None, port: int | None = None) -> None:
+    bind_port = port if port is not None else int(os.environ.get("PORT", "8765"))
+    bind_host = host if host is not None else (os.environ.get("HOST") or ("0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"))
+    httpd = ReusableThreadingHTTPServer((bind_host, bind_port), ArenaHandler)
+    print(f"《變身大亂鬥》2.5D 觀察窗伺服器已啟動：http://{bind_host}:{bind_port}")
     httpd.serve_forever()
 
 

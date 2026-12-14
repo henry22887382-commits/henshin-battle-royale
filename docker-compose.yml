@@ -1,0 +1,32 @@
+services:
+  game:
+    build: .
+    container_name: henshin-arena
+    restart: unless-stopped
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8765
+      - MAX_ROOMS=32
+      - ROOM_IDLE_TTL_S=600
+    expose:
+      - "8765"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: henshin-caddy
+    restart: unless-stopped
+    depends_on:
+      - game
+    environment:
+      - GAME_DOMAIN=${GAME_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

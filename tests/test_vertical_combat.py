@@ -405,6 +405,26 @@ def test_casual_bot_registry_and_multi_human_controls() -> None:
     assert sim.fighter_by_id["f_2"].x < x2_before
 
 
+def test_multi_room_isolation() -> None:
+    """驗證 RoomManager 多房間隔離與安全關閉釋放。"""
+    import server
+
+    ctrl_a = server.ROOMS.get_or_create("ROOM_A")
+    ctrl_b = server.ROOMS.get_or_create("ROOM_B")
+    assert ctrl_a is not None and ctrl_b is not None
+    assert ctrl_a is not ctrl_b
+    assert ctrl_a.sim is not ctrl_b.sim
+
+    ctrl_a.reset(num_fighters=2, enter_draft=False)
+    assert len(ctrl_a.sim.fighters) == 2
+    assert len(ctrl_b.sim.fighters) == 6
+
+    server.ROOMS.close_room("ROOM_A")
+    server.ROOMS.close_room("ROOM_B")
+    server.ROOMS.close_room("default")
+    server.SHARED_REGISTRY.stop_background_sync()
+
+
 if __name__ == "__main__":
     test_jump_and_fly_cooldowns_at_least_10s()
     test_roof_landing_unifies_to_ground_and_same_roof_melee_hits()
@@ -416,4 +436,5 @@ if __name__ == "__main__":
     test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor()
     test_surf_and_glide_skills_without_untargetable()
     test_casual_bot_registry_and_multi_human_controls()
+    test_multi_room_isolation()
     print("ALL VERTICAL COMBAT TESTS PASSED!")
