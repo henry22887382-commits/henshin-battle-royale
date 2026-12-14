@@ -495,17 +495,17 @@
 
 <script src="/vendor/three.min.js"></script>
 <script src="/art/voxel_core.js?v=2"></script>
-<script src="/art/props.js?v=2"></script>
+<script src="/art/props.js?v=4"></script>
 <script src="/art/models.js?v=12"></script>
-<script src="/art/map_builder.js?v=7"></script>
+<script src="/art/map_builder.js?v=10"></script>
 <script src="/art/vfx/core.js?v=7"></script>
 <script src="/art/vfx/elements.js?v=11"></script>
 <script src="/art/vfx/melee.js?v=11"></script>
 <script src="/art/vfx/rules_aura.js?v=11"></script>
 <script src="/art/vfx/projectiles_env.js?v=4"></script>
-<script src="/art/vfx/dispatcher.js?v=11"></script>
+<script src="/art/vfx/dispatcher.js?v=12"></script>
 <script src="/art/animator.js?v=9"></script>
-<script src="/art/engine.js?v=13"></script>
+<script src="/art/engine.js?v=15"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
 const container = document.getElementById("webgl-container");
@@ -566,11 +566,10 @@ function triggerShake(amount, wx, wy) {
   shakeIntensity = Math.min(2.6, Math.max(shakeIntensity, amount * falloff));
 }
 
-function updateCamera() {
-  const aspect = container.clientWidth / Math.max(1, container.clientHeight);
-  camera.aspect = aspect;
-  camera.updateProjectionMatrix();
+let cachedCanvasRect = null;
+const _mouseHitVec = new THREE.Vector3();
 
+function updateCamera() {
   const sx = shakeIntensity > 0.02 ? (Math.random() - 0.5) * shakeIntensity : 0;
   const sz = shakeIntensity > 0.02 ? (Math.random() - 0.5) * shakeIntensity : 0;
   const dist = Math.max(16, camViewSize / Math.tan(21 * Math.PI / 180));
@@ -592,6 +591,7 @@ function onResize() {
   hudW = w;
   hudH = h;
   art.resize(w, h);
+  cachedCanvasRect = renderer.domElement.getBoundingClientRect();
   hudCanvas.width = Math.round(w * dpr);
   hudCanvas.height = Math.round(h * dpr);
   hudCanvas.style.width = w + "px";
@@ -604,7 +604,7 @@ onResize();
 
 function updateMouseWorld(clientX, clientY) {
   lastPointerPos = { x: clientX, y: clientY };
-  const rect = renderer.domElement.getBoundingClientRect();
+  const rect = cachedCanvasRect || renderer.domElement.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
   mouseNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   mouseNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -616,9 +616,8 @@ function updateMouseWorld(clientX, clientY) {
     if (cf && cf.elev > 0.1) aimPlaneY = cf.elev;
   }
   groundPlane.constant = -aimPlaneY;
-  const hit = new THREE.Vector3();
-  if (raycaster.ray.intersectPlane(groundPlane, hit)) {
-    mouseWorldPos = { x: hit.x, y: hit.z };
+  if (raycaster.ray.intersectPlane(groundPlane, _mouseHitVec)) {
+    mouseWorldPos = { x: _mouseHitVec.x, y: _mouseHitVec.z };
   }
 }
 

@@ -37,6 +37,22 @@ from engine.pools import (
     get_starter_powers,
 )
 from engine.skills import ARMOR_HANDLERS, FINISHER_HANDLERS, POWER_HANDLERS
+from engine.world_behaviors import (
+    DEVICE_STEP_HANDLERS,
+    DEVICE_TICK_HANDLERS,
+    DEVICE_TRIGGER_HANDLERS,
+    TERRAIN_REACTION_HANDLERS,
+)
+from engine.world_objects import (
+    DEVICE_DEFS,
+    OBSTACLE_DEFS,
+    TERRAIN_DEFS,
+    get_device_def,
+    get_obstacle_def,
+    get_terrain_def,
+    obstacle_passable_underneath,
+    sample_obstacle_surface_elev,
+)
 
 TICK_RATE = 20
 HUMAN_DELAY_TICKS = 3  # 150ms 模擬人腦延遲
@@ -123,6 +139,9 @@ class GameSimulation:
         self._ter_grid_key: tuple[int, int, int] = (-1, -1, -1)
         self._steam_terrains: list[TerrainPatch] = []
         self._dev_by_id: dict[str, Device] = {d.id: d for d in self.arena.devices}
+        self._dev_grid: dict[tuple[int, int], list[Device]] = {}
+        self._dev_version: int = 0
+        self._dev_grid_version: int = -1
         self._known_vms_cache: list[dict[str, Any]] = [
             {"id": vm.id, "x": round(vm.x, 2), "y": round(vm.y, 2)}
             for vm in self.arena.vending_machines
@@ -211,7 +230,9 @@ class GameSimulation:
         for ter in self.arena.terrains:
             if ter.kind == kind and ter.ttl_ticks > 0 and (ter.x - x) ** 2 + (ter.y - y) ** 2 <= 6.25:
                 ter.ttl_ticks = max(ter.ttl_ticks, ttl_ticks)
-                ter.radius = max(ter.radius, radius)
+                if radius > ter.radius:
+                    ter.radius = radius
+                    self._ter_version += 1
                 if owner_id:
                     ter.owner_id = owner_id
                 return
@@ -221,6 +242,71 @@ class GameSimulation:
             self.arena.terrains.remove(oldest)
         self.arena.terrains.append(TerrainPatch(self._next_id("ter"), kind, x, y, radius, ttl_ticks=ttl_ticks, owner_id=owner_id))
         self._ter_version += 1
+
+    def _fighter_by_id(self, fid: str | None) -> Fighter | None:
+        return self.fighter_by_id.get(fid) if fid else None
+
+    def _ensure_dev_grid(self) -> None:
+        if self._dev_grid_version == self._dev_version:
+            return
+        grid: dict[tuple[int, int], list[Device]] = {}
+        cell = 20.0
+        for dev in self.arena.devices:
+            pad = dev.radius + 2.0
+            gx0 = int((dev.x - pad) // cell)
+            gx1 = int((dev.x + pad) // cell)
+            gy0 = int((dev.y - pad) // cell)
+            gy1 = int((dev.y + pad) // cell)
+            for gx in range(gx0, gx1 + 1):
+                for gy in range(gy0, gy1 + 1):
+                    b = grid.get((gx, gy))
+                    if b is None:
+                        grid[(gx, gy)] = [dev]
+                    else:
+                        b.append(dev)
+        self._dev_grid = grid
+        self._dev_by_id = {d.id: d for d in self.arena.devices}
+        self._dev_grid_version = self._dev_version
+
+    def _query_dev_box(self, min_x: float, max_x: float, min_y: float, max_y: float) -> list[Device]:
+        self._ensure_dev_grid()
+        cell = 20.0
+        gx0 = int(min_x // cell)
+        gx1 = int(max_x // cell)
+        gy0 = int(min_y // cell)
+        gy1 = int(max_y // cell)
+        if gx0 == gx1 and gy0 == gy1:
+            return self._dev_grid.get((gx0, gy0), [])
+        seen: set[int] = set()
+        out: list[Device] = []
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                for dev in self._dev_grid.get((gx, gy), ()):
+                    did = id(dev)
+                    if did not in seen:
+                        seen.add(did)
+                        out.append(dev)
+        return out
+
+    def _explode_device(
+        self,
+        dev: Device,
+        radius: float,
+        damage: float,
+        element: Element,
+        push: float,
+        label: str,
+        color: str,
+        owner_id: str | None = None,
+    ) -> None:
+        if dev in self.arena.devices:
+            self.arena.devices.remove(dev)
+            self._dev_version += 1
+        self._emit_vfx({"kind": "EXPLOSION", "x": dev.x, "y": dev.y, "z": 0, "r": radius, "color": color, "ttl": 16, "max_ttl": 16})
+        attacker = self._fighter_by_id(owner_id)
+        self._aoe_hit(attacker, dev.x, dev.y, radius, damage, element, push_force=push, is_3d=True, destruct_mult=2.0)
+        self._trigger_element_on_area(dev.x, dev.y, radius * 0.9, element, owner_id=owner_id)
+        self.add_event("DEVICE_BOOM", f"{label}引發大範圍衝擊！", dev.x, dev.y, color)
 
     def _find_safe_spawn(self, x: float, y: float) -> tuple[float, float]:
         x = max(6.0, min(MAP_SIZE - 6.0, x))
@@ -721,34 +807,98 @@ class GameSimulation:
                         out.append(obs)
         return out
 
-    def _surface_elevation_at(self, px: float, py: float) -> float:
-        """查詢 (px, py) 腳下可站立高處（建築屋頂 / 高牆 / 掩體頂）的高度；樹木不可站立。"""
+    def _surface_elevation_at(self, px: float, py: float, cur_elev: float | None = None) -> float:
+        """查詢 (px, py) 腳下可站立高處（建築屋頂 / 階梯高台 / 斜坡 / 天橋 / 掩體頂）的高度。"""
         self._ensure_obs_grid()
         best = 0.0
         for obs in self._obs_grid.get((int(px // 20.0), int(py // 20.0)), ()):
-            if obs.kind == "TREE":
+            o_def = get_obstacle_def(obs.kind)
+            if not o_def.standable:
                 continue
             if abs(px - obs.x) <= obs.width * 0.5 + 0.45 and abs(py - obs.y) <= obs.height * 0.5 + 0.45:
-                if obs.elev_h > best:
-                    best = obs.elev_h
+                # 若在高架天橋下方行走，不強制吸上橋面
+                if cur_elev is not None and obstacle_passable_underneath(obs, cur_elev):
+                    continue
+                surf_h = sample_obstacle_surface_elev(obs, px, py)
+                if cur_elev is not None and surf_h > cur_elev + 1.35:
+                    continue
+                if surf_h > best:
+                    best = surf_h
         return best
 
-    def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0, mobility_kind: str = "FLY") -> bool:
+    def _launch_air_layer(self, f: Fighter, kind: str, dur: int, max_stack_base: float = 5.4) -> None:
+        """統一升空：僅飛行（kind=='FLY'）允許在空中疊層二段飛；跳躍與墜擊僅從腳下實地/屋頂起跳。"""
+        cur_h = self._fighter_air_elev(f)
+        stacked = (kind == "FLY" and f.z_layer == ZLayer.AIR and cur_h > f.standing_elev + 0.6)
+        f.fall_start_elev = min(max_stack_base, cur_h) if stacked else f.standing_elev
+        f.z_layer = ZLayer.AIR
+        f.z_mobility_kind = kind
+        f.z_air_timer = dur
+        f.z_air_max = dur
+        if stacked:
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": 1, "r": 2.8,
+                "element": "WIND", "color": "#bae6fd", "ttl": 10, "max_ttl": 10,
+            })
+
+    def _fighter_air_elev(self, f: Fighter) -> float:
+        """統一的真實 3D 高度計算（後端碰撞防穿模與前端 3D 渲染 100% 共用，杜絕穿模進大樓）。"""
+        if f.z_layer != ZLayer.AIR or f.z_air_timer <= 0 or f.z_air_max <= 0:
+            return f.standing_elev
+        prog = max(0.0, min(1.0, 1.0 - (f.z_air_timer / f.z_air_max)))
+        base_h = f.fall_start_elev
+        if f.z_mobility_kind == "FALL":
+            target_h = self._surface_elevation_at(f.x, f.y)
+            return target_h + max(0.0, base_h - target_h) * (1.0 - prog * prog)
+        if f.z_mobility_kind == "JUMP":
+            arc_h = base_h + 4.5 * math.sin(math.pi * prog)
+            if prog > 0.45:
+                roof_h = self._surface_elevation_at(f.x, f.y)
+                if roof_h > 0.1 and arc_h <= roof_h + 0.2 and base_h + 4.4 >= roof_h:
+                    return max(arc_h, roof_h)
+            return max(f.standing_elev, arc_h)
+        # FLY（偽 3D 分層）：單段平地巡航 4.8m，從 4.2m 附樓／天橋／高台二段起飛達 9.0m 登頂主樓，絕不穿模也不離地過高
+        cruise_h = base_h + 4.8
+        if prog < 0.16:
+            t = prog / 0.16
+            return base_h + (cruise_h - base_h) * (1.0 - (1.0 - t) * (1.0 - t))
+        if prog > 0.84:
+            t = (prog - 0.84) / 0.16
+            target_h = self._surface_elevation_at(f.x, f.y)
+            return target_h + (cruise_h - target_h) * (1.0 - t * t)
+        return cruise_h
+
+    def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0, mobility_kind: str = "FLY", air_elev: float | None = None) -> bool:
         self._ensure_obs_grid()
+        eff_elev = standing_elev if air_elev is None else air_elev
         for obs in self._obs_grid.get((int(px // 20.0), int(py // 20.0)), ()):
             if abs(px - obs.x) <= obs.width * 0.5 + 0.7 and abs(py - obs.y) <= obs.height * 0.5 + 0.7:
+                o_def = get_obstacle_def(obs.kind)
                 if z_layer == ZLayer.AIR:
-                    if obs.kind == "TREE":
+                    if o_def.blocks_air:
                         return True
-                    # 普通跳躍僅能越過/登上相對高度 <= 4.2m 的平台；高樓須靠飛行或階梯分層跳躍
-                    if mobility_kind == "JUMP" and obs.elev_h > standing_elev + 4.2:
+                    if obstacle_passable_underneath(obs, eff_elev):
+                        continue
+                    surf_h = sample_obstacle_surface_elev(obs, px, py)
+                    # 真 3D 防穿模：空中角色尚未爬升到超過建築／高台頂面時，會被外牆擋住，絕不穿模進大樓！
+                    if air_elev is not None:
+                        if eff_elev < surf_h - 0.55:
+                            return True
+                        continue
+                    if mobility_kind == "JUMP" and surf_h > standing_elev + 4.2:
                         return True
+                    continue
+                # 高架天橋下方淨空足夠即可自由穿行
+                if obstacle_passable_underneath(obs, standing_elev):
                     continue
                 if ignore_low and not obs.is_high:
                     continue
-                # 已站在等高或更高屋頂上時，可在該屋頂自由移動
-                if standing_elev >= obs.elev_h - 0.5 and obs.kind != "TREE":
-                    continue
+                if o_def.standable:
+                    surf_h = sample_obstacle_surface_elev(obs, px, py)
+                    if o_def.is_ramp and surf_h <= standing_elev + 1.25:
+                        continue
+                    if standing_elev >= surf_h - 0.55:
+                        continue
                 return True
         return False
 
@@ -760,7 +910,7 @@ class GameSimulation:
         ignore_low: bool = False,
         slide: bool = True,
     ) -> bool:
-        """安全位移輔助：分段碰撞檢測，防止任何突進/閃避/擊退穿牆卡死，並處理登頂與下屋頂平滑落回。"""
+        """安全位移輔助：分段碰撞檢測，支援斜坡平滑爬升、天橋上下通行、真 3D 飛行防穿模與下屋頂平滑落回。"""
         dist = math.hypot(dx, dy)
         if dist < 1e-4:
             return False
@@ -768,17 +918,18 @@ class GameSimulation:
         sx = dx / steps
         sy = dy / steps
         hit_wall = False
+        cur_air = self._fighter_air_elev(f) if f.z_layer == ZLayer.AIR else None
         for _ in range(steps):
             cand_x = max(2.0, min(MAP_SIZE - 2.0, f.x + sx))
             cand_y = max(2.0, min(MAP_SIZE - 2.0, f.y + sy))
             if slide:
                 moved_any = False
-                if not self._is_blocked(cand_x, f.y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
+                if not self._is_blocked(cand_x, f.y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind, air_elev=cur_air):
                     f.x = cand_x
                     moved_any = True
                 else:
                     hit_wall = True
-                if not self._is_blocked(f.x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
+                if not self._is_blocked(f.x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind, air_elev=cur_air):
                     f.y = cand_y
                     moved_any = True
                 else:
@@ -786,23 +937,31 @@ class GameSimulation:
                 if not moved_any:
                     break
             else:
-                if self._is_blocked(cand_x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind):
+                if self._is_blocked(cand_x, cand_y, f.z_layer, ignore_low=ignore_low, standing_elev=f.standing_elev, mobility_kind=f.z_mobility_kind, air_elev=cur_air):
                     hit_wall = True
                     break
                 f.x = cand_x
                 f.y = cand_y
+            # 地面行走時即時貼合斜坡/台階高度
+            if f.z_air_timer <= 0:
+                surf_h = self._surface_elevation_at(f.x, f.y, cur_elev=f.standing_elev)
+                if surf_h > 0.05:
+                    f.standing_elev = surf_h
         # 若原本站在高處屋頂，但已走出屋頂邊緣且無滯空倒數，進入短暫平順下墜弧度
         if f.standing_elev > 0.0:
-            new_elev = self._surface_elevation_at(f.x, f.y)
+            new_elev = self._surface_elevation_at(f.x, f.y, cur_elev=f.standing_elev)
             if new_elev <= 0.1:
                 prev_elev = f.standing_elev
                 f.standing_elev = 0.0
                 if f.z_air_timer <= 0:
-                    f.z_layer = ZLayer.AIR
-                    f.z_air_timer = 8
-                    f.z_air_max = 8
-                    f.fall_start_elev = prev_elev
-                    f.z_mobility_kind = "FALL"
+                    if prev_elev > 1.2:
+                        f.z_layer = ZLayer.AIR
+                        f.z_air_timer = 8
+                        f.z_air_max = 8
+                        f.fall_start_elev = prev_elev
+                        f.z_mobility_kind = "FALL"
+                    else:
+                        f.z_layer = ZLayer.GROUND
             else:
                 f.standing_elev = new_elev
         return hit_wall
@@ -820,31 +979,66 @@ class GameSimulation:
             if self._is_blocked(f.x, f.y, ZLayer.GROUND):
                 f.x, f.y = self._find_safe_spawn(f.x, f.y)
 
-    def _line_blocked_by_obstacle(self, x1: float, y1: float, x2: float, y2: float, high_only: bool = True) -> bool:
+    def _line_blocked_by_obstacle(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        high_only: bool = True,
+        ray_elev: float = 0.0,
+    ) -> bool:
+        """解析 Slab 線段-AABB 視線遮擋檢測（支援 3D 高度越過較矮掩體與天橋下方視線）。"""
         min_x = min(x1, x2)
         max_x = max(x1, x2)
         min_y = min(y1, y2)
         max_y = max(y1, y2)
-        candidates = []
+        dx = x2 - x1
+        dy = y2 - y1
+        inv_dx = (1.0 / dx) if abs(dx) > 1e-8 else None
+        inv_dy = (1.0 / dy) if abs(dy) > 1e-8 else None
+
         for obs in self._query_obs_box(min_x, max_x, min_y, max_y):
             if high_only and not obs.is_high:
                 continue
+            if ray_elev > 0.5 and obs.elev_h <= ray_elev - 0.4:
+                continue
+            if obstacle_passable_underneath(obs, ray_elev):
+                continue
             hw = obs.width * 0.5
             hh = obs.height * 0.5
-            if obs.x + hw < min_x or obs.x - hw > max_x or obs.y + hh < min_y or obs.y - hh > max_y:
+            ox0, ox1 = obs.x - hw, obs.x + hw
+            oy0, oy1 = obs.y - hh, obs.y + hh
+            if ox1 < min_x or ox0 > max_x or oy1 < min_y or oy0 > max_y:
                 continue
-            candidates.append(obs)
-        if not candidates:
-            return False
 
-        steps = 8
-        for s in range(1, steps):
-            t = s / steps
-            px = x1 + (x2 - x1) * t
-            py = y1 + (y2 - y1) * t
-            for obs in candidates:
-                if abs(px - obs.x) <= obs.width * 0.5 and abs(py - obs.y) <= obs.height * 0.5:
-                    return True
+            tmin, tmax = 0.0, 1.0
+            if inv_dx is None:
+                if x1 < ox0 or x1 > ox1:
+                    continue
+            else:
+                tx1 = (ox0 - x1) * inv_dx
+                tx2 = (ox1 - x1) * inv_dx
+                if tx1 > tx2:
+                    tx1, tx2 = tx2, tx1
+                tmin = max(tmin, tx1)
+                tmax = min(tmax, tx2)
+                if tmin > tmax:
+                    continue
+            if inv_dy is None:
+                if y1 < oy0 or y1 > oy1:
+                    continue
+            else:
+                ty1 = (oy0 - y1) * inv_dy
+                ty2 = (oy1 - y1) * inv_dy
+                if ty1 > ty2:
+                    ty1, ty2 = ty2, ty1
+                tmin = max(tmin, ty1)
+                tmax = min(tmax, ty2)
+                if tmin > tmax:
+                    continue
+            if tmax > 0.02 and tmin < 0.98:
+                return True
         return False
 
     def _damage_obstacles_in_area(
@@ -868,6 +1062,7 @@ class GameSimulation:
             dy = cy - near_y
             if dx * dx + dy * dy <= radius * radius:
                 obs.hp = 0.0 if force_destroy else (obs.hp - dmg * destruct_mult)
+                self._obs_version += 1
                 if obs.hp <= 0.0:
                     removed.append(obs)
         if removed:
@@ -933,7 +1128,8 @@ class GameSimulation:
             if self._is_stealthed(other) and d > xray_r:
                 if other.stealth_ticks > 0 or d > 8.0:
                     continue
-            blocked = self._line_blocked_by_obstacle(f.x, f.y, other.x, other.y, high_only=True)
+            viewer_h = f.standing_elev if f.standing_elev > 0.1 else (4.2 if f.z_layer == ZLayer.AIR else 0.0)
+            blocked = self._line_blocked_by_obstacle(f.x, f.y, other.x, other.y, high_only=True, ray_elev=viewer_h)
             if not blocked:
                 blocked = self._line_blocked_by_steam(f.x, f.y, other.x, other.y)
             if blocked and d > xray_r:
@@ -998,7 +1194,8 @@ class GameSimulation:
                     "r": round(sr, 2),
                     "eta_ticks": int(ps.get("delay", 0)),
                 })
-        for dev in self.arena.devices:
+        dev_cands = self._query_dev_box(f.x - vis_r - 6.5, f.x + vis_r + 6.5, f.y - vis_r - 6.5, f.y + vis_r + 6.5)
+        for dev in dev_cands:
             if dev.kind == "CAR" and dev.triggered and dev.fuse_ticks > 0:
                 if (dev.x - f.x) ** 2 + (dev.y - f.y) ** 2 <= (vis_r + 6.5) ** 2:
                     visible_warnings.append({
@@ -1041,8 +1238,8 @@ class GameSimulation:
             if (d.x - f.x) ** 2 + (d.y - f.y) ** 2 <= vis_r2
         ]
         visible_devices = [
-            {"id": dev.id, "kind": dev.kind, "x": round(dev.x, 2), "y": round(dev.y, 2), "triggered": dev.triggered}
-            for dev in self.arena.devices
+            {"id": dev.id, "kind": dev.kind, "x": round(dev.x, 2), "y": round(dev.y, 2), "triggered": dev.triggered, "cd": dev.cooldown_ticks}
+            for dev in dev_cands
             if (dev.x - f.x) ** 2 + (dev.y - f.y) ** 2 <= vis_r2
         ]
         vm_r2 = (vis_r * 1.4) ** 2
@@ -1072,6 +1269,8 @@ class GameSimulation:
             for t in ter_cands
             if (t.x - f.x) ** 2 + (t.y - f.y) ** 2 <= (vis_r + t.radius) ** 2
         ]
+
+        pend_r, pend_sc = self._pending_preview_meta(f)
 
         return {
             "tick": self.tick,
@@ -1123,8 +1322,8 @@ class GameSimulation:
                 "invuln_ticks": f.invuln_ticks,
                 "pending_finisher_id": f.pending_finisher_id,
                 "pending_finisher_pose": FINISHER_POOL[f.pending_finisher_id].prep_pose if f.pending_finisher_id in FINISHER_POOL else "",
-                "pending_aoe_radius": round(self._pending_preview_meta(f)[0], 2),
-                "pending_self_centered": self._pending_preview_meta(f)[1],
+                "pending_aoe_radius": round(pend_r, 2),
+                "pending_self_centered": pend_sc,
                 "pending_finisher_ticks": f.pending_finisher_ticks,
                 "apm_remaining": apm_remaining,
                 "vision_radius": round(vis_r, 1),
@@ -1451,23 +1650,38 @@ class GameSimulation:
     def _apply_terrain_effects(self, f: Fighter) -> None:
         if f.z_layer == ZLayer.AIR:
             return
-        self._ensure_ter_grid()
-        for ter in self._ter_grid.get((int(f.x // 20.0), int(f.y // 20.0)), ()):
-            dx = f.x - ter.x
-            dy = f.y - ter.y
-            if dx * dx + dy * dy <= ter.radius * ter.radius:
-                if ter.kind == "WATER":
-                    self._apply_status(f, StatusType.WET, 60)
-                elif ter.kind == "FIRE":
+        # 站在架高木棧橋/天橋上（高度 >= 1.2m）不踩踏橋下水窪/火地
+        if f.standing_elev < 1.2:
+            self._ensure_ter_grid()
+            for ter in self._ter_grid.get((int(f.x // 20.0), int(f.y // 20.0)), ()):
+                dx = f.x - ter.x
+                dy = f.y - ter.y
+                if dx * dx + dy * dy <= ter.radius * ter.radius:
+                    t_def = get_terrain_def(ter.kind)
+                    if t_def is None:
+                        continue
                     is_own = bool(ter.owner_id and ter.owner_id == f.id)
-                    if not is_own:
-                        self._apply_status(f, StatusType.BURN, 50)
-                    self._apply_damage(f, 0.35 * (0.30 if is_own else 1.0), None, Element.FIRE)
-                elif ter.kind == "POISON_CLOUD":
-                    is_own = bool(ter.owner_id and ter.owner_id == f.id)
-                    if not is_own:
-                        self._apply_status(f, StatusType.POISON, 60)
-                    self._apply_damage(f, 0.25 * (0.30 if is_own else 1.0), None, Element.NONE)
+                    if t_def.applies_status is not None and (not is_own or t_def.dot_damage <= 0.0):
+                        self._apply_status(f, t_def.applies_status, t_def.status_duration)
+                    if t_def.dot_damage > 0.0:
+                        elem = Element.FIRE if ter.kind == "FIRE" else Element.NONE
+                        self._apply_damage(f, t_def.dot_damage * (0.30 if is_own else 1.0), None, elem)
+                    if t_def.freeze_rate > 0.0 and not is_own:
+                        self._add_freeze_progress(f, t_def.freeze_rate)
+
+        # 腳下互動裝置踩踏觸發（彈跳氣墊 / 充能信標 / 蒸汽噴口，O(1) 空間格查詢）
+        self._ensure_dev_grid()
+        for dev in list(self._dev_grid.get((int(f.x // 20.0), int(f.y // 20.0)), ())):
+            if dev.cooldown_ticks > 0 or abs(f.standing_elev - dev.elev_h) > 1.5:
+                continue
+            d_def = get_device_def(dev.kind)
+            if d_def and d_def.trigger_on_step:
+                dx = f.x - dev.x
+                dy = f.y - dev.y
+                if dx * dx + dy * dy <= (dev.radius + 0.6) ** 2:
+                    step_fn = DEVICE_STEP_HANDLERS.get(dev.kind)
+                    if step_fn is not None:
+                        step_fn(self, dev, f)
 
     def _execute_action(self, f: Fighter, act: BotAction) -> None:
         atype = act.action
@@ -1567,22 +1781,23 @@ class GameSimulation:
             if self._has_z_mobility(f) and not (pfin_cur and pfin_cur.prep_jump_air):
                 if f.z_air_timer > 0:
                     if f.z_mobility_kind == "FLY":
+                        cur_h = self._fighter_air_elev(f)
                         f.z_mobility_kind = "FALL"
-                        f.fall_start_elev = max(f.standing_elev, 3.6)
-                        f.z_air_timer = 6
-                        f.z_air_max = 6
+                        f.fall_start_elev = max(f.standing_elev, cur_h)
+                        f.z_air_timer = 8
+                        f.z_air_max = 8
                         f.z_mobility_cd = 10
-                    return
-                if f.z_mobility_cd > 0:
+                        return
+                    # 僅飛行能力可在 JUMP 滯空時接力空中二段飛（非飛行跳躍不可踩空氣二段跳）
+                    if not self._is_flyer_mobility(f) or f.z_mobility_cd > 0:
+                        return
+                elif f.z_mobility_cd > 0:
                     return
                 was_ground = (f.z_layer == ZLayer.GROUND)
                 is_fly = self._is_flyer_mobility(f)
                 p_def_z = POWER_POOL[f.driver.equipped_power]
-                f.z_mobility_kind = "FLY" if is_fly else "JUMP"
                 dur = p_def_z.fly_duration if is_fly else 18
-                f.z_layer = ZLayer.AIR
-                f.z_air_timer = dur
-                f.z_air_max = dur
+                self._launch_air_layer(f, "FLY" if is_fly else "JUMP", dur)
                 f.z_mobility_cd = 12 if is_fly else 24
                 if was_ground:
                     elem_str = p_def_z.fly_takeoff_element.value
@@ -2004,10 +2219,7 @@ class GameSimulation:
         if fin.prep_jump_air:
             if fin.is_enchant and self._primary_weapon_armor(f):
                 self._apply_weapon_enchant(f, fin.id, fin.element, fin.applies_status, fin.status_duration)
-            f.z_layer = ZLayer.AIR
-            f.z_air_timer = fin.prep_ticks
-            f.z_air_max = fin.prep_ticks
-            f.z_mobility_kind = "JUMP"
+            self._launch_air_layer(f, "JUMP", fin.prep_ticks)
             f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
             self._emit_vfx({
                 "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 4.2,
@@ -2115,6 +2327,27 @@ class GameSimulation:
     ) -> None:
         fx, fy = dir_override if dir_override else (owner.facing_x, owner.facing_y)
         ttl = max(4, int(round(max_range / max(0.5, speed))))
+        start_elev = self._fighter_air_elev(owner)
+        vz = 0.0
+        if is_3d:
+            # 3D 彈道自動朝射線方向內最近目標計算垂直俯仰速度（屋頂/高空對地或地對空皆真實斜射！）
+            best_d = max_range + 2.0
+            target_elev: float | None = None
+            for other in self.fighters:
+                if other.id == owner.id or other.form == FormState.ELIMINATED:
+                    continue
+                dx, dy = other.x - owner.x, other.y - owner.y
+                d = math.hypot(dx, dy)
+                if 0.5 < d < best_d and (dx * fx + dy * fy) / d > 0.88:
+                    best_d = d
+                    target_elev = self._fighter_air_elev(other)
+            if target_elev is None and start_elev > 1.5:
+                # 沒鎖到空中目標但身處高空/屋頂時，往地面目標點緩斜向下飛
+                target_elev = 0.0
+                best_d = max(6.0, max_range * 0.65)
+            if target_elev is not None:
+                flight_ticks = max(2.0, best_d / max(0.5, speed))
+                vz = max(-1.6, min(1.6, (target_elev - start_elev) / flight_ticks))
         self.projectiles.append(
             Projectile(
                 id=self._next_id("proj"),
@@ -2134,7 +2367,8 @@ class GameSimulation:
                 radius=radius,
                 style=style,
                 destruct_mult=destruct_mult,
-                elev=owner.standing_elev,
+                elev=start_elev,
+                vz=vz,
                 status=status,
                 status_dur=status_dur,
             )
@@ -2308,109 +2542,32 @@ class GameSimulation:
                 )
 
     def _trigger_element_on_area(self, cx: float, cy: float, radius: float, element: Element, owner_id: str | None = None) -> None:
-        ter_cands = self._query_ter_box(cx - radius - 14.0, cx + radius + 14.0, cy - radius - 14.0, cy + radius + 14.0)
-        if element == Element.FIRE:
+        # 1. 元素-地形反應（走 TERRAIN_REACTION_HANDLERS 註冊表）
+        if element != Element.NONE:
+            pad = radius + (14.0 if element == Element.WIND else 6.0)
+            ter_cands = self._query_ter_box(cx - pad, cx + pad, cy - pad, cy + pad)
+            extra_r = 3.0 if element == Element.WIND else 0.0
             for ter in list(ter_cands):
-                if math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
-                    if ter.kind == "GRASS":
-                        ter.kind = "FIRE"
-                        ter.ttl_ticks = 120
-                        ter.owner_id = owner_id or ""
-                        self._ter_version += 1
-                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "IGNITE", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 14, "max_ttl": 14})
-                    elif ter.kind == "ICE":
-                        ter.kind = "WATER"
-                        ter.ttl_ticks = 140
-                        self._ter_version += 1
-                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 12, "max_ttl": 12})
-                    elif ter.kind == "WATER":
-                        if ter in self.arena.terrains:
-                            self.arena.terrains.remove(ter)
-                        steam_r = max(4.5, ter.radius)
-                        self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "STEAM", ter.x, ter.y, steam_r, ttl_ticks=100))
-                        self._ter_version += 1
-                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
-                        for victim in self.fighters:
-                            if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
-                                is_self = (owner_id is not None and victim.id == owner_id)
-                                self._apply_damage(victim, 12.0 * (0.30 if is_self else 1.0), None, Element.NONE if is_self else Element.FIRE, push_force=0.0 if is_self else 2.5, src_x=ter.x, src_y=ter.y)
-                        self.add_event("EVAPORATE", "水火蒸發爆發！高熱蒸汽遮蔽視野", ter.x, ter.y, "#fde047")
-            for dev in self.arena.devices:
-                if dev.kind == "CAR" and not dev.triggered and math.hypot(dev.x - cx, dev.y - cy) <= radius + dev.radius:
-                    dev.triggered = True
-                    dev.fuse_ticks = 12  # 短引信後爆炸
+                handler = TERRAIN_REACTION_HANDLERS.get((element, ter.kind))
+                if handler is not None and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius + extra_r:
+                    handler(self, ter, owner_id)
+            if element == Element.WATER:
+                self._add_dynamic_terrain("WATER", cx, cy, 3.0, ttl_ticks=140, owner_id=owner_id or "")
 
-        elif element == Element.ELECTRIC:
-            # 導通水窪與電線，觸發範圍麻痺（觸發者自身免控）
-            for ter in ter_cands:
-                if ter.kind == "WATER" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
-                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_WATER", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 16, "max_ttl": 16})
-                    for f in self.fighters:
-                        if f.form == FormState.TRANSFORMED and f.z_layer == ZLayer.GROUND:
-                            if owner_id is not None and f.id == owner_id:
-                                continue
-                            if math.hypot(f.x - ter.x, f.y - ter.y) <= ter.radius:
-                                self._apply_status(f, StatusType.PARALYZE, 35)
-                                self._emit_vfx({"kind": "LIGHTNING_ARC", "x": ter.x, "y": ter.y, "tx": f.x, "ty": f.y, "z": 0, "color": "#facc15", "ttl": 10, "max_ttl": 10})
-            for dev in self.arena.devices:
-                if dev.kind == "WIRE" and math.hypot(dev.x - cx, dev.y - cy) <= radius + dev.radius:
-                    self._conduct_wire(dev, owner_id=owner_id)
-
-        elif element == Element.WATER:
-            # 水遇火滅火並蒸發：生成遮蔽視野的蒸汽煙霧並造成爆發傷害（觸發者低自傷且免擊退）
-            for ter in list(ter_cands):
-                if ter.kind == "FIRE" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
-                    if ter in self.arena.terrains:
-                        self.arena.terrains.remove(ter)
-                    steam_r = max(4.5, ter.radius)
-                    self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "STEAM", ter.x, ter.y, steam_r, ttl_ticks=100))
-                    self._ter_version += 1
-                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "EVAPORATE", "x": ter.x, "y": ter.y, "z": 0, "r": steam_r, "ttl": 18, "max_ttl": 18})
-                    for victim in self.fighters:
-                        if victim.form == FormState.TRANSFORMED and math.hypot(victim.x - ter.x, victim.y - ter.y) <= steam_r:
-                            is_self = (owner_id is not None and victim.id == owner_id)
-                            self._apply_damage(victim, 12.0 * (0.30 if is_self else 1.0), None, Element.NONE if is_self else Element.FIRE, push_force=0.0 if is_self else 2.5, src_x=ter.x, src_y=ter.y)
-                    self.add_event("EVAPORATE", "水熄火海觸發蒸發！蒸汽遮蔽視野", ter.x, ter.y, "#fde047")
-            self._add_dynamic_terrain("WATER", cx, cy, 3.0, ttl_ticks=140, owner_id=owner_id or "")
-
-        elif element == Element.WIND:
-            # 風助火勢：吹散擴大燃燒帶並引燃鄰近草地
-            fanned_fires = [
-                ter for ter in ter_cands
-                if ter.kind == "FIRE" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius + 3.0
-            ]
-            for fter in fanned_fires:
-                fter.radius = min(9.0, fter.radius + 1.2)
-                fter.ttl_ticks = max(fter.ttl_ticks, 120)
-                self._ter_version += 1
-                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "WIND_FIRE", "x": fter.x, "y": fter.y, "z": 0, "r": fter.radius, "ttl": 18, "max_ttl": 18})
-                for gter in ter_cands:
-                    if gter.kind == "GRASS" and math.hypot(gter.x - fter.x, gter.y - fter.y) <= 14.0:
-                        gter.kind = "FIRE"
-                        gter.ttl_ticks = 120
-                        gter.owner_id = owner_id or ""
-                        self._ter_version += 1
-                        self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "IGNITE", "x": gter.x, "y": gter.y, "z": 0, "r": gter.radius, "ttl": 14, "max_ttl": 14})
-                self.add_event("WIND_FIRE", "強風助長火勢並向周邊草地蔓延！", fter.x, fter.y, "#fb923c")
-
-        elif element == Element.ICE:
-            # 冰凍水窪成為冰面
-            for ter in ter_cands:
-                if ter.kind == "WATER" and math.hypot(ter.x - cx, ter.y - cy) <= radius + ter.radius:
-                    ter.kind = "ICE"
-                    ter.ttl_ticks = 140
-                    self._ter_version += 1
-                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "FREEZE_WATER", "x": ter.x, "y": ter.y, "z": 0, "r": ter.radius, "ttl": 16, "max_ttl": 16})
-
-        # 破壞消防栓噴出水地形
-        if element != Element.NONE or radius >= 2.0:
-            for dev in self.arena.devices:
-                if dev.kind == "HYDRANT" and not dev.triggered and math.hypot(dev.x - cx, dev.y - cy) <= radius + 1.2:
-                    dev.triggered = True
-                    self.arena.terrains.append(TerrainPatch(self._next_id("ter"), "WATER", dev.x, dev.y, 4.8, ttl_ticks=220))
-                    self._ter_version += 1
-                    self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "HYDRANT_BURST", "x": dev.x, "y": dev.y, "z": 0, "r": 4.8, "ttl": 18, "max_ttl": 18})
-                    self.add_event("HYDRANT", "消防栓破裂噴出大量水窪！", dev.x, dev.y, "#38bdf8")
+        # 2. 互動裝置觸發（O(1) 空間分桶查詢 + DEVICE_TRIGGER_HANDLERS 註冊表）
+        if element != Element.NONE or radius >= 1.5:
+            for dev in list(self._query_dev_box(cx - radius - 2.0, cx + radius + 2.0, cy - radius - 2.0, cy + radius + 2.0)):
+                d_def = get_device_def(dev.kind)
+                if d_def is None:
+                    continue
+                if math.hypot(dev.x - cx, dev.y - cy) > radius + dev.radius + 0.6:
+                    continue
+                elem_match = (element != Element.NONE and element in d_def.trigger_elements)
+                hit_match = (d_def.trigger_on_hit and (element != Element.NONE or radius >= 2.0))
+                if elem_match or hit_match:
+                    trig_fn = DEVICE_TRIGGER_HANDLERS.get(dev.kind)
+                    if trig_fn is not None:
+                        trig_fn(self, dev, element, owner_id)
 
     def _conduct_wire(self, start_wire: Device, owner_id: str | None = None) -> None:
         visited = {start_wire.id}
@@ -2680,25 +2837,52 @@ class GameSimulation:
                 continue
             p.x += p.vx
             p.y += p.vy
+            if p.vz != 0.0:
+                p.elev = max(0.0, p.elev + p.vz)
             if not (0.0 <= p.x <= MAP_SIZE and 0.0 <= p.y <= MAP_SIZE):
                 continue
 
-            # 飛行道具沿途僅在貼地高度與地面地形／場地裝置互動（高空飛行投射物不引爆腳下地面）
-            if p.z_layer == ZLayer.GROUND and p.element != Element.NONE:
+            # 飛行道具沿途僅在貼地高度與地面地形／場地裝置互動（節流每 2 tick 掃描一次以提升效能）
+            if p.z_layer == ZLayer.GROUND and p.element != Element.NONE and (p.ttl_ticks & 1) == 0:
                 self._trigger_element_on_area(p.x, p.y, max(1.5, p.radius + 0.7), p.element, owner_id=p.owner_id)
 
-            # 掩體阻擋判定（若為可破壞掩體則扣血）
+            # 擊中可觸發裝置（油桶 / 液態氮罐 / 消防栓）
+            hit_dev = False
+            if p.z_layer == ZLayer.GROUND or p.elev <= 2.2:
+                self._ensure_dev_grid()
+                for dev in list(self._dev_grid.get((int(p.x // 20.0), int(p.y // 20.0)), ())):
+                    if dev.triggered:
+                        continue
+                    d_def = get_device_def(dev.kind)
+                    if d_def and d_def.trigger_on_hit:
+                        hr = p.radius + dev.radius
+                        if (dev.x - p.x) ** 2 + (dev.y - p.y) ** 2 <= hr * hr:
+                            trig_fn = DEVICE_TRIGGER_HANDLERS.get(dev.kind)
+                            if trig_fn is not None:
+                                trig_fn(self, dev, p.element, p.owner_id)
+                                hit_dev = True
+                                break
+            if hit_dev:
+                continue
+
+            # 真 3D 掩體阻擋判定（高處彈道可越過較矮掩體、天橋下方可穿行；可破壞掩體扣血更新版本）
             hit_obs = False
             self._ensure_obs_grid()
+            proj_elev = p.elev if p.elev > 0.1 else (4.2 if p.z_layer == ZLayer.AIR else 1.2)
             for obs in self._obs_grid.get((int(p.x // 20.0), int(p.y // 20.0)), ()):
                 if abs(p.x - obs.x) <= obs.width * 0.5 and abs(p.y - obs.y) <= obs.height * 0.5:
+                    if obstacle_passable_underneath(obs, proj_elev):
+                        continue
+                    obs_top = sample_obstacle_surface_elev(obs, p.x, p.y)
+                    if p.is_3d and proj_elev > obs_top + 0.4:
+                        continue
                     if obs.is_high or not p.is_3d:
                         hit_obs = True
                         if obs.destructible:
                             obs.hp -= p.damage * p.destruct_mult
+                            self._obs_version += 1
                             if obs.hp <= 0.0:
                                 self.arena.obstacles.remove(obs)
-                                self._obs_version += 1
                                 self.add_event("DESTRUCT", "可破壞掩體遭擊碎！", obs.x, obs.y, "#cbd5e1")
                         break
             if hit_obs:
@@ -3042,7 +3226,7 @@ class GameSimulation:
                         m.hp = min(m.max_hp, m.hp + (4.0 if m.is_boss else 2.0))
                 else:
                     m.ai_state = "PATROL"
-                    seed_off = (zlib.crc32(m.id.encode()) % 100) * 0.1
+                    seed_off = ((m.patrol_hash or zlib.crc32(m.id.encode())) % 100) * 0.1
                     ang = (self.tick * 0.02) + seed_off
                     tx = m.home_x + math.cos(ang) * 5.0
                     ty = m.home_y + math.sin(ang) * 5.0
@@ -3329,30 +3513,23 @@ class GameSimulation:
         f.bag_finishers.append(item_id)
 
     def _update_terrains_and_devices(self) -> None:
-        kept_terrains = []
         ter_changed = False
         for t in self.arena.terrains:
             if t.ttl_ticks > 0:
                 t.ttl_ticks -= 1
                 if t.ttl_ticks == 0:
                     ter_changed = True
-                    continue
-            kept_terrains.append(t)
-        self.arena.terrains = kept_terrains
         if ter_changed:
+            self.arena.terrains = [t for t in self.arena.terrains if t.ttl_ticks != 0]
             self._ter_version += 1
 
-        exploded_cars: list[Device] = []
-        for dev in self.arena.devices:
-            if dev.kind == "CAR" and dev.triggered and dev.fuse_ticks > 0:
-                dev.fuse_ticks -= 1
-                if dev.fuse_ticks == 0:
-                    self._emit_vfx({"kind": "EXPLOSION", "x": dev.x, "y": dev.y, "z": 0, "r": 6.5, "color": "#f97316", "ttl": 16, "max_ttl": 16})
-                    self._aoe_hit(None, dev.x, dev.y, 6.0, 28.0, Element.FIRE, push_force=6.5, is_3d=True, destruct_mult=2.0)
-                    self.add_event("CAR_BOOM", "汽車爆炸引發大範圍擊退！", dev.x, dev.y, "#f97316")
-                    exploded_cars.append(dev)
-        if exploded_cars:
-            self.arena.devices = [d for d in self.arena.devices if d not in exploded_cars]
+        # 裝置冷卻倒數與模組化 tick 行為（汽車引信等）
+        for dev in list(self.arena.devices):
+            if dev.cooldown_ticks > 0:
+                dev.cooldown_ticks -= 1
+            tick_fn = DEVICE_TICK_HANDLERS.get(dev.kind)
+            if tick_fn is not None:
+                tick_fn(self, dev)
 
         if self.pending_strikes:
             remaining_strikes = []
@@ -3567,7 +3744,8 @@ class GameSimulation:
         d = math.sqrt(d2)
         if d <= xr:
             return True
-        if self._line_blocked_by_obstacle(viewer.x, viewer.y, tx, ty, high_only=True):
+        viewer_h = viewer.standing_elev if viewer.standing_elev > 0.1 else (4.2 if viewer.z_layer == ZLayer.AIR else 0.0)
+        if self._line_blocked_by_obstacle(viewer.x, viewer.y, tx, ty, high_only=True, ray_elev=viewer_h):
             return False
         if self._line_blocked_by_steam(viewer.x, viewer.y, tx, ty):
             return False
@@ -3610,7 +3788,10 @@ class GameSimulation:
                 elif self._is_stealthed(f) and d > xray_r and (f.stealth_ticks > 0 or d > 8.0):
                     visible = False
                 elif d > xray_r and (
-                    self._line_blocked_by_obstacle(viewer.x, viewer.y, f.x, f.y, high_only=True)
+                    self._line_blocked_by_obstacle(
+                        viewer.x, viewer.y, f.x, f.y, high_only=True,
+                        ray_elev=viewer.standing_elev if viewer.standing_elev > 0.1 else (4.2 if viewer.z_layer == ZLayer.AIR else 0.0),
+                    )
                     or self._line_blocked_by_steam(viewer.x, viewer.y, f.x, f.y)
                 ):
                     visible = False
@@ -3662,19 +3843,9 @@ class GameSimulation:
                 })
                 continue
 
-            if f.z_layer == ZLayer.AIR and f.z_air_timer > 0 and f.z_air_max > 0:
-                prog = max(0.0, min(1.0, 1.0 - (f.z_air_timer / f.z_air_max)))
-                if f.z_mobility_kind == "FALL":
-                    air_h = max(0.0, f.fall_start_elev * (1.0 - prog * prog))
-                elif f.z_mobility_kind == "JUMP":
-                    air_h = 3.4 * math.sin(math.pi * prog)
-                else:
-                    ramp = min(1.0, prog / 0.18, (1.0 - prog) / 0.18) if prog > 0.0 else 0.25
-                    air_h = 4.4 * max(0.2, ramp)
-                elev = max(f.standing_elev, air_h)
-            else:
-                elev = f.standing_elev
+            elev = self._fighter_air_elev(f)
             weapon_id = self._primary_weapon_armor(f) or ""
+            pend_r, pend_sc = self._pending_preview_meta(f)
             fighters_payload.append({
                 "id": f.id,
                 "name": f.name,
@@ -3725,8 +3896,8 @@ class GameSimulation:
                 "attack_mode": f.attack_mode.value,
                 "pending_finisher_id": f.pending_finisher_id,
                 "pending_finisher_pose": FINISHER_POOL[f.pending_finisher_id].prep_pose if f.pending_finisher_id in FINISHER_POOL else "",
-                "pending_aoe_radius": round(self._pending_preview_meta(f)[0], 2),
-                "pending_self_centered": self._pending_preview_meta(f)[1],
+                "pending_aoe_radius": round(pend_r, 2),
+                "pending_self_centered": pend_sc,
                 "pending_finisher_ticks": f.pending_finisher_ticks,
                 "pending_finisher_max": f.pending_finisher_max,
                 "move_speed": round(self._compute_move_speed(f) * TICK_RATE, 1),
@@ -3780,9 +3951,14 @@ class GameSimulation:
                     "w": o.width,
                     "d": o.height,
                     "h": o.elev_h,
+                    "base_elev": o.base_elev,
+                    "ramp_dir": o.ramp_dir,
+                    "style": o.style,
+                    "rot": o.rot,
                     "is_high": o.is_high,
                     "destructible": o.destructible,
                     "hp": round(o.hp, 1),
+                    "max_hp": round(o.max_hp, 1),
                 }
                 for o in self.arena.obstacles
             ]
@@ -3796,6 +3972,7 @@ class GameSimulation:
             "time_freeze_ticks": self.time_freeze_ticks,
             "map_size": MAP_SIZE,
             "cell_size": CELL_SIZE,
+            "obs_ver": self._obs_version,
             "grid_status": [list(row) for row in self.arena.grid_status],
             "grid_countdown": [list(row) for row in self.arena.grid_countdown],
             "zone_layout": ZONE_LAYOUT,
@@ -3807,7 +3984,7 @@ class GameSimulation:
             "fighters": fighters_payload,
             "obstacles": self._static_snap_obs,
             "devices": [
-                {"id": d.id, "kind": d.kind, "x": d.x, "y": d.y, "triggered": d.triggered}
+                {"id": d.id, "kind": d.kind, "x": d.x, "y": d.y, "triggered": d.triggered, "cd": d.cooldown_ticks, "elev_h": d.elev_h}
                 for d in self.arena.devices
             ],
             "terrains": [
@@ -3840,6 +4017,7 @@ class GameSimulation:
             "projectiles": [
                 {
                     "id": p.id, "x": p.x, "y": p.y, "z": int(p.z_layer),
+                    "elev": round(p.elev, 2), "vz": round(p.vz, 2),
                     "vx": round(p.vx, 2), "vy": round(p.vy, 2),
                     "element": p.element.value, "style": p.style, "r": p.radius,
                 }

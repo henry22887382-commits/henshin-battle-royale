@@ -1,6 +1,6 @@
 {
   "protocol_version": "2.1.0",
-  "protocol_hash": "ddc2cb3c89f5",
+  "protocol_hash": "2e0401c8ca67",
   "enums": {
     "ActionType": {
       "NONE": "NONE",
@@ -217,6 +217,246 @@
         "permafrost_spin"
       ]
     ]
+  },
+  "world_objects": {
+    "obstacles": {
+      "BUILDING": {
+        "name": "高樓建築",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 9.6
+      },
+      "WALL": {
+        "name": "高牆／貨櫃",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 3.8
+      },
+      "TERRACE": {
+        "name": "石造高台",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 3.6
+      },
+      "RAMP": {
+        "name": "斜坡階梯",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": true,
+        "is_bridge": false,
+        "default_is_high": false,
+        "default_destructible": false,
+        "default_elev_h": 2.0
+      },
+      "BRIDGE": {
+        "name": "高架天橋",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": true,
+        "default_is_high": false,
+        "default_destructible": false,
+        "default_elev_h": 4.6
+      },
+      "PILLAR": {
+        "name": "遺址石柱",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 4.5
+      },
+      "BOULDER": {
+        "name": "天然巨岩",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 3.2
+      },
+      "TREE": {
+        "name": "林木",
+        "standable": false,
+        "blocks_air": true,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": true,
+        "default_destructible": false,
+        "default_elev_h": 7.5
+      },
+      "CRATE": {
+        "name": "戰術箱體",
+        "standable": true,
+        "blocks_air": false,
+        "is_ramp": false,
+        "is_bridge": false,
+        "default_is_high": false,
+        "default_destructible": true,
+        "default_elev_h": 1.8
+      }
+    },
+    "terrains": {
+      "GRASS": {
+        "name": "草叢",
+        "stealth": true,
+        "slippery": false,
+        "blocks_los": false,
+        "dot_damage": 0.0,
+        "applies_status": null
+      },
+      "WATER": {
+        "name": "水域",
+        "stealth": false,
+        "slippery": false,
+        "blocks_los": false,
+        "dot_damage": 0.0,
+        "applies_status": "WET"
+      },
+      "FIRE": {
+        "name": "火焰地帶",
+        "stealth": false,
+        "slippery": false,
+        "blocks_los": false,
+        "dot_damage": 0.35,
+        "applies_status": "BURN"
+      },
+      "ICE": {
+        "name": "結冰地帶",
+        "stealth": false,
+        "slippery": true,
+        "blocks_los": false,
+        "dot_damage": 0.0,
+        "applies_status": null
+      },
+      "STEAM": {
+        "name": "高熱蒸汽",
+        "stealth": false,
+        "slippery": false,
+        "blocks_los": true,
+        "dot_damage": 0.0,
+        "applies_status": null
+      },
+      "POISON_CLOUD": {
+        "name": "毒霧領域",
+        "stealth": false,
+        "slippery": false,
+        "blocks_los": false,
+        "dot_damage": 0.18,
+        "applies_status": "POISON"
+      }
+    },
+    "devices": {
+      "CAR": {
+        "name": "爆燃汽車",
+        "default_radius": 2.6,
+        "reusable": false,
+        "cooldown_ticks": 0,
+        "trigger_on_step": false,
+        "trigger_on_hit": false,
+        "trigger_elements": [
+          "FIRE"
+        ],
+        "description": "遭火系擊中後進入短引信並大範圍爆炸。"
+      },
+      "HYDRANT": {
+        "name": "消防栓",
+        "default_radius": 1.6,
+        "reusable": false,
+        "cooldown_ticks": 0,
+        "trigger_on_step": false,
+        "trigger_on_hit": true,
+        "trigger_elements": [],
+        "description": "受擊破裂噴出水窪，可搭配電／冰系連鎖反應。"
+      },
+      "WIRE": {
+        "name": "高壓電線",
+        "default_radius": 3.0,
+        "reusable": true,
+        "cooldown_ticks": 25,
+        "trigger_on_step": false,
+        "trigger_on_hit": false,
+        "trigger_elements": [
+          "ELECTRIC"
+        ],
+        "description": "受電系擊中時沿串聯電線導通並麻痺附近目標。"
+      },
+      "JUMP_PAD": {
+        "name": "彈跳氣墊",
+        "default_radius": 2.2,
+        "reusable": true,
+        "cooldown_ticks": 45,
+        "trigger_on_step": true,
+        "trigger_on_hit": false,
+        "trigger_elements": [],
+        "description": "踩踏後立即彈射至高空並向前滑翔，無跳躍能力也能登頂。"
+      },
+      "FUEL_BARREL": {
+        "name": "高壓油桶",
+        "default_radius": 1.5,
+        "reusable": false,
+        "cooldown_ticks": 0,
+        "trigger_on_step": false,
+        "trigger_on_hit": true,
+        "trigger_elements": [
+          "FIRE",
+          "ELECTRIC"
+        ],
+        "description": "遭攻擊或火／電觸發即刻爆炸並留下火焰地帶，可連鎖引爆。"
+      },
+      "CRYO_TANK": {
+        "name": "液態氮罐",
+        "default_radius": 1.6,
+        "reusable": false,
+        "cooldown_ticks": 0,
+        "trigger_on_step": false,
+        "trigger_on_hit": true,
+        "trigger_elements": [
+          "ICE",
+          "FIRE",
+          "ELECTRIC"
+        ],
+        "description": "受擊破裂噴發大面積冰面並急速凍結範圍敵人。"
+      },
+      "HEAL_BEACON": {
+        "name": "能量充能塔",
+        "default_radius": 2.5,
+        "reusable": true,
+        "cooldown_ticks": 160,
+        "trigger_on_step": true,
+        "trigger_on_hit": false,
+        "trigger_elements": [],
+        "description": "踩入範圍立即回復變身能量與少量必殺槽，冷卻後可再次爭奪。"
+      },
+      "STEAM_VENT": {
+        "name": "地熱蒸汽噴口",
+        "default_radius": 2.2,
+        "reusable": true,
+        "cooldown_ticks": 90,
+        "trigger_on_step": true,
+        "trigger_on_hit": false,
+        "trigger_elements": [
+          "WATER",
+          "FIRE"
+        ],
+        "description": "噴出高壓蒸汽雲遮蔽視線，同時將範圍內角色托升至高空。"
+      }
+    }
   },
   "counts": {
     "powers": 24,

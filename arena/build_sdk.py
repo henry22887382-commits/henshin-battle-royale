@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from engine.models import ActionType, AttackMode, BotAction, Element, FormState, StatusType, ZLayer
 from engine.pools import ARMOR_POOL, FINISHER_POOL, POWER_POOL, get_elemental_loot_map
+from engine.world_objects import export_world_schema
 
 PROTOCOL_VERSION = "2.1.0"
 
@@ -131,6 +132,7 @@ def build_protocol_spec() -> dict[str, Any]:
     f_data = {k: _clean(v) for k, v in FINISHER_POOL.items()}
     obs_schema = build_obs_schema()
     elem_loot = get_elemental_loot_json_map()
+    world_objects = export_world_schema()
     enums = {
         "ActionType": {m.name: m.value for m in ActionType},
         "Element": {m.name: m.value for m in Element},
@@ -148,6 +150,7 @@ def build_protocol_spec() -> dict[str, Any]:
             "armors": a_data,
             "finishers": f_data,
             "loot": elem_loot,
+            "world_objects": world_objects,
         },
         sort_keys=True,
         ensure_ascii=False,
@@ -159,6 +162,7 @@ def build_protocol_spec() -> dict[str, Any]:
         "enums": enums,
         "obs_schema": obs_schema,
         "elemental_loot_map": elem_loot,
+        "world_objects": world_objects,
         "counts": {
             "powers": len(p_data),
             "armors": len(a_data),

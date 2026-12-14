@@ -12,10 +12,7 @@ NON_NONE_ELEMENTS = (Element.FIRE, Element.WATER, Element.ELECTRIC, Element.WIND
 
 @register_power("fire_bird")
 def _power_fire_bird(sim, f, p, act) -> None:
-    f.z_layer = ZLayer.AIR
-    f.z_air_timer = 70 if f.driver.special_form_active else 60
-    f.z_air_max = f.z_air_timer
-    f.z_mobility_kind = "FLY"
+    sim._launch_air_layer(f, "FLY", 70 if f.driver.special_form_active else 60)
     f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
     sim._add_dynamic_terrain("FIRE", f.x, f.y, 2.8, ttl_ticks=80, owner_id=f.id)
     sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.2, "element": "FIRE", "color": "#f97316", "label": "🔥 烈焰升空!", "ttl": 12, "max_ttl": 12})
@@ -184,10 +181,7 @@ def _power_forest_cat(sim, f, p, act) -> None:
 @register_power("killer_rabbit")
 def _power_killer_rabbit(sim, f, p, act) -> None:
     sx, sy = f.x, f.y
-    f.z_layer = ZLayer.AIR
-    f.z_air_timer = 30
-    f.z_air_max = 30
-    f.z_mobility_kind = "JUMP"
+    sim._launch_air_layer(f, "JUMP", 30)
     sim._displace_fighter(f, f.facing_x * 4.5, f.facing_y * 4.5, ignore_low=True, slide=True)
     f.dash_anim_ticks, f.dash_from_x, f.dash_from_y = 5, sx, sy
     f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "THRUST"
@@ -199,10 +193,7 @@ def _power_killer_rabbit(sim, f, p, act) -> None:
 def _power_silent_eagle(sim, f, p, act) -> None:
     if f.finisher_slots_energy >= 0.5:
         f.finisher_slots_energy -= 0.5
-        f.z_layer = ZLayer.AIR
-        f.z_air_timer = 130 if f.driver.special_form_active else 95
-        f.z_air_max = f.z_air_timer
-        f.z_mobility_kind = "FLY"
+        sim._launch_air_layer(f, "FLY", 130 if f.driver.special_form_active else 95)
         f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
         sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.5, "element": "WIND", "color": "#38bdf8", "label": "🦅 鷹翼翔空!", "ttl": 12, "max_ttl": 12})
 

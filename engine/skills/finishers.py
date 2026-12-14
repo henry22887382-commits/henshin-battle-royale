@@ -12,10 +12,7 @@ from engine.skills import register_finisher
 def _apply_finisher_mobility(sim, f, fin) -> None:
     ox, oy = f.x, f.y
     if fin.jumps_z:
-        f.z_layer = ZLayer.AIR
-        f.z_air_timer = 14
-        f.z_air_max = 14
-        f.z_mobility_kind = "JUMP"
+        sim._launch_air_layer(f, "JUMP", 14)
     if fin.dash_distance > 0.0:
         sim._displace_fighter(
             f, f.facing_x * fin.dash_distance, f.facing_y * fin.dash_distance,

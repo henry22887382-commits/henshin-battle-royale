@@ -34,7 +34,7 @@
       }
       if (suppressVfx) continue;
 
-      const wx = v.x || 0, wz = v.y || 0, wy = (v.z || 0) * 3.5;
+      const wx = v.x || 0, wz = v.y || 0, wy = (v.elev != null ? v.elev : (v.z || 0) * 4.5);
       const ec = elementColors(v.element);
       const colHex = v.color ? parseHex(v.color) : ec.main;
 

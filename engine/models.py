@@ -314,6 +314,48 @@ class Fighter:
         return self.form == FormState.TRANSFORMED and (self.energy / self.max_energy) <= 0.25
 
 
+@dataclass(frozen=True)
+class ObstacleDef:
+    kind: str
+    name: str
+    standable: bool = True
+    blocks_air: bool = False  # True 如 TREE，空中也不得穿越
+    is_ramp: bool = False
+    is_bridge: bool = False
+    default_is_high: bool = True
+    default_destructible: bool = False
+    default_hp: float = 100.0
+    default_elev_h: float = 2.0
+
+
+@dataclass(frozen=True)
+class TerrainDef:
+    kind: str
+    name: str
+    stealth: bool = False
+    slippery: bool = False
+    blocks_los: bool = False
+    dot_damage: float = 0.0
+    applies_status: StatusType | None = None
+    status_duration: int = 0
+    freeze_rate: float = 0.0
+    default_ttl: int = 120
+
+
+@dataclass(frozen=True)
+class DeviceDef:
+    kind: str
+    name: str
+    default_radius: float = 1.8
+    reusable: bool = False
+    cooldown_ticks: int = 0
+    trigger_on_step: bool = False
+    trigger_on_hit: bool = False
+    trigger_elements: tuple[Element, ...] = ()
+    destructible_hp: float = 0.0
+    description: str = ""
+
+
 @dataclass
 class Obstacle:
     id: str
@@ -324,26 +366,39 @@ class Obstacle:
     is_high: bool  # True = 高掩體, False = 矮掩體
     destructible: bool = False
     hp: float = 100.0
-    kind: str = "CRATE"  # "BUILDING", "TREE", "WALL", "CRATE"
-    elev_h: float = 2.0  # 實際 3D 高度（供跳躍/飛行登頂與前端建模對齊）
+    kind: str = "CRATE"  # 見 engine.world_objects.OBSTACLE_DEFS
+    elev_h: float = 2.0  # 實際 3D 頂面高度（供斜坡/跳躍/飛行登頂與前端建模對齊）
+    base_elev: float = 0.0  # 底部高度（>0 表示高架天橋等下方可穿行結構）
+    ramp_dir: str = ""  # "", "N", "S", "E", "W"（往該方向從 base_elev 平滑上升到 elev_h）
+    style: str = ""  # 可選視覺風格標籤（如 NEON_TOWER / CONTAINER / PINE / PLAZA_DAIS）
+    rot: int = 0  # 朝向角度（0 / 90 / 180 / 270）
+    max_hp: float = 100.0
+
+    def __post_init__(self) -> None:
+        if self.max_hp < self.hp:
+            self.max_hp = self.hp
 
 
 @dataclass
 class Device:
     id: str
-    kind: str  # "CAR", "HYDRANT", "WIRE"
+    kind: str  # 見 engine.world_objects.DEVICE_DEFS
     x: float
     y: float
     radius: float = 1.6
     triggered: bool = False
     fuse_ticks: int = 0
     linked_ids: list[str] = field(default_factory=list)
+    cooldown_ticks: int = 0
+    hp: float = 0.0
+    elev_h: float = 0.0
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class TerrainPatch:
     id: str
-    kind: str  # "GRASS", "WATER", "FIRE", "ICE", "POISON_CLOUD", "ROCK_WALL"
+    kind: str  # "GRASS", "WATER", "FIRE", "ICE", "STEAM", "POISON_CLOUD"
     x: float
     y: float
     radius: float
@@ -392,6 +447,7 @@ class Monster:
     spawn_anim_max: int = 20
     last_attacker_id: str | None = None
     aggro_ticks: int = 0
+    patrol_hash: int = 0
 
 
 @dataclass
@@ -434,6 +490,7 @@ class Projectile:
     style: str = "SHOOT"
     destruct_mult: float = 1.0
     elev: float = 0.0
+    vz: float = 0.0
     status: StatusType | None = None
     status_dur: int = 0
 

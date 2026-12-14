@@ -5,11 +5,13 @@
   "use strict";
   const Art = global.__Art;
   const {
-    parseHex, elementColors,
+    parseHex, elementColors, sharedMatteMat, sharedEmissiveMat, sharedOutlineMat,
+    buildObstacleModel, registerObstacleModel, registerDeviceModel,
     buildBuildingModel, buildTreeModel, buildCrateOrRockModel, buildDeviceModel,
     buildVendingMachineModel, buildAirdropModel, buildLootDropModel,
     disposeRig, buildFighterRig, buildMonsterRig, getProjectileMesh,
-    createSkyDome, getZoneTexture, getTerrainGroundTex, getTerrainPropTemplate, buildTerrainPatchModel, disposeTerrainPatch, buildStaticArena,
+    createSkyDome, getZoneTexture, registerZoneStyle, getTerrainGroundTex, getTerrainPropTemplate,
+    buildTerrainPatchModel, disposeTerrainPatch, TerrainInstancedPool, getContactShadowMat, buildStaticArena,
     buildBlobGeo, buildStarGeo, buildPixelRingGeo, buildSparkBarGeo, buildChipGeo, buildSolidCrescentGeo,
     buildShardGeo, buildEmberGeo, buildCrystalGeo, buildDropGeo, buildRibbonGeo, buildNoteGeo, buildRuneBitGeo,
     VoxelParticleLayer, clearActiveFx,
@@ -34,30 +36,45 @@
       if ("SRGBColorSpace" in THREE) this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       else if ("sRGBEncoding" in THREE) this.renderer.outputEncoding = THREE.sRGBEncoding;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.08;
+      this.renderer.toneMappingExposure = 0.92;
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       container.appendChild(this.renderer.domElement);
+
+      // 輕量柔和環境反射（PMREM IBL，提供裝甲/玻璃/水面細緻高光，絕不洗白建築與地形對比！）
+      if (THREE.PMREMGenerator) {
+        try {
+          const pmrem = new THREE.PMREMGenerator(this.renderer);
+          const envScene = new THREE.Scene();
+          envScene.background = new THREE.Color(0x7aa8d6);
+          const envHemi = new THREE.HemisphereLight(0x9ec5eb, 0x3b354a, 0.42);
+          const envSun = new THREE.DirectionalLight(0xffe8c8, 0.50);
+          envSun.position.set(1, 2, 1);
+          envScene.add(envHemi, envSun);
+          this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+          pmrem.dispose();
+        } catch (_e) {}
+      }
 
       // 天空穹頂
       this.sky = createSkyDome();
       this.scene.add(this.sky);
 
-      // 三點光舞台（對齊 battle_looks.py + soccer-train/web + 研究報告）
-      const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x62567a, 0.98);
+      // 高對比三點光舞台（立面受光清晰、背光陰影有層次，絕不過曝白茫茫）
+      const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x4b4363, 0.48);
       this.scene.add(hemi);
 
-      this.sun = new THREE.DirectionalLight(0xfff4df, 2.35);
+      this.sun = new THREE.DirectionalLight(0xfff1d6, 1.48);
       this.sun.castShadow = true;
-      this.sun.shadow.mapSize.set(1024, 1024);
-      this.sun.shadow.bias = -0.0005;
-      this.sun.shadow.normalBias = 0.03;
+      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.bias = -0.0004;
+      this.sun.shadow.normalBias = 0.035;
       const sc = this.sun.shadow.camera;
-      sc.left = -48; sc.right = 48; sc.top = 48; sc.bottom = -48;
-      sc.near = 10; sc.far = 210;
+      sc.left = -64; sc.right = 64; sc.top = 64; sc.bottom = -64;
+      sc.near = 10; sc.far = 230;
       this.scene.add(this.sun, this.sun.target);
 
-      const rim = new THREE.DirectionalLight(0x93d5ff, 0.65);
+      const rim = new THREE.DirectionalLight(0x7cc4ff, 0.34);
       rim.position.set(-60, 42, -55);
       this.scene.add(rim);
 
@@ -76,6 +93,17 @@
       this.deviceMeshes = new Map();
       this.terrainMeshes = new Map();
       this.staticBuilt = false;
+      this._tileDum = new THREE.Object3D();
+      this._lastObsVer = -1;
+
+      // 全場共用 InstancedMesh 動態地形池 + 地面接觸陰影池（大幅壓低 Draw Calls！）
+      this.terrainPool = new TerrainInstancedPool(this.dynamicGroup);
+      const csGeo = new THREE.PlaneGeometry(1, 1);
+      csGeo.rotateX(-Math.PI / 2);
+      this.contactShadowInst = new THREE.InstancedMesh(csGeo, getContactShadowMat(), 256);
+      this.contactShadowInst.count = 0;
+      this.contactShadowInst.frustumCulled = false;
+      this.dynamicGroup.add(this.contactShadowInst);
 
       // 8 層實心體素粒子池（完全零 GC，全部實心體素不透明！）
       const solidEmMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -143,13 +171,40 @@
 
     // 讓太陽陰影視錐跟著相機目標走並做 Texel Snapping（消除 500m 大地圖陰影糊與閃爍！）
     updateSunFollow(cx, cz) {
-      const mapW = this.sun.shadow.mapSize.width || 1024.0;
-      const texel = 96.0 / mapW;
+      const mapW = this.sun.shadow.mapSize.width || 2048.0;
+      const texel = 128.0 / mapW;
       const sx = Math.round(cx / texel) * texel;
       const sz = Math.round(cz / texel) * texel;
       this.sun.target.position.set(sx, 0, sz);
       this.sun.position.set(sx + 56, 92, sz + 44);
       this.sky.position.set(cx, 0, cz);
+      // 暫停或自由拖動鏡頭時即時更新視野剔除，確保遠方建築／高台／裝置立即顯示
+      if (this._lastVisCx === undefined || Math.abs(cx - this._lastVisCx) > 12 || Math.abs(cz - this._lastVisCz) > 12) {
+        this._lastVisCx = cx;
+        this._lastVisCz = cz;
+        const cullDist = 175;
+        let csCount = 0;
+        const csDum = this._tileDum;
+        for (const m of this.obstacleMeshes.values()) {
+          const vis = Math.abs(m.position.x - cx) <= cullDist && Math.abs(m.position.z - cz) <= cullDist;
+          m.visible = vis;
+          const ud = m.userData;
+          if (vis && csCount < 256 && ud && ud.obsKind !== "BRIDGE" && ud.obsW) {
+            csDum.position.set(m.position.x, 0.03, m.position.z);
+            csDum.rotation.set(0, 0, 0);
+            csDum.scale.set(ud.obsW * 1.24, 1, ud.obsD * 1.24);
+            csDum.updateMatrix();
+            this.contactShadowInst.setMatrixAt(csCount++, csDum.matrix);
+          }
+        }
+        if (this.obstacleMeshes.size > 0) {
+          this.contactShadowInst.count = csCount;
+          this.contactShadowInst.instanceMatrix.needsUpdate = true;
+        }
+        for (const d of this.deviceMeshes.values()) {
+          d.visible = Math.abs(d.position.x - cx) <= cullDist && Math.abs(d.position.z - cz) <= cullDist;
+        }
+      }
     }
 
     resetVisualEffects() {
@@ -166,17 +221,27 @@
     resetMatch() {
       this.resetVisualEffects();
       this.staticBuilt = false;
+      this._lastObsVer = -1;
+      const protectedMats = new Set([sharedMatteMat, sharedEmissiveMat, sharedOutlineMat]);
       this.staticGroup.traverse(obj => {
+        if (obj.userData && obj.userData._sharedTemplate) return;
+        let p = obj.parent;
+        while (p && p !== this.staticGroup) {
+          if (p.userData && p.userData._sharedTemplate) return;
+          p = p.parent;
+        }
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           for (const m of mats) {
-            if (m && typeof m.dispose === "function") m.dispose();
+            if (m && !protectedMats.has(m) && !(m.userData && m.userData._sharedMat) && typeof m.dispose === "function") m.dispose();
           }
         }
       });
       this.staticGroup.clear();
       this.gridTiles.length = 0;
+      if (this.terrainPool) this.terrainPool.clear();
+      if (this.contactShadowInst) { this.contactShadowInst.count = 0; this.contactShadowInst.instanceMatrix.needsUpdate = true; }
       this.fighterMeshes.forEach(m => { this.dynamicGroup.remove(m); disposeRig(m); });
       this.fighterMeshes.clear();
       this.fighterAnimState.clear();
@@ -219,8 +284,24 @@
           const tileObj = this.gridTiles[r][c];
           if (status === "DROPPED") {
             tileObj.mesh.visible = false;
+            if (!tileObj.dropped && tileObj.baseInst) {
+              tileObj.dropped = true;
+              this._tileDum.position.set(tileObj.tx, -50, tileObj.tz);
+              this._tileDum.scale.set(0, 0, 0);
+              this._tileDum.updateMatrix();
+              tileObj.baseInst.setMatrixAt(tileObj.baseIdx, this._tileDum.matrix);
+              tileObj.baseInst.instanceMatrix.needsUpdate = true;
+            }
           } else {
             tileObj.mesh.visible = true;
+            if (tileObj.dropped && tileObj.baseInst) {
+              tileObj.dropped = false;
+              this._tileDum.position.set(tileObj.tx, -3.02, tileObj.tz);
+              this._tileDum.scale.set(1, 1, 1);
+              this._tileDum.updateMatrix();
+              tileObj.baseInst.setMatrixAt(tileObj.baseIdx, this._tileDum.matrix);
+              tileObj.baseInst.instanceMatrix.needsUpdate = true;
+            }
             if (status === "WARNING") {
               const pulse = Math.sin(st.tick * 0.4) > 0;
               tileObj.topMat.emissive.setHex(pulse ? 0xDC2626 : 0x7F1D1D);
@@ -236,54 +317,69 @@
       this.timeFreezeActive = (st.time_freeze_ticks || 0) > 0;
       this.lastSnapTick = st.tick ?? 0;
 
-      // 2. 建築物與障礙物（含視野外距離剔除，降低 Draw Calls）
+      // 2. 建築物、立體高台、斜坡、天橋與障礙物（完全走 buildObstacleModel 註冊表 + 視野外剔除 + 單一接觸陰影池）
       const camCx = this.sun.target.position.x || (st.map_size || 500) * 0.5;
       const camCz = this.sun.target.position.z || (st.map_size || 500) * 0.5;
-      const cullDist = 195;
+      const cullDist = 175;
       const seenObs = this._seenObs; seenObs.clear();
+      let csCount = 0;
+      const csDum = this._tileDum;
       if (st.obstacles) {
+        const zones = st.grid_zones || st.zone_layout;
+        const cellSz = st.cell_size || 100;
         let obsIdx = 0;
         for (const obs of st.obstacles) {
           seenObs.add(obs.id);
           let m = this.obstacleMeshes.get(obs.id);
           if (!m) {
-            if (obs.kind === "BUILDING") m = buildBuildingModel(obs.w, obs.d, obs.h, obsIdx);
-            else if (obs.kind === "TREE") m = buildTreeModel(obs.h, obsIdx);
-            else {
-              const zones = st.grid_zones || st.zone_layout;
-              const cellSz = st.cell_size || 100;
-              const zr = Math.max(0, Math.min(4, Math.floor(obs.y / cellSz)));
-              const zc = Math.max(0, Math.min(4, Math.floor(obs.x / cellSz)));
-              const obsZone = zones ? zones[zr][zc] : "SCRAPYARD";
-              m = buildCrateOrRockModel(obs, obsZone);
-            }
+            const zr = Math.max(0, Math.min(4, Math.floor(obs.y / cellSz)));
+            const zc = Math.max(0, Math.min(4, Math.floor(obs.x / cellSz)));
+            const obsZone = zones ? zones[zr][zc] : "SCRAPYARD";
+            m = buildObstacleModel(obs, obsIdx, obsZone);
             m.position.set(obs.x, 0, obs.y);
+            m.userData.obsKind = obs.kind;
+            m.userData.obsW = obs.w;
+            m.userData.obsD = obs.d;
             this.dynamicGroup.add(m);
             this.obstacleMeshes.set(obs.id, m);
           }
-          m.visible = Math.abs(obs.x - camCx) <= cullDist && Math.abs(obs.y - camCz) <= cullDist;
+          const vis = Math.abs(obs.x - camCx) <= cullDist && Math.abs(obs.y - camCz) <= cullDist;
+          m.visible = vis;
+          if (vis && csCount < 256 && obs.kind !== "BRIDGE") {
+            csDum.position.set(obs.x, 0.03, obs.y);
+            csDum.rotation.set(0, 0, 0);
+            csDum.scale.set(obs.w * 1.32, 1, obs.d * 1.32);
+            csDum.updateMatrix();
+            this.contactShadowInst.setMatrixAt(csCount++, csDum.matrix);
+          }
           obsIdx++;
         }
       }
+      this.contactShadowInst.count = csCount;
+      this.contactShadowInst.instanceMatrix.needsUpdate = true;
       for (const [id, mesh] of this.obstacleMeshes) {
         if (!seenObs.has(id)) { this.dynamicGroup.remove(mesh); this.obstacleMeshes.delete(id); }
       }
 
-      // 3. 場景互動裝置（汽車、消防栓、電線桿）
+      // 3. 場景互動裝置（完全走 buildDeviceModel 註冊表 + 視野距離剔除 + 冷卻狀態切換）
       const seenDev = this._seenDev; seenDev.clear();
       if (st.devices) {
         for (const dev of st.devices) {
           seenDev.add(dev.id);
-          const cur = this.deviceMeshes.get(dev.id);
-          if (!cur || cur.userData.triggered !== dev.triggered) {
+          const cooling = (dev.cd || 0) > 0;
+          let cur = this.deviceMeshes.get(dev.id);
+          if (!cur || cur.userData.triggered !== dev.triggered || cur.userData.cooling !== cooling) {
             if (cur) this.dynamicGroup.remove(cur);
-            const m = buildDeviceModel(dev.kind, dev.triggered);
-            m.position.set(dev.x, 0, dev.y);
-            m.userData.triggered = dev.triggered;
-            this.dynamicGroup.add(m);
-            this.deviceMeshes.set(dev.id, m);
+            cur = buildDeviceModel(dev.kind, dev.triggered, cooling);
+            cur.position.set(dev.x, dev.elev_h || 0, dev.y);
+            cur.userData.triggered = dev.triggered;
+            cur.userData.cooling = cooling;
+            this.dynamicGroup.add(cur);
+            this.deviceMeshes.set(dev.id, cur);
           }
-          // 汽車點燃引信期間劇烈冒黑煙與火花警告！
+          const dVis = Math.abs(dev.x - camCx) <= cullDist && Math.abs(dev.y - camCz) <= cullDist;
+          cur.visible = dVis;
+          if (!dVis) continue;
           if (dev.kind === "CAR" && dev.triggered && Math.random() < 0.55) {
             this.pFire.emit({
               x: dev.x + (Math.random() - 0.5) * 1.2, y: 1.1, z: dev.y + (Math.random() - 0.5) * 1.2,
@@ -295,6 +391,20 @@
               vx: (Math.random() - 0.5) * 0.8, vy: 1.8, vz: (Math.random() - 0.5) * 0.8,
               drag: 1.5, rise: 1.4, life: 0.65, s0: 0.7, s1: 1.2, pop: 0.08,
             });
+          } else if (dev.kind === "HEAL_BEACON" && !cooling && Math.random() < 0.14) {
+            this.pSpark.emit({
+              x: dev.x + (Math.random() - 0.5) * 0.9, y: 0.9, z: dev.y + (Math.random() - 0.5) * 0.9,
+              vx: 0, vy: 1.8, vz: 0, g: 0, drag: 1.2, life: 0.45, s0: 0.45, s1: 0.1, color: 0x4ADE80, pop: 0.02,
+            });
+          } else if (dev.kind === "JUMP_PAD" && !cooling && Math.random() < 0.12) {
+            this.pRing.emit({
+              x: dev.x, y: 0.45, z: dev.y, life: 0.55, s0: 0.35, s1: 1.1, color: 0x22D3EE, pop: 0.03,
+            });
+          } else if (dev.kind === "STEAM_VENT" && !cooling && Math.random() < 0.16) {
+            this.pPuff.emit({
+              x: dev.x + (Math.random() - 0.5) * 0.6, y: 0.45, z: dev.y + (Math.random() - 0.5) * 0.6,
+              vx: 0, vy: 1.6, vz: 0, drag: 1.4, rise: 1.0, life: 0.65, s0: 0.5, s1: 0.95, color: 0xE2E8F0, pop: 0.05,
+            });
           }
         }
       }
@@ -302,69 +412,15 @@
         if (!seenDev.has(id)) { this.dynamicGroup.remove(mesh); this.deviceMeshes.delete(id); }
       }
 
-      // 4. 動態地形（草叢、水窪、火海、冰面、高熱蒸汽、毒雲 — 等比像素紋理＋1:1 真實比例立體體素叢！）
-      const seenTer = this._seenTer; seenTer.clear();
+      // 4. 動態地形（全場 InstancedMesh 批次池：345+ Draw Calls → 最多 12 Draw Calls！）
+      this.terrainPool.sync(st.terrains, camCx, camCz, cullDist, st.tick || 0);
       if (st.terrains) {
         for (const t of st.terrains) {
-          seenTer.add(t.id);
-          let cur = this.terrainMeshes.get(t.id);
-          // 地形轉化（GRASS→FIRE、WATER→ICE）或半徑大幅變化（風助火勢）時重建正確比例的立體體素叢！
-          if (!cur || cur.userData.kind !== t.kind || Math.abs((cur.userData.radius || 0) - t.r) > 0.8) {
-            if (cur) {
-              this.dynamicGroup.remove(cur);
-              disposeTerrainPatch(cur);
-            }
-            cur = buildTerrainPatchModel(t.kind, t.r);
-            cur.position.set(t.x, 0.0, t.y);
-            cur.userData.kind = t.kind;
-            cur.userData.phase = (t.x * 0.7 + t.y * 1.1) % 6.28;
-            this.dynamicGroup.add(cur);
-            this.terrainMeshes.set(t.id, cur);
-          }
-          cur.visible = Math.abs(t.x - camCx) <= cullDist && Math.abs(t.y - camCz) <= cullDist;
-          if (!cur.visible) continue;
-
-          // 每簇獨立微動畫（火海每根火焰柱各自翻騰跳動、蒸汽雲塊各自起伏公轉、草叢微風搖曳！）
-          const props = cur.userData.props || [];
-          if (t.kind === "FIRE") {
-            for (let i = 0; i < props.length; i++) {
-              const p = props[i];
-              const bs = p.userData.baseScale || 1.0;
-              const ph = p.userData.ph || 0;
-              const fy = 0.75 + Math.sin(st.tick * 0.55 + ph) * 0.35 + Math.cos(st.tick * 0.9 + ph * 1.7) * 0.15;
-              const fx = 0.92 + Math.cos(st.tick * 0.48 + ph) * 0.12;
-              p.scale.set(bs * fx, bs * fy, bs * fx);
-              p.rotation.y += 0.03;
-            }
-          } else if (t.kind === "STEAM") {
-            cur.rotation.y += 0.005;
-            for (let i = 0; i < props.length; i++) {
-              const p = props[i];
-              const bs = p.userData.baseScale || 1.0;
-              const ph = p.userData.ph || 0;
-              p.position.y = (p.userData.baseY || 0.5) + Math.sin(st.tick * 0.16 + ph) * 0.35;
-              p.scale.setScalar(bs * (0.9 + Math.sin(st.tick * 0.14 + ph) * 0.14));
-            }
-          } else if (t.kind === "POISON_CLOUD") {
-            for (let i = 0; i < props.length; i++) {
-              const p = props[i];
-              const bs = p.userData.baseScale || 1.0;
-              const ph = p.userData.ph || 0;
-              const pp = 0.75 + Math.sin(st.tick * 0.32 + ph) * 0.3;
-              p.scale.set(bs, bs * pp, bs);
-            }
-          } else if (t.kind === "GRASS") {
-            for (let i = 0; i < props.length; i++) {
-              const p = props[i];
-              p.rotation.z = Math.sin(st.tick * 0.10 + (p.userData.ph || 0)) * 0.10;
-            }
-          }
-
-          // 依地形半徑面積動態調整粒子密度（r=16m 的大火海每幀多簇烈焰＋黑煙＋餘燼！）
-          const areaFactor = Math.min(4, Math.max(1, Math.round(t.r / 4.2)));
+          if (Math.abs(t.x - camCx) > cullDist || Math.abs(t.y - camCz) > cullDist) continue;
+          const areaFactor = Math.min(4, Math.max(1, Math.round((t.r || 4) / 4.2)));
           if (t.kind === "FIRE") {
             for (let k = 0; k < areaFactor; k++) {
-              if (Math.random() < 0.65) {
+              if (Math.random() < 0.55) {
                 const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.85;
                 this.pFire.emit({
                   x: t.x + Math.cos(a) * rr, y: 0.45 + Math.random() * 0.6, z: t.y + Math.sin(a) * rr,
@@ -373,20 +429,12 @@
                 });
               }
             }
-            if (Math.random() < 0.28 * areaFactor) {
+            if (Math.random() < 0.24 * areaFactor) {
               const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.75;
               this.pSmoke.emit({
                 x: t.x + Math.cos(a) * rr, y: 1.4, z: t.y + Math.sin(a) * rr,
                 vx: (Math.random() - 0.5) * 0.7, vy: 1.8, vz: (Math.random() - 0.5) * 0.7,
                 drag: 1.4, rise: 1.3, life: 0.9, s0: 0.65, s1: 1.25, pop: 0.1,
-              });
-            }
-            if (Math.random() < 0.30 * areaFactor) {
-              const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.8;
-              this.pSpark.emit({
-                x: t.x + Math.cos(a) * rr, y: 1.0, z: t.y + Math.sin(a) * rr,
-                vx: (Math.random() - 0.5) * 2.2, vy: 4.5 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 2.2,
-                g: 2.5, drag: 1.2, life: 0.55, s0: 0.6, s1: 0.15, color: 0xFEF08A, pop: 0.02,
               });
             }
           } else if (t.kind === "WATER" && Math.random() < 0.10 * areaFactor) {
@@ -401,14 +449,14 @@
               x: t.x + Math.cos(a) * rr, y: 0.45, z: t.y + Math.sin(a) * rr,
               vx: 0, vy: 1.6, vz: 0, g: 0, drag: 1.5, life: 0.35, s0: 0.65, s1: 0.12, color: 0xFFFFFF, pop: 0.03,
             });
-          } else if (t.kind === "STEAM" && Math.random() < 0.45 * areaFactor) {
+          } else if (t.kind === "STEAM" && Math.random() < 0.40 * areaFactor) {
             const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.82;
             this.pPuff.emit({
               x: t.x + Math.cos(a) * rr, y: 0.8 + Math.random() * 1.2, z: t.y + Math.sin(a) * rr,
               vx: (Math.random() - 0.5) * 1.0, vy: 1.3, vz: (Math.random() - 0.5) * 1.0,
               drag: 1.5, rise: 1.2, life: 1.0, s0: 1.25, s1: 2.1, color: 0xF8FAFC, pop: 0.12,
             });
-          } else if (t.kind === "POISON_CLOUD" && Math.random() < 0.38 * areaFactor) {
+          } else if (t.kind === "POISON_CLOUD" && Math.random() < 0.34 * areaFactor) {
             const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * t.r * 0.78;
             this.pDrop.emit({
               x: t.x + Math.cos(a) * rr, y: 0.4, z: t.y + Math.sin(a) * rr,
@@ -417,13 +465,6 @@
               color: Math.random() < 0.55 ? 0x4ADE80 : 0xA855F7, pop: 0.06, sy: 3.0,
             });
           }
-        }
-      }
-      for (const [id, mesh] of this.terrainMeshes) {
-        if (!seenTer.has(id)) {
-          this.dynamicGroup.remove(mesh);
-          disposeTerrainPatch(mesh);
-          this.terrainMeshes.delete(id);
         }
       }
 
@@ -607,7 +648,7 @@
       const seenProj = this._seenProj; seenProj.clear();
       for (const p of st.projectiles) {
         seenProj.add(p.id);
-        const wz = p.z === 1 ? 4.8 : 1.25;
+        const wz = (p.elev != null ? p.elev : (p.z === 1 ? 4.8 : 0)) + 1.25;
         if (!this.projMeshes.has(p.id)) {
           const m = getProjectileMesh(p.style || "SHOOT", p.element);
           m.userData.style = p.style || "SHOOT";
@@ -622,12 +663,16 @@
         const m = this.projMeshes.get(p.id);
         const vx = p.vx ?? (p.x - m.userData.lastX);
         const vy = p.vy ?? (p.y - m.userData.lastY);
+        const horiz = Math.hypot(vx, vy);
         m.userData.vx = vx;
         m.userData.vy = vy;
         m.userData.targetX = p.x;
         m.userData.targetY = p.y;
         m.userData.targetZ = wz;
-        if (Math.hypot(vx, vy) > 0.001) m.rotation.y = Math.atan2(vx, vy);
+        if (horiz > 0.001) {
+          m.rotation.y = Math.atan2(vx, vy);
+          m.rotation.x = -Math.atan2(p.vz || 0, horiz);
+        }
         m.userData.lastX = p.x; m.userData.lastY = p.y; m.userData.lastZ = wz;
 
         const pal = elementColors(p.element);
@@ -719,6 +764,9 @@
   ArtEngine.registerCrestModel = registerCrestModel;
   ArtEngine.registerAnimStyle = registerAnimStyle;
   ArtEngine.registerPendingPose = registerPendingPose;
+  ArtEngine.registerObstacleModel = registerObstacleModel;
+  ArtEngine.registerDeviceModel = registerDeviceModel;
+  ArtEngine.registerZoneStyle = registerZoneStyle;
 
   global.ArtEngine = ArtEngine;
   global.elementCssV2 = (e) => elementColors(e).css;
