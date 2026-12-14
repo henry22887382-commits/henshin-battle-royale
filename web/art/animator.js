@@ -5,6 +5,105 @@
   "use strict";
   const Art = global.__Art;
 
+  const GLIDE_POSE_HANDLERS = Object.assign(Object.create(null), {
+    SURF(engine, f, ud, anim, dt) {
+      const t = engine.animClock;
+      ud.bodyTilt.position.y = 0.16 + Math.sin(t * 14.0) * 0.06;
+      ud.bodyTilt.rotation.y = 0.58;
+      ud.bodyTilt.rotation.x = 0.14 + anim.knockTiltX;
+      ud.bodyTilt.rotation.z += Math.sin(t * 10.0) * 0.10;
+      ud.leftLegPivot.rotation.x = 0.44;
+      ud.rightLegPivot.rotation.x = -0.38;
+      if (f.attack_anim_ticks <= 0) {
+        ud.leftArmPivot.rotation.set(-0.22, 0, 1.15);
+        ud.rightArmPivot.rotation.set(-0.22, 0, -1.15);
+      }
+      if (Math.random() < Math.min(0.95, dt * 36)) {
+        const wy = anim.visualElev + 0.14;
+        engine.pDrop.emit({
+          x: anim.visualX + (Math.random() - 0.5) * 0.9, y: wy, z: anim.visualY + (Math.random() - 0.5) * 0.9,
+          vx: -(f.vx || 0) * 5.0 + (Math.random() - 0.5) * 2.2, vy: 2.2 + Math.random() * 1.6, vz: -(f.vy || 0) * 5.0 + (Math.random() - 0.5) * 2.2,
+          grav: 9.5, life: 0.28, s0: 0.9, s1: 0.2, color: 0x38BDF8, pop: 0.03,
+        });
+        engine.pRibbon.emit({
+          x: anim.visualX, y: wy + 0.05, z: anim.visualY,
+          vx: -(f.vx || 0) * 3.0, vy: 0.3, vz: -(f.vy || 0) * 3.0,
+          drag: 3.5, life: 0.22, s0: 1.05, s1: 0.2, color: 0xBAE6FD, pop: 0.025,
+        });
+      }
+    },
+    SPIN(engine, f, ud, anim, dt) {
+      const t = engine.animClock;
+      ud.bodyTilt.position.y = 0.10;
+      ud.bodyTilt.rotation.y = (t * 18.0) % (Math.PI * 2);
+      ud.bodyTilt.rotation.x = 0.12 + anim.knockTiltX;
+      ud.leftLegPivot.rotation.x = 0.25;
+      ud.rightLegPivot.rotation.x = -0.25;
+      ud.leftArmPivot.rotation.set(-0.2, 0, 1.38);
+      ud.rightArmPivot.rotation.set(-0.2, 0, -1.38);
+      if (Math.random() < Math.min(0.95, dt * 40)) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 0.8 + Math.random() * 1.1;
+        engine.pCrystal.emit({
+          x: anim.visualX + Math.cos(ang) * r, y: anim.visualElev + 0.35 + Math.random() * 0.7, z: anim.visualY + Math.sin(ang) * r,
+          vx: -Math.sin(ang) * 4.5, vy: 1.0, vz: Math.cos(ang) * 4.5,
+          drag: 2.8, life: 0.30, s0: 0.95, s1: 0.18, color: 0x67E8F9, pop: 0.03,
+        });
+      }
+    },
+    CHARGE(engine, f, ud, anim, dt) {
+      const t = engine.animClock;
+      const runCycle = Math.sin(t * 22.0);
+      ud.bodyTilt.position.y = Math.abs(runCycle) * 0.10;
+      ud.bodyTilt.rotation.x = 0.62 + anim.knockTiltX;
+      ud.leftLegPivot.rotation.x = runCycle * 0.95;
+      ud.rightLegPivot.rotation.x = -runCycle * 0.95;
+      if (f.attack_anim_ticks <= 0) {
+        ud.leftArmPivot.rotation.set(-1.35, 0, -0.35);
+        ud.rightArmPivot.rotation.set(-1.35, 0, 0.35);
+      }
+      if (Math.random() < Math.min(0.95, dt * 36)) {
+        const wy = anim.visualElev + 0.22;
+        engine.pEmber.emit({
+          x: anim.visualX + (Math.random() - 0.5) * 0.7, y: wy, z: anim.visualY + (Math.random() - 0.5) * 0.7,
+          vx: -(f.vx || 0) * 6.0 + (Math.random() - 0.5) * 2.0, vy: 1.6 + Math.random() * 1.8, vz: -(f.vy || 0) * 6.0 + (Math.random() - 0.5) * 2.0,
+          grav: 6.5, life: 0.26, s0: 0.9, s1: 0.2, color: 0xF97316, pop: 0.03,
+        });
+        engine.pSmoke.emit({
+          x: anim.visualX, y: wy, z: anim.visualY,
+          vx: -(f.vx || 0) * 2.0, vy: 0.9, vz: -(f.vy || 0) * 2.0,
+          drag: 2.4, rise: 1.0, life: 0.36, s0: 0.85, s1: 1.35, pop: 0.05,
+        });
+      }
+    },
+    BURROW(engine, f, ud, anim, dt) {
+      const t = engine.animClock;
+      const dig = Math.sin(t * 24.0);
+      ud.bodyTilt.position.y = -0.36 + Math.abs(dig) * 0.05;
+      ud.bodyTilt.rotation.x = 0.74 + anim.knockTiltX;
+      ud.leftLegPivot.rotation.x = 0.65;
+      ud.rightLegPivot.rotation.x = -0.55;
+      ud.leftArmPivot.rotation.set(-1.1 + dig * 0.45, 0, 0.25);
+      ud.rightArmPivot.rotation.set(-1.1 - dig * 0.45, 0, -0.25);
+      if (Math.random() < Math.min(0.95, dt * 34)) {
+        const wy = anim.visualElev + 0.12;
+        engine.pShard.emit({
+          x: anim.visualX + (Math.random() - 0.5) * 0.85, y: wy, z: anim.visualY + (Math.random() - 0.5) * 0.85,
+          vx: (Math.random() - 0.5) * 3.2, vy: 2.0 + Math.random() * 1.8, vz: (Math.random() - 0.5) * 3.2,
+          grav: 11.0, life: 0.28, s0: 0.85, s1: 0.22, color: 0xB45309, pop: 0.03,
+        });
+        engine.pSmoke.emit({
+          x: anim.visualX, y: wy, z: anim.visualY,
+          vx: 0, vy: 0.6, vz: 0, drag: 2.8, rise: 0.6, life: 0.30, s0: 0.75, s1: 1.2, pop: 0.05,
+        });
+      }
+    },
+  });
+
+  function registerGlidePose(name, fn) {
+    if (name && typeof fn === "function") GLIDE_POSE_HANDLERS[name] = fn;
+  }
+
   function _animSlam(ud, anim, p) {
     if (p < 0.34) {
       const w = p / 0.34;
@@ -533,6 +632,11 @@
           ud.leftArmPivot.rotation.set(-swing * 0.85 + bArm, 0, 0.05 + Math.abs(bArm));
           ud.rightArmPivot.rotation.set(swing * 0.85 - bArm, 0, -0.05 - Math.abs(bArm));
         }
+
+        // 持續型滑行／衝浪／冰旋／衝鋒／潛行 3D 姿態與尾跡粒子（表驅動）
+        if (f.glide_style && GLIDE_POSE_HANDLERS[f.glide_style]) {
+          GLIDE_POSE_HANDLERS[f.glide_style](engine, f, ud, anim, dt);
+        }
       }
 
       // 3. 投射物 60fps 外插與彈出旋轉（整體子彈與必殺氣功彈顯著放大，遠距清晰可辨）
@@ -561,5 +665,5 @@
     }
 
 
-  Object.assign(Art, { updateAnimations, ANIM_STYLE_HANDLERS, PENDING_POSE_HANDLERS, registerAnimStyle, registerPendingPose });
+  Object.assign(Art, { updateAnimations, ANIM_STYLE_HANDLERS, PENDING_POSE_HANDLERS, GLIDE_POSE_HANDLERS, registerAnimStyle, registerPendingPose, registerGlidePose });
 })(window);

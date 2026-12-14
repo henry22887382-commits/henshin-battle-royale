@@ -18,6 +18,7 @@ from engine.models import (
     Element,
     Fighter,
     FormState,
+    GlideState,
     LootDrop,
     Monster,
     Obstacle,
@@ -1403,10 +1404,9 @@ class GameSimulation:
             if len(f.history_ring) > 40:
                 f.history_ring.pop(0)
 
-        # 1. 冷卻與無敵/狀態計時倒數（滯空期間不掉 Z 軸機動冷卻與跳躍/飛行主動技冷卻；不可選中潛行機動期間不掉武裝特技冷卻）
+        # 1. 冷卻與無敵/狀態計時倒數（滯空期間不掉 Z 軸機動冷卻；持續滑行／潛行期間暫停對應技能冷卻）
         is_airborne_now = (f.z_layer == ZLayer.AIR and f.z_air_timer > 0)
-        was_untargetable = f.untargetable_ticks > 0
-        is_untargetable_mob = (f.untargetable_ticks > 0 and f.untargetable_speed_bonus > 0.0)
+        glide_pause_attr = f.glide.pause_cd_attr if (f.glide is not None and f.glide.ticks > 0) else ""
         for attr in (
             "invuln_ticks",
             "untargetable_ticks",
@@ -1432,13 +1432,13 @@ class GameSimulation:
                     continue
                 if attr == "power_active_cd" and p_def.grants_z_mobility:
                     continue
-            if is_untargetable_mob and attr == "armor_special_cd":
+            if glide_pause_attr and attr == glide_pause_attr:
                 continue
             val = getattr(f, attr)
             if val > 0:
                 setattr(f, attr, val - 1)
-        if was_untargetable and f.untargetable_ticks == 0:
-            self._end_untargetable_state(f, trigger_emerge=True)
+        if f.glide is not None:
+            self._tick_glide(f)
 
         # Z 軸滯空倒數與屋頂登高邏輯：滯空結束即回歸 GROUND 站立（與斜坡走上屋頂 100% 同狀態），保留 standing_elev 高地優勢
         if f.z_layer == ZLayer.AIR:
@@ -1651,8 +1651,8 @@ class GameSimulation:
             mult *= 0.45
         if f.overdrive_ticks > 0:
             mult *= 1.30
-        if f.untargetable_ticks > 0 and f.untargetable_speed_bonus > 0.0:
-            mult += f.untargetable_speed_bonus
+        if f.glide is not None and f.glide.ticks > 0:
+            mult += f.glide.speed_bonus
         if StatusType.WET in f.statuses and p_def.wet_speed_mult != 1.0:
             mult *= p_def.wet_speed_mult
         if self._is_stealthed(f) and p_def.stealth_speed_mult != 1.0:
@@ -1671,38 +1671,86 @@ class GameSimulation:
                     return True
         return False
 
-    def _end_untargetable_state(self, f: Fighter, trigger_emerge: bool = True) -> None:
-        """統一結束不可選中狀態（重置移速／穿低掩體旗標，若帶有破土／解除傷害則觸發周圍 AoE 並繼承元素）。"""
-        f.untargetable_ticks = 0
-        f.untargetable_speed_bonus = 0.0
-        was_ignore_low = f.untargetable_ignore_low
-        f.untargetable_ignore_low = False
-        dmg = f.untargetable_emerge_dmg
-        f.untargetable_emerge_dmg = 0.0
-        if was_ignore_low and f.z_layer == ZLayer.GROUND and self._is_blocked(f.x, f.y, ZLayer.GROUND, standing_elev=f.standing_elev):
-            f.x, f.y = self._find_safe_spawn(f.x, f.y)
-        if trigger_emerge and dmg > 0.0 and f.form == FormState.TRANSFORMED:
+    def _start_glide(self, f: Fighter, glide: GlideState) -> None:
+        """啟動通用持續滑行／衝浪／潛行／衝鋒狀態。"""
+        f.glide = glide
+
+    def _tick_glide(self, f: Fighter) -> None:
+        g = f.glide
+        if g is None:
+            return
+        g.ticks -= 1
+        g.elapsed += 1
+        if f.form != FormState.TRANSFORMED:
+            self._end_glide(f, trigger_end=False)
+            return
+        interval = max(2, g.tick_interval)
+        if g.elapsed % interval == 0:
             elev = self._fighter_air_elev(f)
-            elem = self._resolve_fighter_enchant_element(f)
-            f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 9, 9, "SLASH"
+            if g.trail_terrain and f.standing_elev < 1.2 and f.z_layer == ZLayer.GROUND:
+                self._add_dynamic_terrain(g.trail_terrain, f.x, f.y, g.trail_terrain_r, ttl_ticks=100, owner_id=f.id)
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
+                "r": max(2.2, g.contact_radius * 0.78), "element": g.element.value,
+                "color": g.color, "ttl": 7, "max_ttl": 7,
+            })
+            if g.contact_dmg > 0.0 or g.contact_status is not None or g.contact_force_destroy:
+                f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 6, 6, g.anim_style
+                f.attack_combo_step = 1 - f.attack_combo_step
+                self._aoe_hit(
+                    f, f.x, f.y, g.contact_radius, g.contact_dmg, g.element,
+                    push_force=g.contact_push, is_3d=False,
+                    status=g.contact_status, status_dur=g.contact_status_dur,
+                    destruct_mult=g.contact_destruct,
+                    force_destroy_obstacles=g.contact_force_destroy,
+                )
+        if g.ticks <= 0:
+            self._end_glide(f, trigger_end=True)
+
+    def _end_glide(self, f: Fighter, trigger_end: bool = True) -> None:
+        """統一結束持續滑行／潛行狀態（安全脫離低掩體，並視設定觸發收尾爆發 AoE）。"""
+        g = f.glide
+        if g is None:
+            return
+        f.glide = None
+        if g.clears_untargetable:
+            f.untargetable_ticks = 0
+        if g.ignore_low and f.z_layer == ZLayer.GROUND and self._is_blocked(f.x, f.y, ZLayer.GROUND, standing_elev=f.standing_elev):
+            f.x, f.y = self._find_safe_spawn(f.x, f.y)
+        if trigger_end and g.end_dmg > 0.0 and f.form == FormState.TRANSFORMED:
+            elev = self._fighter_air_elev(f)
+            elem = g.element if g.element != Element.NONE else self._resolve_fighter_enchant_element(f)
+            f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 9, 9, g.anim_style
             f.attack_combo_step = 1 - f.attack_combo_step
             self._emit_vfx({
                 "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
-                "r": 3.6, "element": elem.value, "color": "#f59e0b", "label": "🐾 破土而出!", "ttl": 10, "max_ttl": 10,
+                "r": g.end_radius, "element": elem.value, "color": g.color,
+                "label": g.end_label, "ttl": 10, "max_ttl": 10,
             })
             self._emit_vfx({
-                "kind": "SLASH", "x": f.x, "y": f.y,
+                "kind": g.anim_style if g.anim_style in ("SLASH", "SLAM", "THRUST") else "SLASH",
+                "x": f.x, "y": f.y,
                 "tx": f.x + f.facing_x * 3.0, "ty": f.y + f.facing_y * 3.0,
-                "z": int(f.z_layer), "elev": round(elev, 2), "r": 3.6,
-                "element": elem.value, "color": "#f59e0b", "ttl": 9, "max_ttl": 9,
+                "z": int(f.z_layer), "elev": round(elev, 2), "r": g.end_radius,
+                "element": elem.value, "color": g.color, "ttl": 9, "max_ttl": 9,
             })
-            self._aoe_hit(f, f.x, f.y, 3.6, dmg, elem, push_force=2.2, is_3d=False, destruct_mult=2.2)
+            self._aoe_hit(
+                f, f.x, f.y, g.end_radius, g.end_dmg, elem,
+                push_force=g.end_push, is_3d=False,
+                status=g.end_status, status_dur=g.end_status_dur,
+                destruct_mult=g.end_destruct,
+                force_destroy_obstacles=g.end_force_destroy,
+            )
 
     def _move_fighter(self, f: Fighter, mx: float, my: float) -> None:
         mag = math.hypot(mx, my)
+        g = f.glide
+        if g is not None and g.ticks > 0 and g.auto_forward and mag < 1e-4:
+            mx, my = f.facing_x, f.facing_y
+            mag = math.hypot(mx, my)
         step_dist = self._compute_move_speed(f)
-        ignore_low = (f.untargetable_ticks > 0 and f.untargetable_ignore_low)
-        on_ice = self._is_on_ice(f) and not ignore_low
+        ignore_low = bool(g is not None and g.ticks > 0 and g.ignore_low)
+        on_ice = self._is_on_ice(f) and not ignore_low and g is None
         if on_ice:
             # 冰面低摩擦滑行慣性：保留 82% 先前速度並混合 18% 新方向輸入
             if mag >= 1e-4:
@@ -1886,8 +1934,8 @@ class GameSimulation:
                     self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "elev": round(f.standing_elev, 2), "r": 2.2, "element": elem_str, "color": "#e0f2fe", "ttl": 8, "max_ttl": 8})
 
         elif atype == ActionType.POWER_ACTIVE:
-            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
-                self._end_untargetable_state(f, trigger_emerge=True)
+            if f.glide is not None and f.glide.cancel_on_attack:
+                self._end_glide(f, trigger_end=True)
             if f.pending_finisher_id:
                 f.stealth_ticks = 0
                 self._execute_finisher_stage2(f, act)
@@ -1902,20 +1950,20 @@ class GameSimulation:
                 self._trigger_armor_special(f, act.slot_index, act)
 
         elif atype == ActionType.ATTACK and f.pending_finisher_id:
-            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
-                self._end_untargetable_state(f, trigger_emerge=True)
+            if f.glide is not None and f.glide.cancel_on_attack:
+                self._end_glide(f, trigger_end=True)
             f.stealth_ticks = 0
             self._execute_finisher_stage2(f, act)
 
         elif atype == ActionType.ATTACK and f.attack_cd == 0:
-            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
-                self._end_untargetable_state(f, trigger_emerge=True)
+            if f.glide is not None and f.glide.cancel_on_attack:
+                self._end_glide(f, trigger_end=True)
             f.stealth_ticks = 0
             self._perform_attack(f)
 
         elif atype == ActionType.FINISHER and f.finisher_cd == 0:
-            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
-                self._end_untargetable_state(f, trigger_emerge=True)
+            if f.glide is not None and f.glide.cancel_on_attack:
+                self._end_glide(f, trigger_end=True)
             f.stealth_ticks = 0
             self._perform_finisher(f, act.slot_index, act)
 
@@ -3997,6 +4045,8 @@ class GameSimulation:
                 "low_energy_fx": f.is_low_energy_fx and not POWER_POOL[f.driver.equipped_power].hide_low_energy_fx,
                 "invuln": f.invuln_ticks > 0,
                 "untargetable": f.untargetable_ticks > 0,
+                "glide_style": (f.glide.glide_style if f.glide is not None else ""),
+                "glide_color": (f.glide.color if f.glide is not None else ""),
                 "defending": f.defend_ticks > 0,
                 "overdrive": f.overdrive_ticks > 0,
                 "stealthed": self._is_stealthed(f),

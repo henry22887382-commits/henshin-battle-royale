@@ -217,6 +217,41 @@ class Driver:
 
 
 @dataclass
+class GlideState:
+    """通用持續型滑行／衝浪／潛行／衝鋒移動狀態（供武裝、Power、必殺共用，零特判）。"""
+    ticks: int
+    speed_bonus: float = 0.5
+    ignore_low: bool = False
+    auto_forward: bool = False
+    cancel_on_attack: bool = False
+    clears_untargetable: bool = False
+    pause_cd_attr: str = ""
+    element: Element = Element.NONE
+    color: str = "#38bdf8"
+    trail_terrain: str = ""
+    trail_terrain_r: float = 3.2
+    tick_interval: int = 5
+    contact_dmg: float = 0.0
+    contact_radius: float = 3.4
+    contact_push: float = 2.5
+    contact_status: StatusType | None = None
+    contact_status_dur: int = 0
+    contact_destruct: float = 1.0
+    contact_force_destroy: bool = False
+    end_dmg: float = 0.0
+    end_radius: float = 3.8
+    end_push: float = 2.5
+    end_status: StatusType | None = None
+    end_status_dur: int = 0
+    end_destruct: float = 1.5
+    end_force_destroy: bool = False
+    end_label: str = ""
+    anim_style: str = "SLASH"
+    glide_style: str = "SURF"  # BURROW, SURF, SPIN, CHARGE
+    elapsed: int = 0
+
+
+@dataclass
 class Fighter:
     id: str
     name: str
@@ -256,9 +291,7 @@ class Fighter:
     enchant_status_dur: int = 0
     invuln_ticks: int = 0
     untargetable_ticks: int = 0
-    untargetable_speed_bonus: float = 0.0
-    untargetable_ignore_low: bool = False
-    untargetable_emerge_dmg: float = 0.0
+    glide: GlideState | None = None
     defend_ticks: int = 0
     stealth_ticks: int = 0
     super_armor_ticks: int = 0

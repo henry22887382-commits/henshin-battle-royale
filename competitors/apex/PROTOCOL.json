@@ -1,6 +1,6 @@
 {
   "protocol_version": "2.1.0",
-  "protocol_hash": "a56e843933e9",
+  "protocol_hash": "7e8594fda3e9",
   "enums": {
     "ActionType": {
       "NONE": "NONE",
@@ -771,7 +771,7 @@
         "active_range": 8.5,
         "active_aoe_radius": 4.5,
         "active_self_centered": false,
-        "active_instant": false,
+        "active_instant": true,
         "flyer_mobility": false,
         "fly_duration": 38,
         "fly_takeoff_element": "WIND",
@@ -2047,7 +2047,7 @@
         "active_range": 8.5,
         "active_aoe_radius": 3.8,
         "active_self_centered": false,
-        "active_instant": false,
+        "active_instant": true,
         "flyer_mobility": false,
         "fly_duration": 38,
         "fly_takeoff_element": "WIND",

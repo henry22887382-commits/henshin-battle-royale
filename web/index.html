@@ -504,7 +504,7 @@
 <script src="/art/vfx/rules_aura.js?v=11"></script>
 <script src="/art/vfx/projectiles_env.js?v=5"></script>
 <script src="/art/vfx/dispatcher.js?v=13"></script>
-<script src="/art/animator.js?v=11"></script>
+<script src="/art/animator.js?v=12"></script>
 <script src="/art/engine.js?v=16"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
@@ -1863,12 +1863,27 @@ async function selectDraftPower(powerId) {
 }
 
 document.getElementById("btn-draft-reroll").onclick = async () => {
+  const btn = document.getElementById("btn-draft-reroll");
   const fid = state?.draft?.fighter_id || "f_1";
-  await fetch("/api/draft/reroll", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({ fighter_id: fid })
-  });
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/draft/reroll", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ fighter_id: fid })
+    });
+    const data = await res.json();
+    if (data && data.ok && data.draft && state) {
+      state.draft = data.draft;
+      renderDraftModal();
+    }
+  } catch (e) {
+    console.error("[draft/reroll]", e);
+  } finally {
+    if (state && state.draft) {
+      btn.disabled = state.draft.coins < state.draft.reroll_cost;
+    }
+  }
 };
 document.getElementById("btn-draft-spectate").onclick = async () => {
   controlledId = null;
@@ -2667,6 +2682,8 @@ async function pollState() {
         syncScene(state);
         updateSidebar();
         renderMinimap();
+      } else if (state.phase === "DRAFT") {
+        renderDraftModal();
       }
       const btnPause = document.getElementById("btn-pause");
       const pauseTxt = state.paused ? "繼續" : "暫停";

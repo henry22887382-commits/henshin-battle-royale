@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from engine.models import Element, FormState, StatusType
+from engine.models import Element, FormState, GlideState, StatusType
 from engine.skills import register_armor
 
 
@@ -12,9 +12,25 @@ def _armor_mole_claws(sim, f, a_def, act) -> None:
     """鼴鼠爪主動機動：進入持續不可選中潛行狀態（1.8s 不可選中＋高速自由移動＋無視低矮掩體，結束或出手時破土揮爪）。"""
     elev = sim._fighter_air_elev(f)
     f.untargetable_ticks = max(f.untargetable_ticks, 36)
-    f.untargetable_speed_bonus = max(f.untargetable_speed_bonus, 0.45)
-    f.untargetable_ignore_low = True
-    f.untargetable_emerge_dmg = max(f.untargetable_emerge_dmg, 12.0 * sim._effective_power_mult(f))
+    sim._start_glide(f, GlideState(
+        ticks=36,
+        speed_bonus=0.45,
+        ignore_low=True,
+        auto_forward=False,
+        cancel_on_attack=True,
+        clears_untargetable=True,
+        pause_cd_attr="armor_special_cd",
+        element=Element.NONE,
+        color="#f59e0b",
+        tick_interval=6,
+        end_dmg=12.0 * sim._effective_power_mult(f),
+        end_radius=3.6,
+        end_push=2.2,
+        end_destruct=2.2,
+        end_label="🐾 破土而出!",
+        anim_style="SLASH",
+        glide_style="BURROW",
+    ))
     sim._emit_vfx({
         "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
         "r": 3.0, "element": "NONE", "color": "#d97706", "label": "🐾 潛地不可選中!", "ttl": 12, "max_ttl": 12,

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from engine.map_5x5 import MAP_SIZE
-from engine.models import Element, FormState, StatusType, ZLayer
+from engine.models import Element, FormState, GlideState, StatusType, ZLayer
 from engine.pools import ARMOR_POOL
 from engine.skills import register_finisher
 
@@ -271,7 +271,80 @@ def _fin_venom_throw(sim, f, fin, act, p_mult: float) -> bool:
 
 @register_finisher("tidal_surf")
 def _fin_tidal_surf(sim, f, fin, act, p_mult: float) -> bool:
-    _apply_finisher_mobility(sim, f, fin)
+    """流水衝浪：持續 1.5s 高速踏浪滑行（自由轉向、沿途留水窪並衝撞擊退敵人，收尾巨浪爆裂，無不可選中）。"""
+    elev = sim._fighter_air_elev(f)
     sim._add_dynamic_terrain("WATER", f.x, f.y, 4.2, ttl_ticks=140, owner_id=f.id)
-    sim._execute_default_aoe_finisher(f, fin, act, p_mult)
+    sim._start_glide(f, GlideState(
+        ticks=30,
+        speed_bonus=0.75,
+        ignore_low=True,
+        auto_forward=True,
+        cancel_on_attack=False,
+        pause_cd_attr="finisher_cd",
+        element=Element.WATER,
+        color="#38bdf8",
+        trail_terrain="WATER",
+        trail_terrain_r=3.4,
+        tick_interval=5,
+        contact_dmg=fin.damage * p_mult * 0.24,
+        contact_radius=4.2,
+        contact_push=fin.push_force * 0.65,
+        contact_status=StatusType.WET,
+        contact_status_dur=fin.status_duration,
+        contact_destruct=2.0,
+        contact_force_destroy=fin.destruct_obstacles,
+        end_dmg=fin.damage * p_mult * 0.55,
+        end_radius=fin.range_radius,
+        end_push=fin.push_force,
+        end_status=StatusType.WET,
+        end_status_dur=fin.status_duration,
+        end_destruct=2.5,
+        end_force_destroy=fin.destruct_obstacles,
+        end_label=f"🌊 {fin.name}・巨浪!",
+        anim_style="SLAM",
+        glide_style="SURF",
+    ))
+    sim._emit_vfx({
+        "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
+        "r": 4.2, "element": "WATER", "color": "#38bdf8", "label": f"🌊 {fin.name}!", "ttl": 12, "max_ttl": 12,
+    })
+    sim.add_event("FINISHER", f"{f.name} 發動「{fin.name}」踏浪滑行！", f.x, f.y, "#38bdf8")
+    return True
+
+
+@register_finisher("permafrost_spin")
+def _fin_permafrost_spin(sim, f, fin, act, p_mult: float) -> bool:
+    """永凍迴旋：持續 1.2s 冰旋滑行（自由轉向、沿途結冰並持續凍結周圍敵人，無不可選中）。"""
+    elev = sim._fighter_air_elev(f)
+    sim._start_glide(f, GlideState(
+        ticks=24,
+        speed_bonus=0.50,
+        ignore_low=False,
+        auto_forward=True,
+        cancel_on_attack=False,
+        pause_cd_attr="finisher_cd",
+        element=Element.ICE,
+        color="#67e8f9",
+        trail_terrain="ICE",
+        trail_terrain_r=3.2,
+        tick_interval=5,
+        contact_dmg=fin.damage * p_mult * 0.26,
+        contact_radius=fin.range_radius * 0.85,
+        contact_push=fin.push_force * 0.6,
+        contact_status=StatusType.FREEZE,
+        contact_status_dur=fin.status_duration,
+        end_dmg=fin.damage * p_mult * 0.5,
+        end_radius=fin.range_radius,
+        end_push=fin.push_force,
+        end_status=StatusType.FREEZE,
+        end_status_dur=fin.status_duration,
+        end_label=f"❄ {fin.name}・極寒!",
+        anim_style="SLASH",
+        glide_style="SPIN",
+    ))
+    sim._emit_vfx({
+        "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
+        "r": fin.range_radius, "element": "ICE", "color": "#67e8f9", "label": f"❄ {fin.name}!", "ttl": 12, "max_ttl": 12,
+    })
+    sim.add_event("FINISHER", f"{f.name} 發動「{fin.name}」冰旋滑行！", f.x, f.y, "#67e8f9")
     return True

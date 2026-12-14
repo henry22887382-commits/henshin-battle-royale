@@ -1,9 +1,9 @@
-# 《變身大亂鬥》自動產生 API 協議（v2.1.0 / `a56e843933e9`）
+# 《變身大亂鬥》自動產生 API 協議（v2.1.0 / `7e8594fda3e9`）
 
 > 本文件由 `python arena/build_sdk.py` 依 `engine/models.py` 與 `engine/pools.py` 自動產生，切勿手動編輯。
 
 ## 1. 協議版本與資源池統計
-- **Protocol Version**: `2.1.0` (`hash: a56e843933e9`)
+- **Protocol Version**: `2.1.0` (`hash: 7e8594fda3e9`)
 - **Pools**: `24` Powers / `28` Armors / `16` Finishers
 - **模擬規格**: `20 Tick/s`、觀測延遲 `3 Tick`、APM 上限 `6 / 20 Tick`
 - **沙盒超時**: `init <= 1500ms`、`draft <= 500ms`、`tick <= 20ms`（累計 `30` 次失格）

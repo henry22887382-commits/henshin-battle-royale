@@ -267,8 +267,7 @@ def test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor() -> No
     sim._execute_action(f, BotAction(action=ActionType.ARMOR_SPECIAL))
     assert abs(f.x - 240.0) < 0.01, "mole_claws should enter duration state, not instant blink"
     assert f.untargetable_ticks == 36
-    assert f.untargetable_speed_bonus >= 0.4
-    assert f.untargetable_ignore_low is True
+    assert f.glide is not None and f.glide.speed_bonus >= 0.4 and f.glide.ignore_low is True
     cd_start = f.armor_special_cd
     assert cd_start >= 100
 
@@ -289,8 +288,43 @@ def test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor() -> No
     enemy_before = enemy.energy
     sim._execute_action(f, BotAction(action=ActionType.ATTACK))
     assert f.untargetable_ticks == 0
-    assert f.untargetable_speed_bonus == 0.0
+    assert f.glide is None
     assert enemy.energy < enemy_before
+
+
+def test_surf_and_glide_skills_without_untargetable() -> None:
+    """驗證流水衝浪／永凍迴旋／水蛟奔騰／鐵御衝撞皆走通用 GlideState 持續滑行，且不賦予不可選中。"""
+    sim = _make_sim()
+    f, enemy = sim.fighters[0], sim.fighters[1]
+    f.x, f.y, f.facing_x, f.facing_y = 240.0, 250.0, 1.0, 0.0
+    enemy.x, enemy.y = 244.0, 250.0
+    f.driver.equipped_finishers = ["tidal_surf"]
+    f.finisher_slots_energy = 2.0
+    f.pending_finisher_id = "tidal_surf"
+    f.pending_finisher_ticks = 40
+    sim._execute_finisher_stage2(f, BotAction(action=ActionType.ATTACK, target_x=enemy.x, target_y=enemy.y))
+    assert f.glide is not None and f.glide.ticks == 30 and f.glide.auto_forward is True
+    assert f.untargetable_ticks == 0, "tidal_surf should NOT grant untargetable"
+    enemy_before = enemy.energy
+    start_x = f.x
+    for _ in range(8):
+        sim._update_fighter_tick(f, BotAction())
+    assert f.x > start_x + 4.0, "tidal_surf should auto-glide forward smoothly"
+    assert enemy.energy < enemy_before, "tidal_surf contact wave should damage enemy"
+
+    # 水蛟奔騰（Power Active）走同一套滑行，無不可選中
+    f.glide = None
+    f.driver.equipped_power = "water_dragon"
+    f.power_active_cd = 0
+    sim._execute_action(f, BotAction(action=ActionType.POWER_ACTIVE))
+    assert f.glide is not None and f.glide.ticks == 24 and f.untargetable_ticks == 0
+
+    # 鐵御衝撞（Power Active）走同一套滑行，帶霸體但無不可選中
+    f.glide = None
+    f.driver.equipped_power = "absolute_iron"
+    f.power_active_cd = 0
+    sim._execute_action(f, BotAction(action=ActionType.POWER_ACTIVE))
+    assert f.glide is not None and f.glide.ticks == 20 and f.super_armor_ticks >= 20 and f.untargetable_ticks == 0
 
     # 2. 神聖之舞繼承元素盔甲與武裝加成，並於亂舞期間不可選中
     f.untargetable_ticks = 0
@@ -343,4 +377,5 @@ if __name__ == "__main__":
     test_warning_ring_snaps_to_roof_elevation()
     test_all_map_ramps_climb_descend_and_los()
     test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor()
+    test_surf_and_glide_skills_without_untargetable()
     print("ALL VERTICAL COMBAT TESTS PASSED!")

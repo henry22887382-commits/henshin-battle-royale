@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from engine.map_5x5 import MAP_SIZE
-from engine.models import Element, FormState, Obstacle, StatusType, ZLayer
+from engine.models import Element, FormState, GlideState, Obstacle, StatusType, ZLayer
 from engine.skills import register_power
 
 NON_NONE_ELEMENTS = (Element.FIRE, Element.WATER, Element.ELECTRIC, Element.WIND, Element.ICE)
@@ -64,13 +64,35 @@ def _power_metal_lion(sim, f, p, act) -> None:
 
 @register_power("water_dragon")
 def _power_water_dragon(sim, f, p, act) -> None:
-    sx, sy = f.x, f.y
-    sim._displace_fighter(f, f.facing_x * 5.5, f.facing_y * 5.5, slide=True)
-    f.dash_anim_ticks, f.dash_from_x, f.dash_from_y = 5, sx, sy
-    f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "THRUST"
-    sim._add_dynamic_terrain("WATER", f.x, f.y, 4.5, ttl_ticks=140, owner_id=f.id)
-    sim._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#38bdf8", "ttl": 10, "max_ttl": 10})
-    sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 4.5, "element": "WATER", "color": "#38bdf8", "label": "🌊 水蛟奔騰!", "ttl": 12, "max_ttl": 12})
+    elev = sim._fighter_air_elev(f)
+    sim._add_dynamic_terrain("WATER", f.x, f.y, 4.0, ttl_ticks=140, owner_id=f.id)
+    sim._start_glide(f, GlideState(
+        ticks=24,
+        speed_bonus=0.60,
+        ignore_low=True,
+        auto_forward=True,
+        cancel_on_attack=False,
+        pause_cd_attr="power_active_cd",
+        element=Element.WATER,
+        color="#38bdf8",
+        trail_terrain="WATER",
+        trail_terrain_r=3.4,
+        tick_interval=5,
+        contact_dmg=5.5,
+        contact_radius=3.6,
+        contact_push=3.5,
+        contact_status=StatusType.WET,
+        contact_status_dur=70,
+        end_dmg=9.0,
+        end_radius=4.5,
+        end_push=4.5,
+        end_status=StatusType.WET,
+        end_status_dur=80,
+        end_label="🌊 水蛟奔騰!",
+        anim_style="THRUST",
+        glide_style="SURF",
+    ))
+    sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2), "r": 4.2, "element": "WATER", "color": "#38bdf8", "label": "🌊 水蛟奔騰!", "ttl": 12, "max_ttl": 12})
 
 
 @register_power("invisible")
@@ -254,10 +276,28 @@ def _power_chaos_qilin(sim, f, p, act) -> None:
 
 @register_power("absolute_iron")
 def _power_absolute_iron(sim, f, p, act) -> None:
-    sx, sy = f.x, f.y
-    sim._displace_fighter(f, f.facing_x * 6.5, f.facing_y * 6.5, slide=True)
-    f.dash_anim_ticks, f.dash_from_x, f.dash_from_y = 5, sx, sy
-    f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 12, 12, "SLAM"
-    sim._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "color": "#f97316", "ttl": 10, "max_ttl": 10})
-    sim._emit_vfx({"kind": "SLAM", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": 0, "r": 4.2, "element": "FIRE", "label": "🚜 鐵御衝撞!", "ttl": 12, "max_ttl": 12})
-    sim._aoe_hit(f, f.x, f.y, 3.8, 16.0, Element.NONE, push_force=7.0, is_3d=False, destruct_mult=3.0)
+    elev = sim._fighter_air_elev(f)
+    f.super_armor_ticks = max(f.super_armor_ticks, 22)
+    sim._start_glide(f, GlideState(
+        ticks=20,
+        speed_bonus=0.65,
+        ignore_low=False,
+        auto_forward=True,
+        cancel_on_attack=False,
+        pause_cd_attr="power_active_cd",
+        element=Element.NONE,
+        color="#f97316",
+        tick_interval=5,
+        contact_dmg=7.0,
+        contact_radius=3.5,
+        contact_push=5.5,
+        contact_destruct=3.0,
+        end_dmg=14.0,
+        end_radius=4.2,
+        end_push=7.0,
+        end_destruct=3.0,
+        end_label="🚜 鐵御衝撞!",
+        anim_style="SLAM",
+        glide_style="CHARGE",
+    ))
+    sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2), "r": 4.0, "element": "FIRE", "color": "#f97316", "label": "🚜 鐵御衝撞!", "ttl": 12, "max_ttl": 12})
