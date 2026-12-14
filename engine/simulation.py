@@ -888,7 +888,20 @@ class GameSimulation:
     def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0, mobility_kind: str = "FLY", air_elev: float | None = None) -> bool:
         self._ensure_obs_grid()
         eff_elev = standing_elev if air_elev is None else air_elev
-        for obs in self._obs_grid.get((int(px // 20.0), int(py // 20.0)), ()):
+        cell_obs = self._obs_grid.get((int(px // 20.0), int(py // 20.0)), ())
+        # 若角色正沿斜坡／樓梯爬升至頂端銜接區，允許平順跨上相鄰同高高台／屋頂／天橋（不破壞側邊阻擋）
+        ramp_bridge_elev = 0.0
+        if z_layer == ZLayer.GROUND:
+            for r_obs in cell_obs:
+                r_def = get_obstacle_def(r_obs.kind)
+                if not r_def.is_ramp:
+                    continue
+                if abs(px - r_obs.x) <= r_obs.width * 0.5 + 0.7 and abs(py - r_obs.y) <= r_obs.height * 0.5 + 0.7:
+                    r_surf = sample_obstacle_surface_elev(r_obs, px, py)
+                    if r_surf <= standing_elev + 1.25 and r_surf >= r_obs.elev_h - 1.35:
+                        if r_obs.elev_h > ramp_bridge_elev:
+                            ramp_bridge_elev = r_obs.elev_h
+        for obs in cell_obs:
             if abs(px - obs.x) <= obs.width * 0.5 + 0.7 and abs(py - obs.y) <= obs.height * 0.5 + 0.7:
                 o_def = get_obstacle_def(obs.kind)
                 if z_layer == ZLayer.AIR:
@@ -914,7 +927,7 @@ class GameSimulation:
                     surf_h = sample_obstacle_surface_elev(obs, px, py)
                     if o_def.is_ramp and surf_h <= standing_elev + 1.25:
                         continue
-                    if standing_elev >= surf_h - 0.55:
+                    if standing_elev >= surf_h - 0.55 or ramp_bridge_elev >= surf_h - 0.35:
                         continue
                 return True
         return False
@@ -1017,7 +1030,8 @@ class GameSimulation:
         for obs in self._query_obs_box(min_x, max_x, min_y, max_y):
             if high_only and not obs.is_high:
                 continue
-            if ray_elev > 0.5 and obs.elev_h <= ray_elev - 0.4:
+            # 視線高度取角色眼高（腳底 + 1.2m），站在屋頂／高台或登階近頂端時不再被腳下同高建築遮擋視線
+            if obs.elev_h <= ray_elev + 1.2:
                 continue
             if obstacle_passable_underneath(obs, ray_elev):
                 continue
@@ -1171,6 +1185,7 @@ class GameSimulation:
                 "switching": other.switching_ticks > 0,
                 "casting": other.casting_ticks > 0,
                 "defending": other.defend_ticks > 0,
+                "untargetable": other.untargetable_ticks > 0,
                 "armors": list(other.driver.equipped_armors),
                 "power": other.driver.equipped_power,
                 "special_form": other.driver.special_form_active,
@@ -1338,6 +1353,8 @@ class GameSimulation:
                 "switching": f.switching_ticks > 0,
                 "switching_ticks": f.switching_ticks,
                 "invuln_ticks": f.invuln_ticks,
+                "untargetable_ticks": f.untargetable_ticks,
+                "untargetable": f.untargetable_ticks > 0,
                 "pending_finisher_id": f.pending_finisher_id,
                 "pending_finisher_pose": FINISHER_POOL[f.pending_finisher_id].prep_pose if f.pending_finisher_id in FINISHER_POOL else "",
                 "pending_aoe_radius": round(pend_r, 2),
@@ -1386,10 +1403,13 @@ class GameSimulation:
             if len(f.history_ring) > 40:
                 f.history_ring.pop(0)
 
-        # 1. 冷卻與無敵/狀態計時倒數（滯空期間不掉 Z 軸機動冷卻與跳躍/飛行主動技冷卻，落地後才開始計時）
+        # 1. 冷卻與無敵/狀態計時倒數（滯空期間不掉 Z 軸機動冷卻與跳躍/飛行主動技冷卻；不可選中潛行機動期間不掉武裝特技冷卻）
         is_airborne_now = (f.z_layer == ZLayer.AIR and f.z_air_timer > 0)
+        was_untargetable = f.untargetable_ticks > 0
+        is_untargetable_mob = (f.untargetable_ticks > 0 and f.untargetable_speed_bonus > 0.0)
         for attr in (
             "invuln_ticks",
+            "untargetable_ticks",
             "defend_ticks",
             "stealth_ticks",
             "super_armor_ticks",
@@ -1412,9 +1432,13 @@ class GameSimulation:
                     continue
                 if attr == "power_active_cd" and p_def.grants_z_mobility:
                     continue
+            if is_untargetable_mob and attr == "armor_special_cd":
+                continue
             val = getattr(f, attr)
             if val > 0:
                 setattr(f, attr, val - 1)
+        if was_untargetable and f.untargetable_ticks == 0:
+            self._end_untargetable_state(f, trigger_emerge=True)
 
         # Z 軸滯空倒數與屋頂登高邏輯：滯空結束即回歸 GROUND 站立（與斜坡走上屋頂 100% 同狀態），保留 standing_elev 高地優勢
         if f.z_layer == ZLayer.AIR:
@@ -1479,6 +1503,7 @@ class GameSimulation:
                     if pfin.prep_jump_air:
                         f.z_layer = ZLayer.AIR
                         f.z_air_timer = max(f.z_air_timer, 4)
+                        f.untargetable_ticks = max(f.untargetable_ticks, 4)
                 if f.pending_finisher_ticks == 0:
                     self._execute_finisher_stage2(f, None)
 
@@ -1552,6 +1577,8 @@ class GameSimulation:
         self._execute_action(f, act)
 
     def _apply_status(self, f: Fighter, status: StatusType, duration: int, attacker: Fighter | None = None) -> None:
+        if f.untargetable_ticks > 0 or f.form == FormState.ELIMINATED:
+            return
         if status == StatusType.FREEZE and f.freeze_immune_ticks > 0:
             return
         if status == StatusType.PARALYZE and f.paralyze_immune_ticks > 0:
@@ -1624,6 +1651,8 @@ class GameSimulation:
             mult *= 0.45
         if f.overdrive_ticks > 0:
             mult *= 1.30
+        if f.untargetable_ticks > 0 and f.untargetable_speed_bonus > 0.0:
+            mult += f.untargetable_speed_bonus
         if StatusType.WET in f.statuses and p_def.wet_speed_mult != 1.0:
             mult *= p_def.wet_speed_mult
         if self._is_stealthed(f) and p_def.stealth_speed_mult != 1.0:
@@ -1642,10 +1671,38 @@ class GameSimulation:
                     return True
         return False
 
+    def _end_untargetable_state(self, f: Fighter, trigger_emerge: bool = True) -> None:
+        """統一結束不可選中狀態（重置移速／穿低掩體旗標，若帶有破土／解除傷害則觸發周圍 AoE 並繼承元素）。"""
+        f.untargetable_ticks = 0
+        f.untargetable_speed_bonus = 0.0
+        was_ignore_low = f.untargetable_ignore_low
+        f.untargetable_ignore_low = False
+        dmg = f.untargetable_emerge_dmg
+        f.untargetable_emerge_dmg = 0.0
+        if was_ignore_low and f.z_layer == ZLayer.GROUND and self._is_blocked(f.x, f.y, ZLayer.GROUND, standing_elev=f.standing_elev):
+            f.x, f.y = self._find_safe_spawn(f.x, f.y)
+        if trigger_emerge and dmg > 0.0 and f.form == FormState.TRANSFORMED:
+            elev = self._fighter_air_elev(f)
+            elem = self._resolve_fighter_enchant_element(f)
+            f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 9, 9, "SLASH"
+            f.attack_combo_step = 1 - f.attack_combo_step
+            self._emit_vfx({
+                "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
+                "r": 3.6, "element": elem.value, "color": "#f59e0b", "label": "🐾 破土而出!", "ttl": 10, "max_ttl": 10,
+            })
+            self._emit_vfx({
+                "kind": "SLASH", "x": f.x, "y": f.y,
+                "tx": f.x + f.facing_x * 3.0, "ty": f.y + f.facing_y * 3.0,
+                "z": int(f.z_layer), "elev": round(elev, 2), "r": 3.6,
+                "element": elem.value, "color": "#f59e0b", "ttl": 9, "max_ttl": 9,
+            })
+            self._aoe_hit(f, f.x, f.y, 3.6, dmg, elem, push_force=2.2, is_3d=False, destruct_mult=2.2)
+
     def _move_fighter(self, f: Fighter, mx: float, my: float) -> None:
         mag = math.hypot(mx, my)
         step_dist = self._compute_move_speed(f)
-        on_ice = self._is_on_ice(f)
+        ignore_low = (f.untargetable_ticks > 0 and f.untargetable_ignore_low)
+        on_ice = self._is_on_ice(f) and not ignore_low
         if on_ice:
             # 冰面低摩擦滑行慣性：保留 82% 先前速度並混合 18% 新方向輸入
             if mag >= 1e-4:
@@ -1657,7 +1714,7 @@ class GameSimulation:
                 f.vx *= 0.90
                 f.vy *= 0.90
             if math.hypot(f.vx, f.vy) >= 0.02:
-                hit = self._displace_fighter(f, f.vx, f.vy, slide=True)
+                hit = self._displace_fighter(f, f.vx, f.vy, ignore_low=ignore_low, slide=True)
                 if hit:
                     f.vx *= 0.4
                     f.vy *= 0.4
@@ -1670,10 +1727,10 @@ class GameSimulation:
         nx, ny = mx / mag, my / mag
         f.vx = nx * step_dist
         f.vy = ny * step_dist
-        self._displace_fighter(f, f.vx, f.vy, slide=True)
+        self._displace_fighter(f, f.vx, f.vy, ignore_low=ignore_low, slide=True)
 
     def _apply_terrain_effects(self, f: Fighter) -> None:
-        if f.z_layer == ZLayer.AIR:
+        if f.z_layer == ZLayer.AIR or f.untargetable_ticks > 0:
             return
         # 站在架高木棧橋/天橋上（高度 >= 1.2m）不踩踏橋下水窪/火地
         if f.standing_elev < 1.2:
@@ -1829,6 +1886,8 @@ class GameSimulation:
                     self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "elev": round(f.standing_elev, 2), "r": 2.2, "element": elem_str, "color": "#e0f2fe", "ttl": 8, "max_ttl": 8})
 
         elif atype == ActionType.POWER_ACTIVE:
+            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
+                self._end_untargetable_state(f, trigger_emerge=True)
             if f.pending_finisher_id:
                 f.stealth_ticks = 0
                 self._execute_finisher_stage2(f, act)
@@ -1843,14 +1902,20 @@ class GameSimulation:
                 self._trigger_armor_special(f, act.slot_index, act)
 
         elif atype == ActionType.ATTACK and f.pending_finisher_id:
+            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
+                self._end_untargetable_state(f, trigger_emerge=True)
             f.stealth_ticks = 0
             self._execute_finisher_stage2(f, act)
 
         elif atype == ActionType.ATTACK and f.attack_cd == 0:
+            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
+                self._end_untargetable_state(f, trigger_emerge=True)
             f.stealth_ticks = 0
             self._perform_attack(f)
 
         elif atype == ActionType.FINISHER and f.finisher_cd == 0:
+            if f.untargetable_ticks > 0 and f.untargetable_emerge_dmg > 0.0:
+                self._end_untargetable_state(f, trigger_emerge=True)
             f.stealth_ticks = 0
             self._perform_finisher(f, act.slot_index, act)
 
@@ -1935,7 +2000,7 @@ class GameSimulation:
             a_def = ARMOR_POOL.get(aid)
             if not a_def:
                 continue
-            cost = a_def.armor_finisher_cost if a_def.armor_finisher_cost > 0 else (a_def.special_slot_cost if a_def.special_slot_cost > 0 else 0.5)
+            cost = a_def.armor_finisher_cost if a_def.has_armor_finisher else a_def.special_slot_cost
             if f.finisher_slots_energy < cost:
                 continue
 
@@ -2195,7 +2260,7 @@ class GameSimulation:
             best = None
             best_score = 1e9
             for other in self.fighters:
-                if other.id == f.id or other.form == FormState.ELIMINATED:
+                if other.id == f.id or other.form == FormState.ELIMINATED or other.untargetable_ticks > 0:
                     continue
                 dx = other.x - f.x
                 dy = other.y - f.y
@@ -2245,6 +2310,7 @@ class GameSimulation:
             if fin.is_enchant and self._primary_weapon_armor(f):
                 self._apply_weapon_enchant(f, fin.id, fin.element, fin.applies_status, fin.status_duration)
             self._launch_air_layer(f, "JUMP", fin.prep_ticks)
+            f.untargetable_ticks = max(f.untargetable_ticks, 6)
             f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
             self._emit_vfx({
                 "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "r": 4.2,
@@ -2359,7 +2425,7 @@ class GameSimulation:
             best_d = max_range + 2.0
             target_elev: float | None = None
             for other in self.fighters:
-                if other.id == owner.id or other.form == FormState.ELIMINATED:
+                if other.id == owner.id or other.form == FormState.ELIMINATED or other.untargetable_ticks > 0:
                     continue
                 dx, dy = other.x - owner.x, other.y - owner.y
                 d = math.hypot(dx, dy)
@@ -2451,7 +2517,7 @@ class GameSimulation:
         eff_dmg = dmg * (1.12 if style == "SLASH" else (1.15 if style == "SLAM" else 1.0))
         if style in ("STAB", "THRUST", "SLAM"):
             for other in self.fighters:
-                if other.id == attacker.id or other.form == FormState.ELIMINATED:
+                if other.id == attacker.id or other.form == FormState.ELIMINATED or other.untargetable_ticks > 0:
                     continue
                 if not self._vertical_hit_ok(attacker, other, is_3d=is_3d):
                     continue
@@ -2519,7 +2585,7 @@ class GameSimulation:
         for target in self.fighters:
             if attacker and target.id == attacker.id:
                 continue
-            if target.form == FormState.ELIMINATED:
+            if target.form == FormState.ELIMINATED or target.untargetable_ticks > 0:
                 continue
             dx = target.x - cx
             dy = target.y - cy
@@ -2657,7 +2723,7 @@ class GameSimulation:
         src_y: float = 0.0,
         ignores_defense: bool = False,
     ) -> None:
-        if target.invuln_ticks > 0 or target.form == FormState.ELIMINATED:
+        if target.invuln_ticks > 0 or target.untargetable_ticks > 0 or target.form == FormState.ELIMINATED:
             return
 
         # 肉身狀態遭到任何攻擊即淘汰
@@ -2929,7 +2995,7 @@ class GameSimulation:
 
             hit_target = False
             for f in self.fighters:
-                if f.id == p.owner_id or f.form == FormState.ELIMINATED:
+                if f.id == p.owner_id or f.form == FormState.ELIMINATED or f.untargetable_ticks > 0:
                     continue
                 # 統一 3D 垂直圓柱碰撞箱檢查（跳躍／飛行拉開高度即可真實閃過水平或斜射子彈）
                 if not self._projectile_hits_vertical(p, self._fighter_air_elev(f)):
@@ -3650,6 +3716,7 @@ class GameSimulation:
                                 force_destroy_obstacles=st.get("destruct", False),
                             )
                         elif st.get("kind") == "DROP_SLAM":
+                            owner.untargetable_ticks = 0
                             self._land_fighter_to_ground(owner, allow_roof=False)
                             self._displace_fighter(owner, (st["x"] - owner.x) * 0.65, (st["y"] - owner.y) * 0.65, ignore_low=True, slide=True)
                             self._emit_vfx({
@@ -3803,7 +3870,7 @@ class GameSimulation:
         d = math.sqrt(d2)
         if d <= xr:
             return True
-        viewer_h = viewer.standing_elev if viewer.standing_elev > 0.1 else (4.2 if viewer.z_layer == ZLayer.AIR else 0.0)
+        viewer_h = self._fighter_air_elev(viewer)
         if self._line_blocked_by_obstacle(viewer.x, viewer.y, tx, ty, high_only=True, ray_elev=viewer_h):
             return False
         if self._line_blocked_by_steam(viewer.x, viewer.y, tx, ty):
@@ -3826,6 +3893,7 @@ class GameSimulation:
                 "viewer_id": viewer.id,
                 "x": round(viewer.x, 2),
                 "y": round(viewer.y, 2),
+                "elev": round(self._fighter_air_elev(viewer), 2),
                 "facing_x": round(viewer.facing_x, 3),
                 "facing_y": round(viewer.facing_y, 3),
                 "rear_vision_ratio": REAR_VISION_RATIO,
@@ -3849,7 +3917,7 @@ class GameSimulation:
                 elif d > xray_r and (
                     self._line_blocked_by_obstacle(
                         viewer.x, viewer.y, f.x, f.y, high_only=True,
-                        ray_elev=viewer.standing_elev if viewer.standing_elev > 0.1 else (4.2 if viewer.z_layer == ZLayer.AIR else 0.0),
+                        ray_elev=self._fighter_air_elev(viewer),
                     )
                     or self._line_blocked_by_steam(viewer.x, viewer.y, f.x, f.y)
                 ):
@@ -3928,6 +3996,7 @@ class GameSimulation:
                 "max_energy": f.max_energy,
                 "low_energy_fx": f.is_low_energy_fx and not POWER_POOL[f.driver.equipped_power].hide_low_energy_fx,
                 "invuln": f.invuln_ticks > 0,
+                "untargetable": f.untargetable_ticks > 0,
                 "defending": f.defend_ticks > 0,
                 "overdrive": f.overdrive_ticks > 0,
                 "stealthed": self._is_stealthed(f),
@@ -3984,8 +4053,16 @@ class GameSimulation:
                 "has_z_mobility": self._has_z_mobility(f),
                 "power_active_name": POWER_POOL[f.driver.equipped_power].active_name,
                 "has_armor_special": any(
-                    ARMOR_POOL[a].has_armor_finisher or ARMOR_POOL[a].special_slot_cost > 0
+                    a in ARMOR_HANDLERS
                     for a in f.driver.equipped_armors if a in ARMOR_POOL
+                ),
+                "armor_special_cost": min(
+                    (
+                        (ARMOR_POOL[a].armor_finisher_cost if ARMOR_POOL[a].has_armor_finisher else ARMOR_POOL[a].special_slot_cost)
+                        for a in f.driver.equipped_armors
+                        if a in ARMOR_HANDLERS and a in ARMOR_POOL
+                    ),
+                    default=0.5,
                 ),
                 "cooldowns": {
                     "attack": f.attack_cd,

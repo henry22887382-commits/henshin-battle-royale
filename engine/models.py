@@ -255,6 +255,10 @@ class Fighter:
     enchant_status: StatusType | None = None
     enchant_status_dur: int = 0
     invuln_ticks: int = 0
+    untargetable_ticks: int = 0
+    untargetable_speed_bonus: float = 0.0
+    untargetable_ignore_low: bool = False
+    untargetable_emerge_dmg: float = 0.0
     defend_ticks: int = 0
     stealth_ticks: int = 0
     super_armor_ticks: int = 0

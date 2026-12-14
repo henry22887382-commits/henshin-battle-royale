@@ -206,6 +206,134 @@ def test_warning_ring_snaps_to_roof_elevation() -> None:
     assert abs(sim.vfx_queue[-1]["elev"] - 8.4) < 0.05
 
 
+def test_all_map_ramps_climb_descend_and_los() -> None:
+    """驗證全地圖每一座樓梯／斜坡都能完整走上高台／屋頂、走回原層，且側邊不穿牆、登頂視線不被腳下高台遮擋。"""
+    sim = _make_sim()
+    f = sim.fighters[0]
+    ramps = [o for o in sim.arena.obstacles if o.kind == "RAMP" and o.ramp_dir]
+    assert len(ramps) >= 10, f"expected >= 10 ramps on map, got {len(ramps)}"
+
+    dir_vec = {"E": (1.0, 0.0), "W": (-1.0, 0.0), "S": (0.0, 1.0), "N": (0.0, -1.0)}
+    for r in ramps:
+        dx, dy = dir_vec[r.ramp_dir]
+        span = r.width if dx != 0 else r.height
+        # 從斜坡底端往頂端（穿過銜接高台至少 2.5m）持續行走
+        lead = 1.0 if r.base_elev < 0.1 else -0.3
+        start_x = r.x - dx * (span * 0.5 + lead)
+        start_y = r.y - dy * (span * 0.5 + lead)
+        f.x, f.y = start_x, start_y
+        f.z_layer = ZLayer.GROUND
+        f.z_air_timer = 0
+        f.standing_elev = r.base_elev
+        for _ in range(40):
+            sim._displace_fighter(f, dx * 0.42, dy * 0.42)
+        assert f.standing_elev >= r.elev_h - 0.12, (
+            f"Ramp {r.id} ({r.ramp_dir}, {r.base_elev}->{r.elev_h}) stuck at elev={f.standing_elev:.2f} pos=({f.x:.2f},{f.y:.2f})"
+        )
+        # 站上高台後，腳下高台不可遮擋朝前方的 3D 視線
+        assert not sim._line_blocked_by_obstacle(
+            f.x, f.y, f.x + dx * 6.0, f.y + dy * 6.0, high_only=True, ray_elev=f.standing_elev
+        ), f"LOS blocked by own platform after climbing {r.id}"
+
+        # 反向走下樓梯回 base_elev
+        for _ in range(45):
+            sim._displace_fighter(f, -dx * 0.42, -dy * 0.42)
+        assert f.standing_elev <= r.base_elev + 0.25, (
+            f"Ramp {r.id} failed to descend back to {r.base_elev}, got {f.standing_elev:.2f}"
+        )
+
+        # 側邊防穿牆：站在地面 (0m) 從高端側面硬擠 4.2m 樓梯必須被阻擋
+        if r.base_elev < 0.1 and r.elev_h >= 3.8:
+            side_x = -dy
+            side_y = dx
+            half_cross = (r.height if dx != 0 else r.width) * 0.5
+            high_x = r.x + dx * (span * 0.35) + side_x * (half_cross + 0.5)
+            high_y = r.y + dy * (span * 0.35) + side_y * (half_cross + 0.5)
+            assert sim._is_blocked(high_x, high_y, ZLayer.GROUND, standing_elev=0.0), (
+                f"High side of ramp {r.id} should block ground fighter!"
+            )
+
+
+def test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor() -> None:
+    """驗證鼴鼠爪潛影突進(0耗能+不可選中穿過投射物)、墜擊不可選中，以及神聖之舞繼承元素與武裝加成+不可選中。"""
+    sim = _make_sim()
+    f, enemy = sim.fighters[0], sim.fighters[1]
+    f.x, f.y, f.facing_x, f.facing_y = 240.0, 250.0, 1.0, 0.0
+    f.driver.equipped_armors = ["mole_claws"]
+    f.finisher_slots_energy = 0.0
+    f.armor_special_cd = 0
+
+    # 1. 鼴鼠爪 0 必殺槽進入持續型不可選中狀態（原地啟動不強制瞬移、自由高速移動、不可選中穿彈、潛行期間不掉冷卻、出手破土傷害）
+    sim._execute_action(f, BotAction(action=ActionType.ARMOR_SPECIAL))
+    assert abs(f.x - 240.0) < 0.01, "mole_claws should enter duration state, not instant blink"
+    assert f.untargetable_ticks == 36
+    assert f.untargetable_speed_bonus >= 0.4
+    assert f.untargetable_ignore_low is True
+    cd_start = f.armor_special_cd
+    assert cd_start >= 100
+
+    # 潛行期間自由移動且不掉武裝冷卻，敵方子彈穿透不扣血
+    sim._update_fighter_tick(f, BotAction())
+    assert f.armor_special_cd == cd_start, "armor_special_cd should pause while untargetable burrow is active"
+    sim._move_fighter(f, 1.0, 0.0)
+    assert f.x > 240.8
+
+    enemy.x, enemy.y, enemy.facing_x, enemy.facing_y = f.x + 2.5, f.y, -1.0, 0.0
+    before_e = f.energy
+    sim._spawn_projectile(enemy, 30.0, Element.FIRE, is_3d=True, speed=1.5, max_range=12.0)
+    for _ in range(6):
+        sim._update_projectiles()
+    assert f.energy == before_e, "Untargetable fighter should not be hit by projectiles"
+
+    # 主動普攻立即破土解除不可選中，並對周圍敵人造成破土 AoE
+    enemy_before = enemy.energy
+    sim._execute_action(f, BotAction(action=ActionType.ATTACK))
+    assert f.untargetable_ticks == 0
+    assert f.untargetable_speed_bonus == 0.0
+    assert enemy.energy < enemy_before
+
+    # 2. 神聖之舞繼承元素盔甲與武裝加成，並於亂舞期間不可選中
+    f.untargetable_ticks = 0
+    f.driver.equipped_armors = []
+    f.driver.equipped_finishers = ["sacred_dance"]
+    f.finisher_slots_energy = 2.0
+    f.pending_finisher_id = "sacred_dance"
+    f.pending_finisher_ticks = 40
+    sim.pending_strikes.clear()
+    sim._execute_finisher_stage2(f, BotAction(action=ActionType.ATTACK, target_x=enemy.x, target_y=enemy.y))
+    bare_dmg = [s for s in sim.pending_strikes if s.get("kind") == "DANCE_SLASH"][0]["damage"]
+
+    f.untargetable_ticks = 0
+    f.driver.armor_slots = 2
+    f.driver.equipped_armors = ["fire_armor", "mole_claws"]
+    f.pending_finisher_id = "sacred_dance"
+    f.pending_finisher_ticks = 40
+    sim.pending_strikes.clear()
+    sim._execute_finisher_stage2(f, BotAction(action=ActionType.ATTACK, target_x=enemy.x, target_y=enemy.y))
+    assert f.untargetable_ticks >= 10
+    dance_strikes = [s for s in sim.pending_strikes if s.get("kind") == "DANCE_SLASH"]
+    assert len(dance_strikes) == 4
+    assert all(s["element"] == Element.FIRE for s in dance_strikes)
+    assert dance_strikes[0]["damage"] > bare_dmg * 1.25
+
+    # 3. 幻想墜擊：一段躍空選點全程不可選中、二段墜落期間不可選中、落地砸擊瞬間解除不可選中
+    f.untargetable_ticks = 0
+    f.finisher_cd = 0
+    f.finisher_slots_energy = 2.0
+    f.driver.equipped_finishers = ["fantasy_drop"]
+    sim._execute_action(f, BotAction(action=ActionType.FINISHER, slot_index=0))
+    assert f.pending_finisher_id == "fantasy_drop"
+    assert f.untargetable_ticks > 0, "Stage 1 jump-air prep should be untargetable"
+    for _ in range(10):
+        sim._update_fighter_tick(f, BotAction())
+    assert f.untargetable_ticks > 0, "Should stay untargetable throughout Stage 1 airborne aim"
+    sim._execute_finisher_stage2(f, BotAction(action=ActionType.ATTACK, target_x=enemy.x, target_y=enemy.y))
+    assert f.untargetable_ticks >= 6
+    for _ in range(6):
+        sim.step()
+    assert f.untargetable_ticks == 0, "Should become targetable immediately upon DROP_SLAM landing"
+
+
 if __name__ == "__main__":
     test_jump_and_fly_cooldowns_at_least_10s()
     test_roof_landing_unifies_to_ground_and_same_roof_melee_hits()
@@ -213,4 +341,6 @@ if __name__ == "__main__":
     test_3d_projectile_respects_vertical_hitbox()
     test_roof_flat_projectile_clears_low_obstacle_and_skips_ground_monster()
     test_warning_ring_snaps_to_roof_elevation()
+    test_all_map_ramps_climb_descend_and_los()
+    test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor()
     print("ALL VERTICAL COMBAT TESTS PASSED!")

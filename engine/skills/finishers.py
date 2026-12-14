@@ -44,6 +44,7 @@ def _fin_divine_judgment(sim, f, fin, act, p_mult: float) -> bool:
 def _fin_fantasy_drop(sim, f, fin, act, p_mult: float) -> bool:
     tx, ty = sim._resolve_aim_point(f, act, fin.dash_distance, fin.dash_distance, auto_lock_cone=True)
     ox, oy = f.x, f.y
+    f.untargetable_ticks = max(f.untargetable_ticks, 6)
     sim._displace_fighter(f, tx - f.x, ty - f.y, ignore_low=True, slide=True)
     f.dash_anim_ticks, f.dash_kind, f.dash_from_x, f.dash_from_y = 5, "DASH", ox, oy
     sim._emit_vfx({"kind": "DASH_TRAIL", "x": ox, "y": oy, "tx": f.x, "ty": f.y, "z": int(f.z_layer), "ttl": 8, "max_ttl": 8})
@@ -87,7 +88,7 @@ def _fin_assassin_art(sim, f, fin, act, p_mult: float) -> bool:
     target = None
     best_d = 1e9
     for other in sim.fighters:
-        if other.id != f.id and other.form != FormState.ELIMINATED:
+        if other.id != f.id and other.form != FormState.ELIMINATED and other.untargetable_ticks == 0:
             if math.hypot(other.x - f.x, other.y - f.y) <= fin.range_radius:
                 d_aim = math.hypot(other.x - ax, other.y - ay)
                 if d_aim < best_d:
@@ -165,7 +166,7 @@ def _fin_iaido(sim, f, fin, act, p_mult: float) -> bool:
     sim._emit_vfx({"kind": "SLASH", "finisher_id": "iaido_finisher", "x": f.x, "y": f.y, "tx": sx, "ty": sy, "z": int(f.z_layer), "r": fin.range_radius, "element": "NONE", "label": f"⚡ {fin.name}", "ttl": 10, "max_ttl": 10})
     revert_targets = [
         other for other in sim.fighters
-        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - sx, other.y - sy) <= fin.range_radius
+        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and other.untargetable_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - sx, other.y - sy) <= fin.range_radius
     ]
     sim._aoe_hit(f, sx, sy, fin.range_radius, fin.damage * p_mult, Element.NONE, push_force=fin.push_force, is_3d=False, ignores_defense=True)
     for other in revert_targets:
@@ -206,7 +207,7 @@ def _fin_strangle_slam(sim, f, fin, act, p_mult: float) -> bool:
     grab_target = None
     best_d = 1e9
     for other in sim.fighters:
-        if other.id != f.id and other.form != FormState.ELIMINATED:
+        if other.id != f.id and other.form != FormState.ELIMINATED and other.untargetable_ticks == 0:
             if math.hypot(other.x - f.x, other.y - f.y) <= fin.range_radius + 1.2:
                 d_aim = math.hypot(other.x - ax, other.y - ay)
                 if d_aim < best_d:
@@ -227,15 +228,23 @@ def _fin_strangle_slam(sim, f, fin, act, p_mult: float) -> bool:
 @register_finisher("sacred_dance")
 def _fin_sacred_dance(sim, f, fin, act, p_mult: float) -> bool:
     _apply_finisher_mobility(sim, f, fin)
+    f.untargetable_ticks = max(f.untargetable_ticks, 13)
     tx, ty = sim._resolve_aim_point(f, act, 8.0, 18.0, auto_lock_cone=True)
     f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 14, 14, "SLASH"
-    sim._emit_vfx({"kind": "WARNING_RING", "finisher_id": "sacred_dance", "x": tx, "y": ty, "z": 0, "r": fin.range_radius, "color": "#facc15", "label": f"✨ {fin.name}", "ttl": 14, "max_ttl": 14})
-    sim._aoe_hit(f, tx, ty, fin.range_radius, 4.0 * p_mult, fin.element, push_force=0.5, is_3d=False, status=fin.applies_status, status_dur=fin.status_duration)
-    hit_dmg = fin.damage * p_mult * 0.28
+    dance_elem = sim._resolve_fighter_enchant_element(f)
+    if dance_elem == Element.NONE:
+        dance_elem = fin.element
+    a_stats = sim._armor_stats(f)
+    wid = sim._primary_weapon_armor(f)
+    weapon_bonus = ARMOR_POOL[wid].attack_damage * 0.5 if (wid and wid in ARMOR_POOL) else 0.0
+    total_dmg = (fin.damage + weapon_bonus) * (1.0 + a_stats["atk_bonus"]) * p_mult
+    sim._emit_vfx({"kind": "WARNING_RING", "finisher_id": "sacred_dance", "x": tx, "y": ty, "z": 0, "r": fin.range_radius, "element": dance_elem.value, "color": "#facc15", "label": f"✨ {fin.name}", "ttl": 14, "max_ttl": 14})
+    sim._aoe_hit(f, tx, ty, fin.range_radius, 4.0 * (1.0 + a_stats["atk_bonus"]) * p_mult, dance_elem, push_force=0.5, is_3d=False, status=fin.applies_status, status_dur=fin.status_duration)
+    hit_dmg = total_dmg * 0.28
     for idx, delay_t in enumerate((2, 5, 8, 11)):
         sim.pending_strikes.append({
             "kind": "DANCE_SLASH", "finisher_id": fin.id, "owner_id": f.id, "x": tx, "y": ty, "r": fin.range_radius,
-            "damage": hit_dmg * (1.25 if idx == 3 else 1.0), "element": fin.element,
+            "damage": hit_dmg * (1.25 if idx == 3 else 1.0), "element": dance_elem,
             "push": fin.push_force if idx == 3 else 0.8,
             "ignores_defense": fin.ignores_defense,
             "destruct": fin.destruct_obstacles if idx == 3 else False,

@@ -362,13 +362,15 @@
         const hasPoison = statuses.includes("POISON");
         const isStunned = hasStun || hasParalyze;
 
-        // 隱身平順淡入/淡出 + 千里眼 / 無敵光環
+        // 隱身／不可選中平順淡入淡出 + 千里眼 / 無敵光環
         const isStealthed = Boolean(f.stealthed);
-        anim.visualAlpha += ((isStealthed ? 0.28 : 1.0) - anim.visualAlpha) * (1.0 - Math.exp(-10.0 * dt));
+        const isUntargetable = Boolean(f.untargetable);
+        const targetAlpha = isUntargetable ? 0.34 : (isStealthed ? 0.28 : 1.0);
+        anim.visualAlpha += (targetAlpha - anim.visualAlpha) * (1.0 - Math.exp(-10.0 * dt));
         const lowPeriod = (f.energy < 15) ? 0.12 : 0.22;
         const lowFlash = f.low_energy_fx && Math.floor(engine.animClock / lowPeriod) % 2 === 0;
         ud.matteMat.userData.uTint.value.setHex(
-          lowFlash ? 0xFF3B3B : (f.defending ? 0x7DD3FC : (isStealthed ? 0x818CF8 : 0xFFFFFF))
+          lowFlash ? 0xFF3B3B : (isUntargetable ? 0xC4B5FD : (f.defending ? 0x7DD3FC : (isStealthed ? 0x818CF8 : 0xFFFFFF)))
         );
         ud.matteMat.userData.uFlash.value = anim.hitFlash;
         const needTrans = anim.visualAlpha < 0.98;
@@ -389,8 +391,8 @@
           }
         }
         if (ud.invulnRing) {
-          ud.invulnRing.visible = Boolean(f.invuln);
-          if (f.invuln) ud.invulnRing.rotation.y += 4.5 * dt;
+          ud.invulnRing.visible = Boolean(f.invuln || isUntargetable);
+          if (f.invuln || isUntargetable) ud.invulnRing.rotation.y += 4.5 * dt;
         }
         if (ud.iceCage) {
           ud.iceCage.visible = hasFreeze;

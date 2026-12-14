@@ -496,15 +496,15 @@
 <script src="/vendor/three.min.js"></script>
 <script src="/art/voxel_core.js?v=2"></script>
 <script src="/art/props.js?v=4"></script>
-<script src="/art/models.js?v=12"></script>
+<script src="/art/models.js?v=13"></script>
 <script src="/art/map_builder.js?v=10"></script>
 <script src="/art/vfx/core.js?v=7"></script>
 <script src="/art/vfx/elements.js?v=11"></script>
 <script src="/art/vfx/melee.js?v=11"></script>
 <script src="/art/vfx/rules_aura.js?v=11"></script>
 <script src="/art/vfx/projectiles_env.js?v=5"></script>
-<script src="/art/vfx/dispatcher.js?v=12"></script>
-<script src="/art/animator.js?v=10"></script>
+<script src="/art/vfx/dispatcher.js?v=13"></script>
+<script src="/art/animator.js?v=11"></script>
 <script src="/art/engine.js?v=16"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
@@ -758,10 +758,15 @@ function drawFogOfWarOverlay(projectToScreen) {
   const fy = fow.facing_y ?? 0;
   const rearRatio = fow.rear_vision_ratio ?? 0.55;
 
-  // 解析式射線相交計算真實受限視野多邊形（無鋸齒、較步進法快 10x+）
+  // 解析式射線相交計算真實受限視野多邊形（無鋸齒、支援 3D 高台／樓梯／屋頂眼高與天橋淨空）
+  const viewerElev = fow.elev != null ? fow.elev : (fow.z_layer === 1 ? 4.2 : 0.0);
   const highObs = [];
   for (const o of (state.obstacles || [])) {
     if (!o.is_high) continue;
+    const oTop = o.elev_h != null ? o.elev_h : 4.2;
+    const oBase = o.base_elev || 0;
+    if (oTop <= viewerElev + 1.2) continue;
+    if (oBase >= viewerElev + 1.8) continue;
     if (Math.hypot(o.x - vx, o.y - vy) <= maxR + Math.max(o.w, o.h)) {
       highObs.push({ minX: o.x - o.w * 0.5, maxX: o.x + o.w * 0.5, minY: o.y - o.h * 0.5, maxY: o.y + o.h * 0.5 });
     }
@@ -1596,12 +1601,13 @@ function getSkillHotbar(f) {
     sub: isPowerPending ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.power_active || 0) > 0 ? `${((cd.power_active || 0) / 20).toFixed(1)}s` : "就緒"),
   });
   if (f.has_armor_special) {
+    const spCost = f.armor_special_cost ?? 0.5;
     list.push({
       action: "ARMOR_SPECIAL",
       slot_index: 0,
-      name: isArmorPending ? "⚡武裝必殺・二段" : "武裝必殺",
+      name: isArmorPending ? "⚡武裝必殺・二段" : (spCost <= 0 ? "武裝機動" : "武裝必殺"),
       cd: cd.armor_special || 0,
-      ready: f.form === "TRANSFORMED" && (isArmorPending || f.finisher_slots_energy >= 0.5) && (cd.armor_special || 0) === 0,
+      ready: f.form === "TRANSFORMED" && (isArmorPending || f.finisher_slots_energy >= spCost) && (cd.armor_special || 0) === 0,
       sub: isArmorPending ? `二段 ${((f.pending_finisher_ticks || 0) / 20).toFixed(1)}s` : ((cd.armor_special || 0) > 0 ? `${((cd.armor_special || 0) / 20).toFixed(1)}s` : "就緒"),
     });
   }

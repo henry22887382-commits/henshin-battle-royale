@@ -325,6 +325,7 @@
     "breaker_hammer", "creation_gauntlet", "hypnosis_flute", "pew_bow", "clumsy_musket",
     "flamethrower", "triple_cannon", "shotgun_arm", "laser_gun", "energy_gun",
   ]);
+  const DUAL_WEAPON_IDS = new Set(["mole_claws", "creation_gauntlet"]);
   const PASSIVE_ARMOR_ACCENTS = {
     fire_armor: 0xF97316,
     water_armor: 0x38BDF8,
@@ -678,6 +679,13 @@
     enchantAura.visible = false;
     weaponMesh.add(enchantAura);
     rightArmPivot.add(weaponMesh);
+    if (DUAL_WEAPON_IDS.has(weaponId)) {
+      const leftWeaponMesh = buildWeaponMesh(weaponId, matteMat);
+      leftWeaponMesh.position.set(-0.10, -0.40, -0.14);
+      leftWeaponMesh.rotation.set(Math.PI * 0.35, 0, 0.18);
+      leftWeaponMesh.scale.x = -1;
+      leftArmPivot.add(leftWeaponMesh);
+    }
 
     // 被動防具肩甲/護靴光飾（火/水/電/風/冰/聖潔/強化/瞬移靴/千里眼/反射斗篷）
     const passiveAccentId = armors.find(a => PASSIVE_ARMOR_ACCENTS[a]);

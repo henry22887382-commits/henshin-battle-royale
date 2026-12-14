@@ -1,6 +1,6 @@
 {
   "protocol_version": "2.1.0",
-  "protocol_hash": "7aa8c06f45a7",
+  "protocol_hash": "a56e843933e9",
   "enums": {
     "ActionType": {
       "NONE": "NONE",
@@ -116,6 +116,8 @@
       "switching",
       "switching_ticks",
       "invuln_ticks",
+      "untargetable_ticks",
+      "untargetable",
       "pending_finisher_id",
       "pending_finisher_pose",
       "pending_aoe_radius",
@@ -2579,8 +2581,8 @@
         "category": "MOBILITY",
         "tier": 1,
         "changes_basic_attack": true,
-        "attack_range": 3.4,
-        "attack_damage": 7.2,
+        "attack_range": 3.8,
+        "attack_damage": 8.0,
         "attack_cooldown": 6,
         "attack_element": "NONE",
         "is_3d_ranged": false,
@@ -2595,18 +2597,18 @@
         "grants_xray": false,
         "vision_bonus": 0.0,
         "auto_cleanse_cost": 0.0,
-        "destruct_mult": 1.8,
+        "destruct_mult": 2.0,
         "pull_z_down": false,
         "special_slot_cost": 0.0,
-        "special_cooldown": 65,
-        "special_range": 6.0,
+        "special_cooldown": 140,
+        "special_range": 0.0,
         "special_aoe_radius": 0.0,
         "special_self_centered": false,
-        "special_instant": false,
+        "special_instant": true,
         "flyer_mobility": false,
         "has_armor_finisher": false,
-        "armor_finisher_cost": 1.0,
-        "attack_style": "STAB",
+        "armor_finisher_cost": 0.0,
+        "attack_style": "SLASH",
         "proj_speed": 1.6,
         "proj_radius": 0.6,
         "spread_count": 1
@@ -3253,7 +3255,7 @@
           2,
           1.0
         ],
-        "inherits_fighter_element": false,
+        "inherits_fighter_element": true,
         "vfx_color": ""
       },
       "strangle_slam": {

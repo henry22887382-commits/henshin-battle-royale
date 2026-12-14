@@ -382,10 +382,10 @@ ZONE_BLUEPRINTS: dict[str, dict[str, Any]] = {
             (-4.0, 0.0, 56.0, 44.0, "TERRACE", 2.2, {"is_high": False, "style": "STONE_TERRACE"}),
             (2.0, 0.0, 38.0, 30.0, "TERRACE", 4.2, {"style": "STONE_TERRACE"}),
             (8.0, 0.0, 20.0, 18.0, "TERRACE", 6.2, {"style": "STONE_TERRACE"}),
-            # 三段寬闊盤山斜坡道（西側入山 0->2.2m、南側山腰 2.2->4.2m、北側登頂 4.2->6.2m）
+            # 三段寬闊盤山斜坡道（西側入山 0->2.2m、南側山腰 2.2->4.2m、北側登頂 4.2->6.2m，底端貼齊下層台地不懸空）
             (-36.5, 0.0, 10.0, 7.5, "RAMP", 2.2, {"ramp_dir": "E", "base_elev": 0.0, "style": "STONE_RAMP"}),
-            (-6.0, 18.5, 8.0, 8.5, "RAMP", 4.2, {"ramp_dir": "N", "base_elev": 2.2, "style": "STONE_RAMP"}),
-            (8.0, -13.0, 7.5, 9.0, "RAMP", 6.2, {"ramp_dir": "S", "base_elev": 4.2, "style": "STONE_RAMP"}),
+            (-6.0, 18.0, 8.0, 7.6, "RAMP", 4.2, {"ramp_dir": "N", "base_elev": 2.2, "style": "STONE_RAMP"}),
+            (8.0, -11.75, 7.5, 6.5, "RAMP", 6.2, {"ramp_dir": "S", "base_elev": 4.2, "style": "STONE_RAMP"}),
         ],
         "devices": [
             (28.0, 0.0, "JUMP_PAD", {}),

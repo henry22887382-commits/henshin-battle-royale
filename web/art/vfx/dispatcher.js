@@ -79,7 +79,7 @@
           handleRing(engine, v, wx, wy, wz, colHex);
           break;
         case "WARNING_RING":
-          handleWarningRing(engine, v, wx, wz, colHex);
+          handleWarningRing(engine, v, wx, wy, wz, colHex);
           break;
         case "HIT_SPARK":
           handleHitSpark(engine, v, wx, wy, wz);

@@ -7,6 +7,20 @@ from engine.models import Element, FormState, StatusType
 from engine.skills import register_armor
 
 
+@register_armor("mole_claws")
+def _armor_mole_claws(sim, f, a_def, act) -> None:
+    """鼴鼠爪主動機動：進入持續不可選中潛行狀態（1.8s 不可選中＋高速自由移動＋無視低矮掩體，結束或出手時破土揮爪）。"""
+    elev = sim._fighter_air_elev(f)
+    f.untargetable_ticks = max(f.untargetable_ticks, 36)
+    f.untargetable_speed_bonus = max(f.untargetable_speed_bonus, 0.45)
+    f.untargetable_ignore_low = True
+    f.untargetable_emerge_dmg = max(f.untargetable_emerge_dmg, 12.0 * sim._effective_power_mult(f))
+    sim._emit_vfx({
+        "kind": "RING", "x": f.x, "y": f.y, "z": int(f.z_layer), "elev": round(elev, 2),
+        "r": 3.0, "element": "NONE", "color": "#d97706", "label": "🐾 潛地不可選中!", "ttl": 12, "max_ttl": 12,
+    })
+
+
 @register_armor("immortal_rock_shield")
 def _armor_immortal_rock_shield(sim, f, a_def, act) -> None:
     f.invuln_ticks = 24
@@ -50,7 +64,7 @@ def _armor_reaper_scythe(sim, f, a_def, act) -> None:
     f.attack_combo_step = 1 - f.attack_combo_step
     sim._emit_vfx({"kind": "SLASH", "finisher_id": "reaper_scythe", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 5.0, "ty": f.y + f.facing_y * 5.0, "z": int(f.z_layer), "r": 6.6, "element": "FIRE", "label": "☠ 死神處決!", "ttl": 14, "max_ttl": 14})
     for other in sim.fighters:
-        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - f.x, other.y - f.y) <= 6.2:
+        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and other.untargetable_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - f.x, other.y - f.y) <= 6.2:
             if other.is_low_energy_fx:
                 sim._force_revert_to_human(other, "必殺鐮刀死神處決")
             else:
