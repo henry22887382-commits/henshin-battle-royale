@@ -223,6 +223,10 @@ class GameSimulation:
     def _emit_vfx(self, payload: dict[str, Any]) -> None:
         self._vfx_seq += 1
         payload["id"] = self._vfx_seq
+        if "elev" not in payload and "x" in payload and "y" in payload:
+            surf_h = self._surface_elevation_at(float(payload["x"]), float(payload["y"]))
+            z_flag = int(payload.get("z", 0) or 0)
+            payload["elev"] = round(surf_h + (4.5 if z_flag >= 1 and surf_h <= 0.1 else 0.0), 2)
         self.vfx_queue.append(payload)
 
     def _add_dynamic_terrain(self, kind: str, x: float, y: float, radius: float, ttl_ticks: int, owner_id: str = "") -> None:
@@ -837,7 +841,7 @@ class GameSimulation:
         f.z_air_max = dur
         if stacked:
             self._emit_vfx({
-                "kind": "RING", "x": f.x, "y": f.y, "z": 1, "r": 2.8,
+                "kind": "RING", "x": f.x, "y": f.y, "z": 1, "elev": round(cur_h, 2), "r": 2.8,
                 "element": "WIND", "color": "#bae6fd", "ttl": 10, "max_ttl": 10,
             })
 
@@ -854,7 +858,7 @@ class GameSimulation:
             arc_h = base_h + 4.5 * math.sin(math.pi * prog)
             if prog > 0.45:
                 roof_h = self._surface_elevation_at(f.x, f.y)
-                if roof_h > 0.1 and arc_h <= roof_h + 0.2 and base_h + 4.4 >= roof_h:
+                if roof_h > 0.1 and arc_h <= roof_h + 0.25 and base_h + 4.4 >= roof_h:
                     return max(arc_h, roof_h)
             return max(f.standing_elev, arc_h)
         # FLY（偽 3D 分層）：單段平地巡航 4.8m，從 4.2m 附樓／天橋／高台二段起飛達 9.0m 登頂主樓，絕不穿模也不離地過高
@@ -867,6 +871,19 @@ class GameSimulation:
             target_h = self._surface_elevation_at(f.x, f.y)
             return target_h + (cruise_h - target_h) * (1.0 - t * t)
         return cruise_h
+
+    def _vertical_hit_ok(self, attacker: Fighter | None, target: Fighter, is_3d: bool = False, z_tol: float = 2.4) -> bool:
+        """統一 3D 垂直碰撞盒判定（以真實即時高度取代二值 z_layer，確保同屋頂必可互打、跳躍/飛行可真躲地面招）。"""
+        if is_3d:
+            return True
+        atk_h = self._fighter_air_elev(attacker) if attacker is not None else 0.0
+        tgt_h = self._fighter_air_elev(target)
+        return abs(atk_h - tgt_h) <= z_tol
+
+    def _projectile_hits_vertical(self, p: Projectile, target_bottom: float, target_height: float = 2.0) -> bool:
+        """統一投射物 3D 垂直圓柱碰撞箱檢查：p.elev 須落在目標 [bottom - pad, bottom + height + pad] 內。"""
+        pad = max(0.35, min(1.2, p.radius * 0.75))
+        return (target_bottom - pad) <= p.elev <= (target_bottom + target_height + pad)
 
     def _is_blocked(self, px: float, py: float, z_layer: ZLayer, ignore_low: bool = False, standing_elev: float = 0.0, mobility_kind: str = "FLY", air_elev: float | None = None) -> bool:
         self._ensure_obs_grid()
@@ -969,13 +986,12 @@ class GameSimulation:
     def _land_fighter_to_ground(self, f: Fighter, allow_roof: bool = True) -> None:
         f.z_air_timer = 0
         f.fall_start_elev = 0.0
+        f.z_layer = ZLayer.GROUND
         roof_h = self._surface_elevation_at(f.x, f.y) if allow_roof else 0.0
-        if roof_h > 0.1 and (f.standing_elev >= roof_h - 0.5 or f.z_layer == ZLayer.AIR):
+        if roof_h > 0.1:
             f.standing_elev = roof_h
-            f.z_layer = ZLayer.AIR
         else:
             f.standing_elev = 0.0
-            f.z_layer = ZLayer.GROUND
             if self._is_blocked(f.x, f.y, ZLayer.GROUND):
                 f.x, f.y = self._find_safe_spawn(f.x, f.y)
 
@@ -1128,7 +1144,7 @@ class GameSimulation:
             if self._is_stealthed(other) and d > xray_r:
                 if other.stealth_ticks > 0 or d > 8.0:
                     continue
-            viewer_h = f.standing_elev if f.standing_elev > 0.1 else (4.2 if f.z_layer == ZLayer.AIR else 0.0)
+            viewer_h = self._fighter_air_elev(f)
             blocked = self._line_blocked_by_obstacle(f.x, f.y, other.x, other.y, high_only=True, ray_elev=viewer_h)
             if not blocked:
                 blocked = self._line_blocked_by_steam(f.x, f.y, other.x, other.y)
@@ -1149,7 +1165,7 @@ class GameSimulation:
                 "facing_y": round(other.facing_y, 3),
                 "z_layer": int(other.z_layer),
                 "standing_elev": round(other.standing_elev, 2),
-                "elev": round(other.standing_elev if other.standing_elev > 0.1 else (4.5 if other.z_layer == ZLayer.AIR else 0.0), 2),
+                "elev": round(self._fighter_air_elev(other), 2),
                 "form": other.form.value,
                 "low_energy_fx": low_fx,
                 "switching": other.switching_ticks > 0,
@@ -1174,6 +1190,8 @@ class GameSimulation:
                     "vx": round(p.vx, 3),
                     "vy": round(p.vy, 3),
                     "z_layer": int(p.z_layer),
+                    "elev": round(p.elev, 2),
+                    "vz": round(p.vz, 3),
                     "radius": round(p.radius, 2),
                     "element": p.element.value,
                     "style": p.style,
@@ -1286,7 +1304,7 @@ class GameSimulation:
                 "facing_y": round(f.facing_y, 3),
                 "z_layer": int(f.z_layer),
                 "standing_elev": round(f.standing_elev, 2),
-                "elev": round(f.standing_elev if f.standing_elev > 0.1 else (4.5 if f.z_layer == ZLayer.AIR else 0.0), 2),
+                "elev": round(self._fighter_air_elev(f), 2),
                 "form": f.form.value,
                 "energy": round(f.energy, 2),
                 "max_energy": f.max_energy,
@@ -1336,6 +1354,7 @@ class GameSimulation:
                     "finisher": f.finisher_cd,
                     "armor_special": f.armor_special_cd,
                     "detransform": f.detransform_cd,
+                    "z_mobility": f.z_mobility_cd,
                 },
             },
             "visible_fighters": visible_fighters,
@@ -1367,7 +1386,8 @@ class GameSimulation:
             if len(f.history_ring) > 40:
                 f.history_ring.pop(0)
 
-        # 1. 冷卻與無敵/狀態計時倒數
+        # 1. 冷卻與無敵/狀態計時倒數（滯空期間不掉 Z 軸機動冷卻與跳躍/飛行主動技冷卻，落地後才開始計時）
+        is_airborne_now = (f.z_layer == ZLayer.AIR and f.z_air_timer > 0)
         for attr in (
             "invuln_ticks",
             "defend_ticks",
@@ -1387,22 +1407,27 @@ class GameSimulation:
             "hit_react_ticks",
             "transform_anim_ticks",
         ):
+            if is_airborne_now:
+                if attr == "z_mobility_cd":
+                    continue
+                if attr == "power_active_cd" and p_def.grants_z_mobility:
+                    continue
             val = getattr(f, attr)
             if val > 0:
                 setattr(f, attr, val - 1)
 
-        # Z 軸滯空倒數與屋頂登高邏輯：若滯空結束時腳下正位於建築/高牆/掩體頂部，穩穩降落於高處並維持 Z=AIR 制高優勢！
+        # Z 軸滯空倒數與屋頂登高邏輯：滯空結束即回歸 GROUND 站立（與斜坡走上屋頂 100% 同狀態），保留 standing_elev 高地優勢
         if f.z_layer == ZLayer.AIR:
             if f.z_air_timer > 0:
                 f.z_air_timer -= 1
             if f.z_air_timer <= 0:
                 roof_h = self._surface_elevation_at(f.x, f.y)
+                f.z_layer = ZLayer.GROUND
+                f.fall_start_elev = 0.0
                 if roof_h > 0.1:
                     f.standing_elev = roof_h
-                    # 站在高處屋頂保持高地優勢，走出屋頂後才落回地面
                 else:
                     f.standing_elev = 0.0
-                    f.z_layer = ZLayer.GROUND
                     if self._is_blocked(f.x, f.y, ZLayer.GROUND):
                         f.x, f.y = self._find_safe_spawn(f.x, f.y)
         elif f.standing_elev > 0.0:
@@ -1786,7 +1811,7 @@ class GameSimulation:
                         f.fall_start_elev = max(f.standing_elev, cur_h)
                         f.z_air_timer = 8
                         f.z_air_max = 8
-                        f.z_mobility_cd = 10
+                        f.z_mobility_cd = max(f.z_mobility_cd, 200)
                         return
                     # 僅飛行能力可在 JUMP 滯空時接力空中二段飛（非飛行跳躍不可踩空氣二段跳）
                     if not self._is_flyer_mobility(f) or f.z_mobility_cd > 0:
@@ -1798,10 +1823,10 @@ class GameSimulation:
                 p_def_z = POWER_POOL[f.driver.equipped_power]
                 dur = p_def_z.fly_duration if is_fly else 18
                 self._launch_air_layer(f, "FLY" if is_fly else "JUMP", dur)
-                f.z_mobility_cd = 12 if is_fly else 24
+                f.z_mobility_cd = max(220, int(240 * cd_scale)) if is_fly else max(200, int(220 * cd_scale))
                 if was_ground:
                     elem_str = p_def_z.fly_takeoff_element.value
-                    self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 2.2, "element": elem_str, "color": "#e0f2fe", "ttl": 8, "max_ttl": 8})
+                    self._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "elev": round(f.standing_elev, 2), "r": 2.2, "element": elem_str, "color": "#e0f2fe", "ttl": 8, "max_ttl": 8})
 
         elif atype == ActionType.POWER_ACTIVE:
             if f.pending_finisher_id:
@@ -2327,7 +2352,7 @@ class GameSimulation:
     ) -> None:
         fx, fy = dir_override if dir_override else (owner.facing_x, owner.facing_y)
         ttl = max(4, int(round(max_range / max(0.5, speed))))
-        start_elev = self._fighter_air_elev(owner)
+        start_elev = self._fighter_air_elev(owner) + 1.15
         vz = 0.0
         if is_3d:
             # 3D 彈道自動朝射線方向內最近目標計算垂直俯仰速度（屋頂/高空對地或地對空皆真實斜射！）
@@ -2340,10 +2365,10 @@ class GameSimulation:
                 d = math.hypot(dx, dy)
                 if 0.5 < d < best_d and (dx * fx + dy * fy) / d > 0.88:
                     best_d = d
-                    target_elev = self._fighter_air_elev(other)
-            if target_elev is None and start_elev > 1.5:
+                    target_elev = self._fighter_air_elev(other) + 1.0
+            if target_elev is None and start_elev > 2.6:
                 # 沒鎖到空中目標但身處高空/屋頂時，往地面目標點緩斜向下飛
-                target_elev = 0.0
+                target_elev = 1.0
                 best_d = max(6.0, max_range * 0.65)
             if target_elev is not None:
                 flight_ticks = max(2.0, best_d / max(0.5, speed))
@@ -2390,16 +2415,24 @@ class GameSimulation:
         status: StatusType | None = None,
         status_dur: int = 0,
     ) -> None:
-        # 依近戰武器類型給予動作踏步與特性加成
-        if style == "THRUST":
-            self._displace_fighter(attacker, attacker.facing_x * 1.1, attacker.facing_y * 1.1, slide=True)
-        elif style == "SLASH":
-            self._displace_fighter(attacker, attacker.facing_x * 0.8, attacker.facing_y * 0.8, slide=True)
+        # 依近戰武器類型給予動作踏步與特性加成（屋頂／高台邊緣出招防意外踏空墜落）
+        step_dist = 1.1 if style == "THRUST" else (0.8 if style == "SLASH" else 0.0)
+        if step_dist > 0.0:
+            nx = max(2.0, min(MAP_SIZE - 2.0, attacker.x + attacker.facing_x * step_dist))
+            ny = max(2.0, min(MAP_SIZE - 2.0, attacker.y + attacker.facing_y * step_dist))
+            allow_step = True
+            if attacker.standing_elev > 1.2 and attacker.z_air_timer <= 0:
+                dest_h = self._surface_elevation_at(nx, ny, cur_elev=attacker.standing_elev)
+                if dest_h < attacker.standing_elev - 1.2:
+                    allow_step = False
+            if allow_step:
+                self._displace_fighter(attacker, attacker.facing_x * step_dist, attacker.facing_y * step_dist, slide=True)
 
         center_fac = 0.42 if style == "WHIP" else 0.55
         hit_r = rng_radius * (0.92 if style == "WHIP" else 0.75)
         hx = attacker.x + attacker.facing_x * (rng_radius * center_fac)
         hy = attacker.y + attacker.facing_y * (rng_radius * center_fac)
+        atk_elev = round(self._fighter_air_elev(attacker), 2)
         self._emit_vfx({
             "kind": style if style in ("THRUST", "WHIP", "SLAM", "STAB", "PUNCH") else "SLASH",
             "x": attacker.x,
@@ -2407,6 +2440,7 @@ class GameSimulation:
             "tx": attacker.x + attacker.facing_x * rng_radius,
             "ty": attacker.y + attacker.facing_y * rng_radius,
             "z": int(attacker.z_layer),
+            "elev": atk_elev,
             "r": rng_radius,
             "element": element.value,
             "ttl": 7,
@@ -2419,7 +2453,7 @@ class GameSimulation:
             for other in self.fighters:
                 if other.id == attacker.id or other.form == FormState.ELIMINATED:
                     continue
-                if not is_3d and (other.z_layer != attacker.z_layer or abs(attacker.standing_elev - other.standing_elev) > 2.5):
+                if not self._vertical_hit_ok(attacker, other, is_3d=is_3d):
                     continue
                 if math.hypot(other.x - hx, other.y - hy) > hit_r:
                     continue
@@ -2491,15 +2525,10 @@ class GameSimulation:
             dy = target.y - cy
             if dx * dx + dy * dy > r2:
                 continue
-            # Z 軸高空／高地高度差：非 3D 平面攻擊不能跨層或跨 2.5m 高度差命中
-            if not is_3d:
-                if target.z_layer == ZLayer.AIR and (not attacker or attacker.z_layer == ZLayer.GROUND):
-                    continue
-                if attacker and abs(attacker.standing_elev - target.standing_elev) > 2.5:
-                    continue
-                if attacker and attacker.z_layer == ZLayer.AIR and target.z_layer == ZLayer.GROUND:
-                    continue
-            if pull_z_down and target.z_layer == ZLayer.AIR:
+            # Z 軸真 3D 垂直碰撞盒判定（取代二值 z_layer；同屋頂永遠可互打，跳躍高點/飛行可躲地面平面招）
+            if not self._vertical_hit_ok(attacker, target, is_3d=is_3d):
+                continue
+            if pull_z_down and (target.z_layer == ZLayer.AIR or target.standing_elev > 0.1):
                 self._land_fighter_to_ground(target, allow_roof=False)
             self._apply_damage(
                 target,
@@ -2521,25 +2550,26 @@ class GameSimulation:
                 else:
                     self._apply_status(target, status, status_dur, attacker=attacker)
 
-        # 3. 命中怪物（含元素反應、異常狀態與擊退）
+        # 3. 命中怪物（含元素反應、異常狀態與擊退；高處平面近戰不隔空打地面野怪）
         mr2 = (radius + 1.0) ** 2
-        for m in self.arena.monsters:
-            if m.hp <= 0:
-                continue
-            if (m.x - cx) ** 2 + (m.y - cy) ** 2 <= mr2:
-                self._damage_monster(
-                    m,
-                    dmg,
-                    attacker,
-                    element,
-                    push_force=eff_push,
-                    src_x=cx,
-                    src_y=cy,
-                    status=status,
-                    status_dur=status_dur,
-                    sleep_build=sleep_build,
-                    poison_build=poison_build,
-                )
+        if is_3d or attacker is None or self._fighter_air_elev(attacker) <= 2.6:
+            for m in self.arena.monsters:
+                if m.hp <= 0:
+                    continue
+                if (m.x - cx) ** 2 + (m.y - cy) ** 2 <= mr2:
+                    self._damage_monster(
+                        m,
+                        dmg,
+                        attacker,
+                        element,
+                        push_force=eff_push,
+                        src_x=cx,
+                        src_y=cy,
+                        status=status,
+                        status_dur=status_dur,
+                        sleep_build=sleep_build,
+                        poison_build=poison_build,
+                    )
 
     def _trigger_element_on_area(self, cx: float, cy: float, radius: float, element: Element, owner_id: str | None = None) -> None:
         # 1. 元素-地形反應（走 TERRAIN_REACTION_HANDLERS 註冊表）
@@ -2708,12 +2738,14 @@ class GameSimulation:
 
         final_dmg = dmg if atk_ignores else (dmg / def_mult)
         target.energy = max(0.0, target.energy - final_dmg)
+        tgt_elev = round(self._fighter_air_elev(target), 2)
         if final_dmg >= 1.0:
             self._emit_vfx({
                 "kind": "HIT_SPARK",
                 "x": target.x,
                 "y": target.y,
                 "z": int(target.z_layer),
+                "elev": tgt_elev,
                 "dmg": round(final_dmg, 1),
                 "element": element.value,
                 "tag": bonus_tag,
@@ -2734,7 +2766,7 @@ class GameSimulation:
             self._apply_status(target, StatusType.WET, 60)
         elif element == Element.ELECTRIC and StatusType.WET in target.statuses:
             self._apply_status(target, StatusType.PARALYZE, 24)
-            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.6, "ttl": 14, "max_ttl": 14})
+            self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "elev": tgt_elev, "r": 2.6, "ttl": 14, "max_ttl": 14})
         elif element == Element.ICE:
             self._add_freeze_progress(target, 38.0, attacker=attacker)
 
@@ -2743,7 +2775,7 @@ class GameSimulation:
             self._trigger_element_on_area(target.x, target.y, 2.0, Element.ELECTRIC, owner_id=attacker.id)
             if StatusType.WET in target.statuses:
                 self._apply_status(target, StatusType.PARALYZE, 26, attacker=attacker)
-                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "r": 2.4, "ttl": 12, "max_ttl": 12})
+                self._emit_vfx({"kind": "ELEM_REACTION", "reaction": "ELECTRO_SHOCK", "x": target.x, "y": target.y, "z": int(target.z_layer), "elev": tgt_elev, "r": 2.4, "ttl": 12, "max_ttl": 12})
             else:
                 self._apply_status(target, StatusType.PARALYZE, 10, attacker=attacker)
 
@@ -2842,13 +2874,19 @@ class GameSimulation:
             if not (0.0 <= p.x <= MAP_SIZE and 0.0 <= p.y <= MAP_SIZE):
                 continue
 
+            # 斜射投射物觸地引爆（不再卡在 0.0 貼地無限滑行）
+            if p.vz < 0.0 and p.elev <= 0.15:
+                if p.element != Element.NONE:
+                    self._trigger_element_on_area(p.x, p.y, max(1.8, p.radius + 1.0), p.element, owner_id=p.owner_id)
+                continue
+
             # 飛行道具沿途僅在貼地高度與地面地形／場地裝置互動（節流每 2 tick 掃描一次以提升效能）
-            if p.z_layer == ZLayer.GROUND and p.element != Element.NONE and (p.ttl_ticks & 1) == 0:
+            if p.elev <= 1.8 and p.element != Element.NONE and (p.ttl_ticks & 1) == 0:
                 self._trigger_element_on_area(p.x, p.y, max(1.5, p.radius + 0.7), p.element, owner_id=p.owner_id)
 
             # 擊中可觸發裝置（油桶 / 液態氮罐 / 消防栓）
             hit_dev = False
-            if p.z_layer == ZLayer.GROUND or p.elev <= 2.2:
+            if p.elev <= 2.4:
                 self._ensure_dev_grid()
                 for dev in list(self._dev_grid.get((int(p.x // 20.0), int(p.y // 20.0)), ())):
                     if dev.triggered:
@@ -2865,26 +2903,25 @@ class GameSimulation:
             if hit_dev:
                 continue
 
-            # 真 3D 掩體阻擋判定（高處彈道可越過較矮掩體、天橋下方可穿行；可破壞掩體扣血更新版本）
+            # 真 3D 掩體阻擋判定（所有彈道統一依實際高度比對：屋頂平射可越過較矮掩體、天橋下方可穿行）
             hit_obs = False
             self._ensure_obs_grid()
-            proj_elev = p.elev if p.elev > 0.1 else (4.2 if p.z_layer == ZLayer.AIR else 1.2)
+            proj_elev = p.elev
             for obs in self._obs_grid.get((int(p.x // 20.0), int(p.y // 20.0)), ()):
                 if abs(p.x - obs.x) <= obs.width * 0.5 and abs(p.y - obs.y) <= obs.height * 0.5:
                     if obstacle_passable_underneath(obs, proj_elev):
                         continue
                     obs_top = sample_obstacle_surface_elev(obs, p.x, p.y)
-                    if p.is_3d and proj_elev > obs_top + 0.4:
+                    if proj_elev > obs_top + 0.35:
                         continue
-                    if obs.is_high or not p.is_3d:
-                        hit_obs = True
-                        if obs.destructible:
-                            obs.hp -= p.damage * p.destruct_mult
-                            self._obs_version += 1
-                            if obs.hp <= 0.0:
-                                self.arena.obstacles.remove(obs)
-                                self.add_event("DESTRUCT", "可破壞掩體遭擊碎！", obs.x, obs.y, "#cbd5e1")
-                        break
+                    hit_obs = True
+                    if obs.destructible:
+                        obs.hp -= p.damage * p.destruct_mult
+                        self._obs_version += 1
+                        if obs.hp <= 0.0:
+                            self.arena.obstacles.remove(obs)
+                            self.add_event("DESTRUCT", "可破壞掩體遭擊碎！", obs.x, obs.y, "#cbd5e1")
+                    break
             if hit_obs:
                 if p.element != Element.NONE:
                     self._trigger_element_on_area(p.x, p.y, max(2.0, p.radius + 1.1), p.element, owner_id=p.owner_id)
@@ -2894,7 +2931,8 @@ class GameSimulation:
             for f in self.fighters:
                 if f.id == p.owner_id or f.form == FormState.ELIMINATED:
                     continue
-                if not p.is_3d and (f.z_layer != p.z_layer or abs(f.standing_elev - p.elev) > 2.5):
+                # 統一 3D 垂直圓柱碰撞箱檢查（跳躍／飛行拉開高度即可真實閃過水平或斜射子彈）
+                if not self._projectile_hits_vertical(p, self._fighter_air_elev(f)):
                     continue
                 hit_r = p.radius + 0.9
                 if (f.x - p.x) ** 2 + (f.y - p.y) ** 2 <= hit_r * hit_r:
@@ -2920,8 +2958,12 @@ class GameSimulation:
                 continue
 
             for m in self.arena.monsters:
+                if m.hp <= 0:
+                    continue
+                if not self._projectile_hits_vertical(p, 0.0, target_height=2.6 if m.is_boss else 2.2):
+                    continue
                 mr = p.radius + 1.2
-                if m.hp > 0 and (m.x - p.x) ** 2 + (m.y - p.y) ** 2 <= mr * mr:
+                if (m.x - p.x) ** 2 + (m.y - p.y) ** 2 <= mr * mr:
                     owner = self.fighter_by_id.get(p.owner_id)
                     self._damage_monster(
                         m,
@@ -2952,9 +2994,10 @@ class GameSimulation:
             a = self.fighters[i]
             if a.form == FormState.ELIMINATED:
                 continue
+            a_elev = self._fighter_air_elev(a)
             for j in range(i + 1, n):
                 b = self.fighters[j]
-                if b.form == FormState.ELIMINATED or a.z_layer != b.z_layer:
+                if b.form == FormState.ELIMINATED or abs(a_elev - self._fighter_air_elev(b)) >= 1.9:
                     continue
                 dx = b.x - a.x
                 dy = b.y - a.y
@@ -3248,13 +3291,16 @@ class GameSimulation:
                 m.skill_cd = 45 if m.kind == "RANGED" else 65
                 m.attack_anim_ticks = 12
                 m.attack_anim_max = 12
+                m_start_e = 1.25
+                m_tgt_e = self._fighter_air_elev(target) + 1.0
+                m_vz = max(-1.2, min(1.2, (m_tgt_e - m_start_e) / max(2.0, best_d / 1.35)))
                 self.projectiles.append(
                     Projectile(
                         id=self._next_id("proj"),
                         owner_id=m.id,
                         x=m.x + dx * 1.2,
                         y=m.y + dy * 1.2,
-                        z_layer=target.z_layer,
+                        z_layer=ZLayer.GROUND,
                         vx=dx * 1.35,
                         vy=dy * 1.35,
                         is_3d=True,
@@ -3264,6 +3310,8 @@ class GameSimulation:
                         radius=0.65,
                         push_force=1.6,
                         style="SHOOT",
+                        elev=m_start_e,
+                        vz=m_vz,
                     )
                 )
                 continue
@@ -3286,13 +3334,16 @@ class GameSimulation:
                 m.attack_anim_ticks = 18
                 m.attack_anim_max = 18
                 # BOSS 對空/對地高速高能砲（22 傷）+ 3 連交錯雷霆落雷預警轟炸（每發 28 傷 + 麻痺！）
+                b_start_e = 1.9
+                b_tgt_e = self._fighter_air_elev(target) + 1.0
+                b_vz = max(-1.4, min(1.4, (b_tgt_e - b_start_e) / max(2.0, best_d / 1.65)))
                 self.projectiles.append(
                     Projectile(
                         id=self._next_id("proj"),
                         owner_id="BOSS",
                         x=m.x + dx * 1.8,
                         y=m.y + dy * 1.8,
-                        z_layer=target.z_layer,
+                        z_layer=ZLayer.GROUND,
                         vx=dx * 1.65,
                         vy=dy * 1.65,
                         is_3d=True,
@@ -3302,6 +3353,8 @@ class GameSimulation:
                         radius=1.2,
                         push_force=3.8,
                         style="CANNON",
+                        elev=b_start_e,
+                        vz=b_vz,
                     )
                 )
                 for s_idx, (ox, oy) in enumerate([(0.0, 0.0), (4.2, -3.0), (-4.2, 3.0)]):
@@ -3348,13 +3401,16 @@ class GameSimulation:
                     m.attack_cd = 26
                     m.attack_anim_ticks = 12
                     m.attack_anim_max = 12
+                    r_start_e = 1.25
+                    r_tgt_e = self._fighter_air_elev(target) + 1.0
+                    r_vz = max(-1.2, min(1.2, (r_tgt_e - r_start_e) / max(2.0, best_d / 1.45)))
                     self.projectiles.append(
                         Projectile(
                             id=self._next_id("proj"),
                             owner_id=m.id,
                             x=m.x + dx * 1.2,
                             y=m.y + dy * 1.2,
-                            z_layer=target.z_layer,
+                            z_layer=ZLayer.GROUND,
                             vx=dx * 1.45,
                             vy=dy * 1.45,
                             is_3d=True,
@@ -3364,9 +3420,11 @@ class GameSimulation:
                             radius=0.65,
                             push_force=1.6,
                             style="SHOOT",
+                            elev=r_start_e,
+                            vz=r_vz,
                         )
                     )
-                elif target.z_layer == ZLayer.GROUND or m.is_boss:
+                elif self._fighter_air_elev(target) <= 2.4 or m.is_boss:
                     m.ai_state = "ATTACK"
                     m.attack_cd = 22 if m.is_boss else (24 if m.is_elite else 26)
                     anim_len = 16 if m.is_boss else (14 if m.is_elite else 12)
@@ -3580,6 +3638,7 @@ class GameSimulation:
                                 "tx": st["x"] + math.cos(ang) * 2.2,
                                 "ty": st["y"] + math.sin(ang) * 2.2,
                                 "z": int(owner.z_layer),
+                                "elev": round(self._fighter_air_elev(owner), 2),
                                 "r": st["r"],
                                 "element": st["element"].value,
                                 "ttl": 7,
@@ -3935,6 +3994,7 @@ class GameSimulation:
                     "finisher": f.finisher_cd,
                     "armor_special": f.armor_special_cd,
                     "detransform": f.detransform_cd,
+                    "z_mobility": f.z_mobility_cd,
                 },
                 "last_decision": f.last_decision,
                 "statuses": [s.value for s in f.statuses.keys()],

@@ -307,7 +307,7 @@
         if (Math.abs(targetElev - anim.visualElev) < 0.02) anim.visualElev = targetElev;
 
         const airH = Math.max(0, anim.visualElev - groundElev);
-        const isAirborne = airH > 0.22 || (f.z_layer === 1 && groundElev < 0.1);
+        const isAirborne = airH > 0.22 || (f.z_layer === 1 && (f.z_air_timer || 0) > 0);
         const isJumpMob = isAirborne && (f.z_mobility_kind === "JUMP" || f.z_mobility_kind === "FALL");
         if (anim.wasAirborne && airH <= 0.12 && (f.z_air_timer <= 0 || f.z_layer === 0)) {
           anim.jumpSquash = -0.26;
@@ -543,7 +543,14 @@
         m.scale.setScalar(popS * pulse);
         if (!engine.timeFreezeActive && ud.vx !== undefined) {
           m.position.x += ud.vx * 20.0 * dt;
+          m.position.y = Math.max(0.15, m.position.y + (ud.vz || 0) * 20.0 * dt);
           m.position.z += ud.vy * 20.0 * dt;
+          if (ud.targetX !== undefined) {
+            const pull = 1.0 - Math.exp(-18.0 * dt);
+            m.position.x += (ud.targetX - m.position.x) * pull * 0.35;
+            m.position.y += (ud.targetZ - m.position.y) * pull * 0.45;
+            m.position.z += (ud.targetY - m.position.z) * pull * 0.35;
+          }
         }
         if (ud.style === "FLAME" || ud.style === "CANNON" || ud.style === "ARROW" || ud.style === "WAVE") {
           m.rotation.z += 9.0 * dt;

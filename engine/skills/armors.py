@@ -50,7 +50,7 @@ def _armor_reaper_scythe(sim, f, a_def, act) -> None:
     f.attack_combo_step = 1 - f.attack_combo_step
     sim._emit_vfx({"kind": "SLASH", "finisher_id": "reaper_scythe", "x": f.x, "y": f.y, "tx": f.x + f.facing_x * 5.0, "ty": f.y + f.facing_y * 5.0, "z": int(f.z_layer), "r": 6.6, "element": "FIRE", "label": "☠ 死神處決!", "ttl": 14, "max_ttl": 14})
     for other in sim.fighters:
-        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and abs(other.standing_elev - f.standing_elev) <= 2.5 and other.z_layer == f.z_layer and math.hypot(other.x - f.x, other.y - f.y) <= 6.2:
+        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - f.x, other.y - f.y) <= 6.2:
             if other.is_low_energy_fx:
                 sim._force_revert_to_human(other, "必殺鐮刀死神處決")
             else:

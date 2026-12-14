@@ -1,9 +1,9 @@
-# 《變身大亂鬥》自動產生 API 協議（v2.1.0 / `2e0401c8ca67`）
+# 《變身大亂鬥》自動產生 API 協議（v2.1.0 / `7aa8c06f45a7`）
 
 > 本文件由 `python arena/build_sdk.py` 依 `engine/models.py` 與 `engine/pools.py` 自動產生，切勿手動編輯。
 
 ## 1. 協議版本與資源池統計
-- **Protocol Version**: `2.1.0` (`hash: 2e0401c8ca67`)
+- **Protocol Version**: `2.1.0` (`hash: 7aa8c06f45a7`)
 - **Pools**: `24` Powers / `28` Armors / `16` Finishers
 - **模擬規格**: `20 Tick/s`、觀測延遲 `3 Tick`、APM 上限 `6 / 20 Tick`
 - **沙盒超時**: `init <= 1500ms`、`draft <= 500ms`、`tick <= 20ms`（累計 `30` 次失格）
@@ -22,7 +22,7 @@
 ## 4. `obs` 觀測結構
 - **Top-level**: `tick`, `map_size`, `cell_size`, `self`, `visible_fighters`, `visible_projectiles`, `visible_warnings`, `visible_monsters`, `visible_drops`, `visible_devices`, `visible_vending_machines`, `known_vending_machines`, `visible_obstacles`, `visible_terrains`, `airdrops`, `grid_status`, `grid_countdown`
 - **obs["self"]**: `id`, `x`, `y`, `vx`, `vy`, `facing_x`, `facing_y`, `z_layer`, `standing_elev`, `elev`, `form`, `energy`, `max_energy`, `finisher_slots_energy`, `max_finisher_slots_energy`, `coins`, `shop_costs`, `attack_mode`, `power`, `power_level`, `special_form_unlocked`, `special_form_active`, `armors`, `armor_combos`, `finishers`, `armor_slots`, `finisher_slots`, `bag_powers`, `bag_armors`, `bag_finishers`, `has_final_enhancer`, `has_z_mobility`, `enchant_charges`, `enchant_element`, `enchant_source`, `defending`, `stealthed`, `stealth_ticks`, `casting`, `casting_ticks`, `switching`, `switching_ticks`, `invuln_ticks`, `pending_finisher_id`, `pending_finisher_pose`, `pending_aoe_radius`, `pending_self_centered`, `pending_finisher_ticks`, `apm_remaining`, `vision_radius`, `xray_radius`, `statuses`, `cooldowns`
-- **cooldowns**: `attack`, `dodge`, `power_active`, `finisher`, `armor_special`, `detransform`
+- **cooldowns**: `attack`, `dodge`, `power_active`, `finisher`, `armor_special`, `detransform`, `z_mobility`
 
 ## 5. `BotAction` 欄位
 - `move_x`: `float (-1.0..1.0)`

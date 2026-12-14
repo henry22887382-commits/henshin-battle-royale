@@ -11,10 +11,10 @@
     burstFire,
   } = Art;
 
-  // 純體素方塊虛線預警陣（取代光滑 CircleGeometry / RingGeometry）
-  function spawnWarningRune3D(engine, wx, wz, radius, colorHex, life = 0.65) {
+  // 純體素方塊虛線預警陣（取代光滑 CircleGeometry / RingGeometry，支援高台／屋頂高度 wy）
+  function spawnWarningRune3D(engine, wx, wz, radius, colorHex, life = 0.65, wy = 0) {
     const grp = new THREE.Group();
-    grp.position.set(wx, 0.16, wz);
+    grp.position.set(wx, wy + 0.16, wz);
     const segCount = Math.max(12, Math.min(24, Math.round(radius * 3.0)));
     const dashGeo = new THREE.BoxGeometry(0.45, 0.12, 0.24);
     const dashMat = new THREE.MeshBasicMaterial({ color: colorHex });
@@ -53,13 +53,13 @@
     });
   }
 
-  function handleWarningRing(engine, v, wx, wz, colHex) {
+  function handleWarningRing(engine, v, wx, wy, wz, colHex) {
     const r = Math.max(1.5, v.r || 4.0);
     const life = Math.max(0.35, (v.max_ttl || 10) * 0.055);
-    spawnWarningRune3D(engine, wx, wz, r, colHex, life);
+    spawnWarningRune3D(engine, wx, wz, r, colHex, life, wy);
     if (v.finisher_id === "divine_judgment") {
       // 聖裁鎖定：高空凝聚下墜金色預告星粒
-      emitVoxelRing(engine, wx, 9.0, wz, r * 0.55, 0xFACC15, { altColor: 0xFFFFFF, implode: true, layer: "star", count: 14, rise: -2.0, life });
+      emitVoxelRing(engine, wx, wy + 9.0, wz, r * 0.55, 0xFACC15, { altColor: 0xFFFFFF, implode: true, layer: "star", count: 14, rise: -2.0, life });
     }
   }
 
@@ -109,7 +109,8 @@
 
   function handleDashTrail(engine, v, wx, wy, wz, colHex) {
     const tx = v.tx !== undefined ? v.tx : wx, tz = v.ty !== undefined ? v.ty : wz;
-    const dx = tx - wx, dz = tz - wz;
+    const twy = v.telev != null ? v.telev : wy;
+    const dx = tx - wx, dz = tz - wz, dy = twy - wy;
     const dist = Math.hypot(dx, dz);
     const steps = Math.max(5, Math.min(14, Math.round(dist * 1.5)));
     const nx = dist > 0.01 ? dx / dist : 0;
@@ -118,7 +119,7 @@
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       engine.pRibbon.emit({
-        x: wx + dx * t, y: wy + 0.78 + (Math.random() - 0.5) * 0.25, z: wz + dz * t,
+        x: wx + dx * t, y: wy + dy * t + 0.78 + (Math.random() - 0.5) * 0.25, z: wz + dz * t,
         vx: -nx * 3.5, vy: 0.4, vz: -nz * 3.5, drag: 3.0, rise: 0.5,
         life: 0.26 + t * 0.1, pop: 0.025, s0: 0.95 - t * 0.25, s1: 0.2,
         color: colHex || 0x38BDF8,
@@ -166,14 +167,15 @@
         }
       },
     });
-    spawnWarningRune3D(engine, tx, tz, v.r || 6.5, 0xA855F7, life);
+    spawnWarningRune3D(engine, tx, tz, v.r || 6.5, 0xA855F7, life, v.telev != null ? v.telev : wy);
   }
 
   function handleLightningArc(engine, v, wx, wy, wz, colHex) {
     const tx = v.tx !== undefined ? v.tx : wx;
     const tz = v.ty !== undefined ? v.ty : wz;
-    spawnLightning3D(engine, wx, wy + 1.0, wz, tx, wy + 1.0, tz, colHex, 0.22, 8);
-    emitSparks(engine, tx, wy + 1.0, tz, 10, 0xFDE047, 11);
+    const twy = v.telev != null ? v.telev : wy;
+    spawnLightning3D(engine, wx, wy + 1.0, wz, tx, twy + 1.0, tz, colHex, 0.22, 8);
+    emitSparks(engine, tx, twy + 1.0, tz, 10, 0xFDE047, 11);
   }
 
   Object.assign(Art, {

@@ -15,7 +15,7 @@ def _power_fire_bird(sim, f, p, act) -> None:
     sim._launch_air_layer(f, "FLY", 70 if f.driver.special_form_active else 60)
     f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
     sim._add_dynamic_terrain("FIRE", f.x, f.y, 2.8, ttl_ticks=80, owner_id=f.id)
-    sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.2, "element": "FIRE", "color": "#f97316", "label": "🔥 烈焰升空!", "ttl": 12, "max_ttl": 12})
+    sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "elev": round(f.standing_elev, 2), "r": 3.2, "element": "FIRE", "color": "#f97316", "label": "🔥 烈焰升空!", "ttl": 12, "max_ttl": 12})
 
 
 @register_power("wood_turtle")
@@ -181,12 +181,13 @@ def _power_forest_cat(sim, f, p, act) -> None:
 @register_power("killer_rabbit")
 def _power_killer_rabbit(sim, f, p, act) -> None:
     sx, sy = f.x, f.y
+    start_e = round(sim._fighter_air_elev(f), 2)
     sim._launch_air_layer(f, "JUMP", 30)
     sim._displace_fighter(f, f.facing_x * 4.5, f.facing_y * 4.5, ignore_low=True, slide=True)
     f.dash_anim_ticks, f.dash_from_x, f.dash_from_y = 5, sx, sy
     f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "THRUST"
-    sim._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": 1, "color": "#f43f5e", "ttl": 10, "max_ttl": 10})
-    sim._emit_vfx({"kind": "RING", "x": sx, "y": sy, "z": 0, "r": 2.6, "element": "WIND", "color": "#f43f5e", "label": "🐰 迅猛跳躍!", "ttl": 10, "max_ttl": 10})
+    sim._emit_vfx({"kind": "DASH_TRAIL", "x": sx, "y": sy, "tx": f.x, "ty": f.y, "z": 1, "elev": start_e, "telev": round(sim._fighter_air_elev(f), 2), "color": "#f43f5e", "ttl": 10, "max_ttl": 10})
+    sim._emit_vfx({"kind": "RING", "x": sx, "y": sy, "z": 0, "elev": round(f.standing_elev, 2), "r": 2.6, "element": "WIND", "color": "#f43f5e", "label": "🐰 迅猛跳躍!", "ttl": 10, "max_ttl": 10})
 
 
 @register_power("silent_eagle")
@@ -195,7 +196,7 @@ def _power_silent_eagle(sim, f, p, act) -> None:
         f.finisher_slots_energy -= 0.5
         sim._launch_air_layer(f, "FLY", 130 if f.driver.special_form_active else 95)
         f.attack_anim_ticks, f.attack_anim_max, f.attack_anim_style = 10, 10, "CAST_ROAR"
-        sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "r": 3.5, "element": "WIND", "color": "#38bdf8", "label": "🦅 鷹翼翔空!", "ttl": 12, "max_ttl": 12})
+        sim._emit_vfx({"kind": "RING", "x": f.x, "y": f.y, "z": 0, "elev": round(f.standing_elev, 2), "r": 3.5, "element": "WIND", "color": "#38bdf8", "label": "🦅 鷹翼翔空!", "ttl": 12, "max_ttl": 12})
 
 
 @register_power("deadly_snake")

@@ -648,7 +648,7 @@
       const seenProj = this._seenProj; seenProj.clear();
       for (const p of st.projectiles) {
         seenProj.add(p.id);
-        const wz = (p.elev != null ? p.elev : (p.z === 1 ? 4.8 : 0)) + 1.25;
+        const wz = (p.elev != null && p.elev > 0.05) ? p.elev : ((p.z === 1 ? 4.8 : 0) + 1.15);
         if (!this.projMeshes.has(p.id)) {
           const m = getProjectileMesh(p.style || "SHOOT", p.element);
           m.userData.style = p.style || "SHOOT";
@@ -663,15 +663,17 @@
         const m = this.projMeshes.get(p.id);
         const vx = p.vx ?? (p.x - m.userData.lastX);
         const vy = p.vy ?? (p.y - m.userData.lastY);
+        const vz = p.vz ?? (wz - m.userData.lastZ);
         const horiz = Math.hypot(vx, vy);
         m.userData.vx = vx;
         m.userData.vy = vy;
+        m.userData.vz = vz;
         m.userData.targetX = p.x;
         m.userData.targetY = p.y;
         m.userData.targetZ = wz;
         if (horiz > 0.001) {
           m.rotation.y = Math.atan2(vx, vy);
-          m.rotation.x = -Math.atan2(p.vz || 0, horiz);
+          m.rotation.x = -Math.atan2(vz, horiz);
         }
         m.userData.lastX = p.x; m.userData.lastY = p.y; m.userData.lastZ = wz;
 

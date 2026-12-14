@@ -165,7 +165,7 @@ def _fin_iaido(sim, f, fin, act, p_mult: float) -> bool:
     sim._emit_vfx({"kind": "SLASH", "finisher_id": "iaido_finisher", "x": f.x, "y": f.y, "tx": sx, "ty": sy, "z": int(f.z_layer), "r": fin.range_radius, "element": "NONE", "label": f"⚡ {fin.name}", "ttl": 10, "max_ttl": 10})
     revert_targets = [
         other for other in sim.fighters
-        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and other.z_layer == f.z_layer and abs(other.standing_elev - f.standing_elev) <= 2.5 and math.hypot(other.x - sx, other.y - sy) <= fin.range_radius
+        if other.id != f.id and other.form == FormState.TRANSFORMED and other.invuln_ticks == 0 and sim._vertical_hit_ok(f, other, is_3d=False) and math.hypot(other.x - sx, other.y - sy) <= fin.range_radius
     ]
     sim._aoe_hit(f, sx, sy, fin.range_radius, fin.damage * p_mult, Element.NONE, push_force=fin.push_force, is_3d=False, ignores_defense=True)
     for other in revert_targets:
