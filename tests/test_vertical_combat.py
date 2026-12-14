@@ -368,6 +368,43 @@ def test_surf_and_glide_skills_without_untargetable() -> None:
     assert f.untargetable_ticks == 0, "Should become targetable immediately upon DROP_SLAM landing"
 
 
+def test_casual_bot_registry_and_multi_human_controls() -> None:
+    """驗證 CasualBot 可正常決策、preset_roster 含 CasualBot，以及多真人 set_human_controls 與獨立操作。"""
+    from pathlib import Path
+    from arena.bot_registry import BotRegistry
+    from bots.sample_bots import CasualBot
+
+    sim = _make_sim()
+    cb = CasualBot("CasualTest", seed=7)
+    obs = sim.build_observation(sim.fighters[0])
+    act = cb.decide(obs)
+    assert isinstance(act, BotAction)
+
+    reg = BotRegistry(Path(__file__).resolve().parent.parent)
+    roster = reg.preset_roster(6)
+    assert len(roster) == 6
+    assert any(e.builtin_kind == "CasualBot" for e in roster)
+
+    sim.set_human_controls({"f_1"})
+    assert sim.fighter_by_id["f_1"].is_human_controlled is True
+    assert sim.fighter_by_id["f_2"].is_human_controlled is False
+
+    sim.set_human_controls({"f_1", "f_2"})
+    assert sim.fighter_by_id["f_1"].is_human_controlled is True
+    assert sim.fighter_by_id["f_2"].is_human_controlled is True
+
+    x1_before = sim.fighter_by_id["f_1"].x
+    x2_before = sim.fighter_by_id["f_2"].x
+    sim.fighter_by_id["f_1"].x, sim.fighter_by_id["f_1"].y = 240.0, 250.0
+    sim.fighter_by_id["f_2"].x, sim.fighter_by_id["f_2"].y = 260.0, 250.0
+    x1_before, x2_before = sim.fighter_by_id["f_1"].x, sim.fighter_by_id["f_2"].x
+    sim.submit_human_action("f_1", BotAction(move_x=1.0, move_y=0.0, aim_x=1.0, aim_y=0.0))
+    sim.submit_human_action("f_2", BotAction(move_x=-1.0, move_y=0.0, aim_x=-1.0, aim_y=0.0))
+    sim.step()
+    assert sim.fighter_by_id["f_1"].x > x1_before
+    assert sim.fighter_by_id["f_2"].x < x2_before
+
+
 if __name__ == "__main__":
     test_jump_and_fly_cooldowns_at_least_10s()
     test_roof_landing_unifies_to_ground_and_same_roof_melee_hits()
@@ -378,4 +415,5 @@ if __name__ == "__main__":
     test_all_map_ramps_climb_descend_and_los()
     test_mole_claws_untargetable_and_sacred_dance_inherits_element_armor()
     test_surf_and_glide_skills_without_untargetable()
+    test_casual_bot_registry_and_multi_human_controls()
     print("ALL VERTICAL COMBAT TESTS PASSED!")

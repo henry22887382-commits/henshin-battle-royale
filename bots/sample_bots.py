@@ -826,6 +826,87 @@ class SimpleTacticalBot(SmartBaseBot):
         return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="巡邏進圈")
 
 
+class CasualBot(SmartBaseBot):
+    """休閒練習 Bot：反應較慢、瞄準帶輕微抖動、極少閃避與高頻開必殺，適合新手與教學體驗。"""
+
+    def __init__(self, name: str = "休閒練習 (CasualBot)", seed: int = 1) -> None:
+        super().__init__(name, seed=seed)
+        self._last_mv: tuple[float, float] = (0.0, 0.0)
+        self._last_aim: tuple[float, float] = (1.0, 0.0)
+
+    def draft_decide(self, draft_state: dict[str, Any]) -> tuple[str, str]:
+        cards = draft_state.get("cards", [])
+        if not cards:
+            return ("SELECT", draft_state.get("equipped_power", ""))
+        return ("SELECT", self.rng.choice(cards)["id"])
+
+    def _jitter_aim(self, ax: float, ay: float) -> tuple[float, float]:
+        ang = math.atan2(ay, ax) + self.rng.uniform(-0.22, 0.22)
+        return (math.cos(ang), math.sin(ang))
+
+    def decide(self, obs: dict[str, Any]) -> BotAction:
+        me = obs["self"]
+        tick = obs["tick"]
+
+        # 肉身時簡單變身，不做高難度切裝與極限控能
+        if me["form"] == FormState.HUMAN.value:
+            if me["energy"] >= 35.0 and (tick - self.last_transform_tick) > 15:
+                self.last_transform_tick = tick
+                return BotAction(action=ActionType.TRANSFORM, reason="休閒變身")
+            if obs["visible_fighters"]:
+                t = min(obs["visible_fighters"], key=lambda e: math.hypot(e["x"] - me["x"], e["y"] - me["y"]))
+                ax, ay = _move_toward(t["x"], t["y"], me["x"], me["y"])
+                mx, my = self._steer(obs, ax, ay)
+                self._last_mv, self._last_aim = (mx * 0.85, my * 0.85), (ax, ay)
+                return BotAction(move_x=mx * 0.85, move_y=my * 0.85, aim_x=ax, aim_y=ay, reason="休閒拉距回能")
+
+        # 縮圈進安全區優先
+        safe_pt = self._safe_grid_target(obs)
+        if safe_pt is not None:
+            mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], safe_pt[0], safe_pt[1]))
+            self._last_mv, self._last_aim = (mx, my), (mx, my)
+            return BotAction(move_x=mx, move_y=my, aim_x=mx, aim_y=my, reason="休閒進安全圈")
+
+        # 慢節奏決策：每 4 tick 才重新評估出手與轉向，中間平滑維持慣性移動
+        if tick % 4 != 0:
+            return BotAction(
+                move_x=self._last_mv[0],
+                move_y=self._last_mv[1],
+                aim_x=self._last_aim[0],
+                aim_y=self._last_aim[1],
+                reason="休閒節奏移動",
+            )
+
+        if obs["visible_fighters"]:
+            t = min(obs["visible_fighters"], key=lambda e: math.hypot(e["x"] - me["x"], e["y"] - me["y"]))
+            d = math.hypot(t["x"] - me["x"], t["y"] - me["y"])
+            raw_ax, raw_ay = _move_toward(me["x"], me["y"], t["x"], t["y"])
+            ax, ay = self._jitter_aim(raw_ax, raw_ay)
+            atk_rng = self._effective_attack_range(me)
+            mx, my = self._steer(obs, raw_ax * 0.78, raw_ay * 0.78)
+            self._last_mv, self._last_aim = (mx, my), (ax, ay)
+
+            # 偶爾（低頻）放一次必殺，其餘以緩和普攻為主，極少閃避
+            if me["finishers"] and me["finisher_slots_energy"] >= 1.0 and me["cooldowns"]["finisher"] == 0:
+                if d <= 6.5 and (tick - self.last_finisher_tick) > 90 and self.rng.random() < 0.25:
+                    self.last_finisher_tick = tick
+                    return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, action=ActionType.FINISHER, slot_index=0, reason="休閒偶發必殺")
+
+            if d <= atk_rng and me["cooldowns"]["attack"] == 0:
+                return BotAction(move_x=mx * 0.5, move_y=my * 0.5, aim_x=ax, aim_y=ay, action=ActionType.ATTACK, reason=f"休閒攻擊:{t['name']}")
+            return BotAction(move_x=mx, move_y=my, aim_x=ax, aim_y=ay, reason=f"休閒靠近:{t['name']}")
+
+        pick = self._try_pickup_drops(obs, max_chase=12.0)
+        if pick is not None:
+            self._last_mv = (pick.move_x, pick.move_y)
+            return pick
+
+        px, py = self._pick_patrol(obs, bias_center=True)
+        mx, my = self._steer(obs, *_move_toward(me["x"], me["y"], px, py))
+        self._last_mv, self._last_aim = (mx * 0.75, my * 0.75), (mx, my)
+        return BotAction(move_x=mx * 0.75, move_y=my * 0.75, aim_x=mx, aim_y=my, reason="休閒巡邏")
+
+
 def create_default_bot_roster() -> list[tuple[str, Any]]:
     bots: list[BaseBot] = [
         SimpleTacticalBot("精簡戰術 SimpleBot", seed=77),

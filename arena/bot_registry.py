@@ -323,6 +323,14 @@ class BotRegistry:
                 found[bid] = self._inspect_file(bid, p, "sparring", p.stem)
 
         # 5. 內建標準 Bot
+        found["builtin:casual"] = BotEntry(
+            bot_id="builtin:casual",
+            name="休閒練習 (CasualBot)",
+            source_kind="builtin",
+            builtin_kind="CasualBot",
+            audit_ok=True,
+            updated_at=time.time(),
+        )
         found["builtin:tactical_z"] = BotEntry(
             bot_id="builtin:tactical_z",
             name="Z軸風箏 (TacticalZ)",
@@ -536,20 +544,20 @@ class BotRegistry:
         }
 
     def preset_roster(self, n: int = DEFAULT_FIGHTERS) -> list[BotEntry]:
-        """預設強敵陣容：以 GeneralApex 與 Apex 為核心，確保永遠可用且具高強度。"""
+        """預設對戰陣容：以友善休閒 AI 為主、搭配 1~2 隻標準戰術 Bot，新手易上手且可隨時至設定調高強度。"""
         with self._lock:
             entries = dict(self._entries)
         preset_ids = [
-            ("competitor:general_apex", "GeneralApex (玩家席)"),
-            ("competitor:apex", "Apex (精準單挑)"),
-            ("competitor:general_apex", "GeneralApex (全域適配 A)"),
-            ("competitor:apex", "Apex (戰術殘局)"),
-            ("competitor:general_apex", "GeneralApex (全域適配 B)"),
-            ("builtin:tactical_z", "Z軸風箏 (TacticalZ)"),
-            ("competitor:general_apex", "GeneralApex (全域適配 C)"),
-            ("competitor:apex", "Apex (高壓控場)"),
-            ("competitor:general_apex", "GeneralApex (全域適配 D)"),
+            ("builtin:casual", "休閒練習 (玩家席)"),
+            ("builtin:casual", "休閒練習 A"),
+            ("builtin:casual", "休閒練習 B"),
+            ("builtin:casual", "休閒練習 C"),
             ("builtin:simple_tactical", "標準戰術 (SimpleTactical)"),
+            ("builtin:tactical_z", "Z軸風箏 (TacticalZ)"),
+            ("builtin:casual", "休閒練習 D"),
+            ("builtin:simple_tactical", "標準戰術 B"),
+            ("competitor:general_apex", "GeneralApex (全域適配)"),
+            ("competitor:apex", "Apex (精準單挑)"),
         ][: clamp_fighters(n)]
         out: list[BotEntry] = []
         for bid, label in preset_ids:
@@ -559,10 +567,10 @@ class BotRegistry:
             else:
                 out.append(
                     BotEntry(
-                        bot_id="builtin:simple_tactical",
+                        bot_id="builtin:casual",
                         name=label,
                         source_kind="builtin",
-                        builtin_kind="SimpleTacticalBot",
+                        builtin_kind="CasualBot",
                         audit_ok=True,
                     )
                 )

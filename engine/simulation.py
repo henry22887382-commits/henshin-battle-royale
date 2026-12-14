@@ -403,6 +403,10 @@ class GameSimulation:
         for f in self.fighters:
             f.is_human_controlled = (f.id == fighter_id)
 
+    def set_human_controls(self, fighter_ids: set[str]) -> None:
+        for f in self.fighters:
+            f.is_human_controlled = (f.id in fighter_ids)
+
     def submit_human_action(self, fighter_id: str, action: BotAction) -> None:
         mx = action.move_x if math.isfinite(action.move_x) else 0.0
         my = action.move_y if math.isfinite(action.move_y) else 0.0

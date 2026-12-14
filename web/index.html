@@ -319,13 +319,161 @@
     box-shadow: 0 6px 20px rgba(0,0,0,0.45);
   }
   #smart-prompt.visible { display: flex; }
+
+  /* Neo-Tactical Cyan + Amber 遊戲外介面與教學模式 */
+  .neo-overlay {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 35%, rgba(14, 24, 46, 0.80), rgba(5, 8, 16, 0.92));
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .neo-overlay.visible { display: flex; }
+  .lobby-shell {
+    width: 900px;
+    max-width: 95%;
+    background: rgba(11, 19, 34, 0.94);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    border-radius: 16px;
+    padding: 24px 26px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.75), inset 0 1px 0 rgba(125,211,252,0.18);
+  }
+  .lobby-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+    padding-bottom: 14px;
+  }
+  .lobby-title {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    background: linear-gradient(90deg, #38bdf8, #f8fafc 55%, #f59e0b);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .lobby-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .lobby-card {
+    background: linear-gradient(160deg, rgba(19, 28, 46, 0.96), rgba(11, 17, 32, 0.96));
+    border: 1px solid #293548;
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    transition: border-color 0.14s, transform 0.14s, box-shadow 0.14s;
+  }
+  .lobby-card:hover {
+    border-color: #38bdf8;
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(56, 189, 248, 0.14);
+  }
+  .lobby-card.primary {
+    border-color: rgba(245, 158, 11, 0.65);
+    background: linear-gradient(155deg, rgba(38, 28, 14, 0.55), rgba(15, 23, 42, 0.96));
+  }
+  .lobby-card.primary:hover {
+    border-color: #f59e0b;
+    box-shadow: 0 12px 30px rgba(245, 158, 11, 0.22);
+  }
+  .cta-amber {
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+    border-color: #fbbf24;
+    color: #0b1120;
+    font-weight: 800;
+    padding: 8px 14px;
+  }
+  .cta-amber:hover { background: linear-gradient(135deg, #fbbf24, #f59e0b); }
+  .cta-cyan {
+    background: rgba(14, 116, 144, 0.35);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+    font-weight: 700;
+    padding: 7px 12px;
+  }
+  .cta-cyan:hover { background: rgba(56, 189, 248, 0.28); }
+  #tutorial-banner {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 580px;
+    max-width: 92%;
+    background: rgba(11, 19, 34, 0.92);
+    border: 1px solid rgba(245, 158, 11, 0.72);
+    border-radius: 12px;
+    padding: 10px 14px;
+    z-index: 25;
+    display: none;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+  }
+  #tutorial-banner.visible { display: block; }
+  .tut-steps {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .tut-step {
+    background: #131c2e;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 5px 6px;
+    font-size: 10.5px;
+    color: #94a3b8;
+    text-align: center;
+  }
+  .tut-step.active {
+    border-color: #f59e0b;
+    color: #fef3c7;
+    background: rgba(245, 158, 11, 0.16);
+  }
+  .tut-step.done {
+    border-color: #22c55e;
+    color: #bbf7d0;
+    background: rgba(34, 197, 94, 0.15);
+  }
+  .modal-card {
+    width: 560px;
+    max-width: 94%;
+    background: #0b1322;
+    border: 1px solid #38bdf8;
+    border-radius: 14px;
+    padding: 20px 22px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.75);
+  }
+  .score-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #131c2e;
+    border: 1px solid #26354d;
+    font-size: 12px;
+    margin-top: 6px;
+  }
+  #sidebar.collapsed { width: 0; border-left: none; overflow: hidden; }
 </style>
 </head>
 <body>
 <div id="main">
   <div id="toolbar">
-    <strong>變身大亂鬥 0.05m³ Voxel 2.5D</strong>
+    <button id="btn-lobby" class="cta-cyan" title="回遊戲大廳">🏠 大廳</button>
+    <strong>變身大亂鬥</strong>
     <span id="tick-info" style="color:#93c5fd">Tick: 0</span>
+    <span id="p2p-badge" style="display:none;color:#fbbf24;font-weight:700;font-size:12px;"></span>
     <button id="btn-pause">暫停</button>
     <button class="spd active" data-s="1">1x</button>
     <button class="spd" data-s="2">2x</button>
@@ -336,11 +484,14 @@
     </select>
     <button id="btn-reset">重開(選海克斯)</button>
     <button id="btn-bot-config" style="border-color:#38bdf8;color:#7dd3fc;">🤖 機器人設定</button>
-    <button id="btn-center">鏡頭置中</button>
-    <button id="btn-follow">跟隨接管: 關</button>
+    <button id="btn-center" title="置中鏡頭 (C)">置中(C)</button>
+    <button id="btn-follow" title="切換鎖定跟隨 (Y)">鎖定鏡頭: 開</button>
+    <button id="btn-auto-director" title="觀戰自動導播切換焦點">導播: 開</button>
     <button id="btn-move-mode" title="切換 W 鍵往前進的方向：朝向滑鼠游標 vs 螢幕上方">移動: 朝向游標</button>
     <button id="btn-release">純觀戰</button>
     <button id="btn-shop-toggle">商店/背包(B)</button>
+    <button id="btn-toggle-sidebar" title="展開/收合右側戰報">戰報欄</button>
+    <button id="btn-esc-menu">選單(ESC)</button>
     <button id="btn-replay-toggle">重播/決策</button>
     <select id="saved-replay-select" title="選擇精選對局存檔" style="max-width:210px;">
       <option value="">-- 載入精選存檔 --</option>
@@ -362,8 +513,146 @@
   <div id="viewport">
     <div id="webgl-container"></div>
     <canvas id="hud-overlay"></canvas>
+    <div id="tutorial-banner">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong id="tut-headline" style="color:#fbbf24;font-size:13px;">🎓 實戰教學：跟著步驟 10 秒上手</strong>
+        <div style="display:flex;gap:6px;">
+          <button id="btn-tut-finish" style="display:none;" class="cta-amber">進入正式對戰</button>
+          <button id="btn-tut-exit" style="font-size:11px;">回大廳</button>
+        </div>
+      </div>
+      <div id="tut-hint" style="font-size:11.5px;color:#cbd5e1;margin-top:4px;"></div>
+      <div class="tut-steps" id="tut-steps"></div>
+    </div>
     <div id="smart-prompt" onclick="onSmartPromptClick()"></div>
     <div id="skill-bar"></div>
+    <div id="lobby-overlay" class="neo-overlay visible">
+      <div class="lobby-shell">
+        <div class="lobby-header">
+          <div>
+            <div class="lobby-title">《變身大亂鬥》VOXEL ARENA</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+              0.05m³ 體素立體都市戰場 ｜ Neo-Tactical 免費開玩 · P2P 好友房間連線
+            </div>
+          </div>
+          <div style="font-size:11px;color:#7dd3fc;text-align:right;">
+            <div>鏡頭：<strong style="color:#fbbf24">Y</strong> 鎖定/自由 · <strong style="color:#fbbf24">C</strong> 回正 · <strong style="color:#fbbf24">[ / ]</strong> 旋轉</div>
+            <div>海克斯：<strong style="color:#fbbf24">1 / 2 / 3</strong> 選卡 · <strong style="color:#fbbf24">R</strong> 重抽</div>
+          </div>
+        </div>
+        <div class="lobby-grid">
+          <div class="lobby-card primary">
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#fbbf24;">⚔ 單人開戰（休閒 AI 場）</div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:6px;line-height:1.5;">
+                6 人標準競技場，預配置友善休閒 AI 陪練，開局抽選海克斯 Power 並直接接管 1 號席開打。
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btn-lobby-solo" class="cta-amber" style="flex:1;">立即單人開戰</button>
+              <button id="btn-lobby-bots" style="font-size:11px;">⚙ 自訂 AI 陣容</button>
+            </div>
+          </div>
+          <div class="lobby-card">
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#38bdf8;">🎓 互動教學模式（5 步實戰）</div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:6px;line-height:1.5;">
+                1v1 教學對手場，即時追蹤「移動瞄準 → 變身攻擊 → 閃避機動 → 施放必殺 → 擊倒對手」。
+              </div>
+            </div>
+            <button id="btn-lobby-tutorial" class="cta-cyan">開始 5 步互動教學</button>
+          </div>
+          <div class="lobby-card">
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#a7f3d0;">🌐 好友房間號 P2P 連線</div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:6px;line-height:1.5;">
+                零伺服器架構！房主建立 4 碼房號，好友輸入房號透過 WebRTC DataChannel 直連同場對戰（空位自動補 AI）。
+              </div>
+            </div>
+            <button id="btn-lobby-p2p" class="cta-cyan" style="border-color:#34d399;color:#d1fae5;">建立 / 加入 P2P 房間</button>
+          </div>
+          <div class="lobby-card">
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#cbd5e1;">📺 AI 觀戰劇院 & 精選重播</div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:6px;line-height:1.5;">
+                開啟自動導播觀賞 AI 大亂鬥，或載入精選回放、上傳自己的 Python Bot 參賽。
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button id="btn-lobby-spectate" style="flex:1;">👁 AI 自動導播觀戰</button>
+              <button id="btn-lobby-replay" style="flex:1;">🎬 精選重播劇院</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="p2p-modal" class="neo-overlay" style="z-index:55;">
+      <div class="modal-card" style="border-color:#34d399;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3 style="margin:0;color:#34d399;">🌐 好友房間號 WebRTC P2P 對戰</h3>
+          <button id="btn-p2p-close">關閉</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="bot-section" style="margin-top:0;">
+            <strong style="color:#fbbf24;">當房主建立房間</strong>
+            <div style="font-size:11px;color:#94a3b8;margin:6px 0;">生成 4 碼房間號，分享給同一伺服器／信令下的好友直連。</div>
+            <button id="btn-p2p-create" class="cta-amber" style="width:100%;">建立新房間</button>
+            <div id="p2p-host-info" style="margin-top:8px;font-size:12px;color:#fde68a;display:none;">
+              房間號：<strong id="p2p-code-display" style="font-size:18px;letter-spacing:3px;color:#38bdf8;">----</strong>
+              <button id="btn-p2p-copy" style="margin-left:6px;padding:2px 8px;font-size:11px;">複製</button>
+            </div>
+          </div>
+          <div class="bot-section" style="margin-top:0;">
+            <strong style="color:#38bdf8;">輸入房號加入好友</strong>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+              <input id="p2p-join-code" type="text" maxlength="6" placeholder="輸入 4 碼房號 (如 K7M2)" style="text-transform:uppercase;background:#0b1322;border:1px solid #334155;color:#f8fafc;padding:6px 8px;border-radius:6px;font-size:13px;letter-spacing:2px;" />
+              <input id="p2p-player-name" type="text" maxlength="16" placeholder="你的暱稱（選填）" style="background:#0b1322;border:1px solid #334155;color:#f8fafc;padding:6px 8px;border-radius:6px;font-size:12px;" />
+              <button id="btn-p2p-join" class="cta-cyan">加入房間</button>
+            </div>
+          </div>
+        </div>
+        <div class="bot-section" style="margin-top:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>連線席位狀態</strong>
+            <span id="p2p-status-text" style="font-size:11px;color:#94a3b8;">尚未連線</span>
+          </div>
+          <div id="p2p-peers-list" style="margin-top:6px;font-size:11.5px;color:#cbd5e1;"></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+          <button id="btn-p2p-leave" style="border-color:#ef4444;color:#fca5a5;">斷開連線</button>
+          <button id="btn-p2p-start" class="cta-amber" style="display:none;">房主開始對戰</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="esc-modal" class="neo-overlay" style="z-index:52;">
+      <div class="modal-card" style="width:360px;text-align:center;">
+        <h3 style="color:#38bdf8;margin-bottom:12px;">戰術選單 (ESC)</h3>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button id="btn-esc-resume" class="cta-amber">繼續戰鬥</button>
+          <button id="btn-esc-restart" class="cta-cyan">重開一局（選海克斯）</button>
+          <button id="btn-esc-spectate">切換純觀戰模式</button>
+          <button id="btn-esc-sidebar">展開 / 收合右側戰報欄</button>
+          <button id="btn-esc-lobby">返回主大廳</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="postmatch-modal" class="neo-overlay" style="z-index:53;">
+      <div class="modal-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="margin:0;color:#fbbf24;">🏆 對局結算戰報</h3>
+          <span id="postmatch-duration" style="font-size:12px;color:#94a3b8;"></span>
+        </div>
+        <div id="postmatch-winner" style="padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.5);color:#fef3c7;font-size:14px;font-weight:700;margin-bottom:10px;"></div>
+        <div id="postmatch-board" style="max-height:260px;overflow-y:auto;"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">
+          <button id="btn-post-lobby">返回大廳</button>
+          <button id="btn-post-again" class="cta-amber">再來一局</button>
+        </div>
+      </div>
+    </div>
     <div id="draft-modal">
       <div class="draft-box">
         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -505,10 +794,70 @@
 <script src="/art/vfx/projectiles_env.js?v=5"></script>
 <script src="/art/vfx/dispatcher.js?v=13"></script>
 <script src="/art/animator.js?v=12"></script>
+<script src="/art/camera_controller.js?v=1"></script>
 <script src="/art/engine.js?v=16"></script>
+<script src="/p2p_room.js?v=1"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
 const container = document.getElementById("webgl-container");
+const camCtrl = new window.__Art.CameraController();
+const p2pRoom = new window.__P2PRoom({
+  onStatus(msg) {
+    const el = document.getElementById("p2p-status-text");
+    if (el) el.textContent = msg;
+    const badge = document.getElementById("p2p-badge");
+    if (badge) {
+      if (p2pRoom.code) {
+        badge.style.display = "";
+        badge.textContent = `P2P[${p2pRoom.code}] ${p2pRoom.role === "host" ? "房主" : p2pRoom.fighterId}`;
+      } else {
+        badge.style.display = "none";
+      }
+    }
+  },
+  onPeers(peers) {
+    const listEl = document.getElementById("p2p-peers-list");
+    if (!listEl) return;
+    if (!peers || peers.length === 0) {
+      listEl.innerHTML = '<span style="color:#64748b">目前無連線成員</span>';
+      return;
+    }
+    listEl.innerHTML = peers.map(p =>
+      `<div style="padding:3px 0;border-bottom:1px solid #1e293b;">${p.is_host ? "👑 " : "🎮 "}<strong>${p.name}</strong> → <code>${p.fighter_id}</code></div>`
+    ).join("");
+  },
+  onGuestState(nextState, guestFid) {
+    if (nextState.match_id !== undefined && nextState.match_id !== lastMatchId) {
+      lastMatchId = nextState.match_id;
+      resetVisualEffects();
+    }
+    const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
+    state = nextState;
+    if (state.phase === "RUNNING" && lobbyVisible) {
+      lobbyVisible = false;
+      document.getElementById("lobby-overlay").classList.remove("visible");
+      document.getElementById("p2p-modal").classList.remove("visible");
+    }
+    if (controlledId !== guestFid) {
+      controlledId = guestFid;
+      sidebarCollapsed = true;
+      followControlled = true;
+      camCtrl.setLocked(true);
+      updateFollowBtn();
+      updateToolbarVisibility();
+    }
+    if (!sameTick) {
+      syncScene(state);
+      updateSidebar();
+      renderMinimap();
+      renderPostMatchModal(state);
+    } else if (state.phase === "DRAFT") {
+      renderDraftModal();
+    } else if (state.finished) {
+      renderPostMatchModal(state);
+    }
+  },
+});
 const hudCanvas = document.getElementById("hud-overlay");
 const hudCtx = hudCanvas.getContext("2d");
 const mmCanvas = document.getElementById("minimap");
@@ -516,9 +865,23 @@ const mmCtx = mmCanvas.getContext("2d");
 
 let state = null;
 let controlledId = null;
+let lobbyVisible = true;
+let sidebarCollapsed = false;
+let postMatchShownId = -1;
 let shopOpen = false;
 let replayMode = false;
 let replayPlaying = false;
+const tutorialState = {
+  active: false,
+  step: 0,
+  startPos: null,
+  didMove: false,
+  didTransform: false,
+  didAttack: false,
+  didMoveSkill: false,
+  didPowerOrFin: false,
+  didKill: false,
+};
 let replayIndex = 0;
 let replayCount = 0;
 let showDecisions = true;
@@ -683,6 +1046,8 @@ window.addEventListener("mousemove", e => {
     camYaw -= dx * 0.008;
   } else {
     followControlled = false;
+    camCtrl.setLocked(false);
+    camCtrl.autoDirector = false;
     updateFollowBtn();
     const panScale = (camViewSize * 2) / Math.max(1, container.clientHeight);
     const rightX = Math.cos(camYaw);
@@ -1365,7 +1730,14 @@ function focusFighter(id) {
   if (!state) return;
   const f = state.fighters.find(x => x.id === id);
   if (!f || f.form === "ELIMINATED" || f.visible === false) return;
-  camTarget.set(f.x, 0, f.y);
+  camCtrl.autoDirector = false;
+  camCtrl.setSpectateTarget(id);
+  camCtrl.setLocked(true);
+  if (!controlledId) {
+    followControlled = true;
+    updateFollowBtn();
+  }
+  camTarget.set(f.x, f.elev || 0, f.y);
   updateCamera();
 }
 
@@ -1484,7 +1856,7 @@ function updateSidebar() {
 
 function renderDraftModal() {
   const modal = document.getElementById("draft-modal");
-  if (!state || state.phase !== "DRAFT" || !state.draft || replayMode) {
+  if (!state || state.phase !== "DRAFT" || !state.draft || replayMode || lobbyVisible) {
     modal.classList.remove("visible");
     lastDraftKey = "";
     return;
@@ -1498,10 +1870,10 @@ function renderDraftModal() {
   document.getElementById("draft-coins").textContent = `初始金幣: ${d.coins}`;
   document.getElementById("btn-draft-reroll").disabled = d.coins < d.reroll_cost;
   const wrap = document.getElementById("draft-cards");
-  wrap.innerHTML = d.cards.map(c => `
+  wrap.innerHTML = d.cards.map((c, idx) => `
     <div class="draft-card ${c.tier >= 3 ? "tier3" : ""}" data-pid="${c.id}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <strong style="font-size:15px;color:${c.tier >= 3 ? "#facc15" : "#f8fafc"}">${c.name}</strong>
+        <strong style="font-size:15px;color:${c.tier >= 3 ? "#facc15" : "#f8fafc"}">[${idx + 1}] ${c.name}</strong>
         <span class="tag">T${c.tier} · ${c.theme}</span>
       </div>
       <div style="font-size:11.5px;color:#cbd5e1;line-height:1.5;display:flex;flex-direction:column;gap:4px;">
@@ -1522,6 +1894,11 @@ function renderDraftModal() {
 
 function sendImmediateAction(payload) {
   if (!controlledId || replayMode || (state && state.paused)) return;
+  if (tutorialState.active && payload && payload.action) {
+    if (payload.action === "ATTACK") tutorialState.didAttack = true;
+    if (payload.action === "DODGE" || payload.action === "Z_MOBILITY" || payload.action === "ARMOR_SPECIAL") tutorialState.didMoveSkill = true;
+    if (payload.action === "POWER_ACTIVE" || payload.action === "FINISHER") tutorialState.didPowerOrFin = true;
+  }
   if (payload && payload.action === "DODGE") {
     // 閃避最高優先：清掉未送出的普攻排隊，直接插隊立即送出
     actionQueue.length = 0;
@@ -1850,6 +2227,10 @@ function renderSkillBarAndShop() {
 async function selectDraftPower(powerId) {
   const takeOverChk = document.getElementById("chk-draft-takeover").checked;
   const fid = state?.draft?.fighter_id || "f_1";
+  if (p2pRoom.isGuestConnected()) {
+    p2pRoom.sendGuestDraftSelect(powerId);
+    return;
+  }
   await fetch("/api/draft/select", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -1857,12 +2238,19 @@ async function selectDraftPower(powerId) {
   });
   if (takeOverChk) {
     controlledId = fid;
+    sidebarCollapsed = true;
     followControlled = true;
+    camCtrl.setLocked(true);
     updateFollowBtn();
+    updateToolbarVisibility();
   }
 }
 
 document.getElementById("btn-draft-reroll").onclick = async () => {
+  if (p2pRoom.isGuestConnected()) {
+    p2pRoom.sendGuestDraftReroll();
+    return;
+  }
   const btn = document.getElementById("btn-draft-reroll");
   const fid = state?.draft?.fighter_id || "f_1";
   btn.disabled = true;
@@ -1887,6 +2275,11 @@ document.getElementById("btn-draft-reroll").onclick = async () => {
 };
 document.getElementById("btn-draft-spectate").onclick = async () => {
   controlledId = null;
+  sidebarCollapsed = false;
+  followControlled = true;
+  camCtrl.autoDirector = true;
+  updateFollowBtn();
+  updateToolbarVisibility();
   await fetch("/api/draft/start", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -2108,12 +2501,15 @@ document.getElementById("saved-replay-select").onchange = async (e) => {
 refreshSavedReplays();
 
 function updateFollowBtn() {
-  document.getElementById("btn-follow").textContent = "跟隨接管: " + (followControlled ? "開" : "關");
+  const locked = controlledId ? (followControlled && camCtrl.locked) : followControlled;
+  document.getElementById("btn-follow").textContent = "鎖定鏡頭: " + (locked ? "開" : "關");
+  const dirBtn = document.getElementById("btn-auto-director");
+  if (dirBtn) dirBtn.textContent = "導播: " + (camCtrl.autoDirector ? "開" : "關");
 }
 
 function updateToolbarVisibility() {
   const isPlayer = !!(controlledId && !replayMode);
-  const specOnlyIds = ["btn-center", "btn-follow", "btn-replay-toggle", "saved-replay-select"];
+  const specOnlyIds = ["btn-pause", "mode-select", "btn-reset", "btn-bot-config", "btn-auto-director", "btn-release", "btn-replay-toggle", "saved-replay-select"];
   specOnlyIds.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = isPlayer ? "none" : "";
@@ -2121,7 +2517,182 @@ function updateToolbarVisibility() {
   document.querySelectorAll("#toolbar .spd").forEach(el => {
     el.style.display = isPlayer ? "none" : "";
   });
+  const sb = document.getElementById("sidebar");
+  if (sb) {
+    const shouldCollapse = isPlayer ? !sidebarCollapsed : false;
+    sb.classList.toggle("collapsed", isPlayer && sidebarCollapsed);
+  }
   requestAnimationFrame(onResize);
+}
+
+const TUTORIAL_STEPS = [
+  { key: "move", title: "① 移動與瞄準", hint: "用 WASD 移動超過 4 公尺，滑鼠控制準心方向。" },
+  { key: "atk", title: "② 變身與普攻", hint: "按 F 變身後，點左鍵進行普通攻擊！" },
+  { key: "mob", title: "③ 閃避或機動", hint: "按右鍵閃避，或按 Space 升空／武裝機動！" },
+  { key: "skill", title: "④ 主動或必殺", hint: "按 E（或中鍵）施放 Power 主動技或必殺技！" },
+  { key: "ko", title: "⑤ 擊倒對手", hint: "擊倒前方練習機器人，完成實戰教學！" },
+];
+
+function renderTutorialBanner() {
+  const banner = document.getElementById("tutorial-banner");
+  if (!banner) return;
+  if (!tutorialState.active || lobbyVisible) {
+    banner.classList.remove("visible");
+    return;
+  }
+  banner.classList.add("visible");
+  const flags = [
+    tutorialState.didMove,
+    tutorialState.didTransform && tutorialState.didAttack,
+    tutorialState.didMoveSkill,
+    tutorialState.didPowerOrFin,
+    tutorialState.didKill,
+  ];
+  let firstPending = flags.findIndex(v => !v);
+  if (firstPending === -1) firstPending = 5;
+  tutorialState.step = firstPending;
+
+  const doneAll = firstPending >= 5;
+  document.getElementById("tut-headline").textContent = doneAll
+    ? "🎉 實戰教學完成！你已掌握核心戰鬥節奏"
+    : `🎓 實戰教學（${firstPending + 1}/5）`;
+  document.getElementById("tut-hint").textContent = doneAll
+    ? "隨時點擊「進入正式對戰」開打，或先繼續練習連招！"
+    : TUTORIAL_STEPS[firstPending].hint;
+  document.getElementById("btn-tut-finish").style.display = doneAll ? "" : "none";
+  document.getElementById("tut-steps").innerHTML = TUTORIAL_STEPS.map((st, idx) => {
+    const cls = flags[idx] ? "done" : (idx === firstPending ? "active" : "");
+    return `<div class="tut-step ${cls}">${flags[idx] ? "✓ " : ""}${st.title}</div>`;
+  }).join("");
+}
+
+function updateTutorialTracker(st) {
+  if (!tutorialState.active || !st || !controlledId) return;
+  const cf = (st.fighters || []).find(f => f.id === controlledId);
+  if (!cf) return;
+  if (!tutorialState.startPos) {
+    tutorialState.startPos = { x: cf.x, y: cf.y };
+  } else if (Math.hypot(cf.x - tutorialState.startPos.x, cf.y - tutorialState.startPos.y) >= 4.0) {
+    tutorialState.didMove = true;
+  }
+  if (cf.form === "TRANSFORMED") tutorialState.didTransform = true;
+  if ((cf.attack_anim_ticks || 0) > 0) tutorialState.didAttack = true;
+  if ((cf.kills || 0) >= 1 || st.finished) tutorialState.didKill = true;
+  renderTutorialBanner();
+}
+
+function openLobby() {
+  lobbyVisible = true;
+  document.getElementById("lobby-overlay").classList.add("visible");
+  document.getElementById("esc-modal").classList.remove("visible");
+  document.getElementById("postmatch-modal").classList.remove("visible");
+  renderDraftModal();
+  renderTutorialBanner();
+}
+
+function closeLobby() {
+  lobbyVisible = false;
+  document.getElementById("lobby-overlay").classList.remove("visible");
+  renderDraftModal();
+  renderTutorialBanner();
+}
+
+function renderPostMatchModal(st) {
+  const modal = document.getElementById("postmatch-modal");
+  if (!st || !st.finished || replayMode || lobbyVisible) return;
+  if (postMatchShownId === st.match_id) return;
+  postMatchShownId = st.match_id;
+  const mins = Math.floor(st.tick / 1200);
+  const secs = Math.floor((st.tick % 1200) / 20).toString().padStart(2, "0");
+  document.getElementById("postmatch-duration").textContent = `總時長 ${mins}:${secs}`;
+  const winner = (st.fighters || []).find(f => f.id === st.winner_id);
+  const winMsg = winner
+    ? `🏆 本場勝利者：${winner.name}（擊殺 ${winner.kills} ｜ Power: ${winner.power}）`
+    : "🏁 本場對局平手結束";
+  document.getElementById("postmatch-winner").textContent = winMsg;
+  const sorted = [...(st.fighters || [])].sort((a, b) => {
+    const aAlive = a.form !== "ELIMINATED" ? 1 : 0;
+    const bAlive = b.form !== "ELIMINATED" ? 1 : 0;
+    if (aAlive !== bAlive) return bAlive - aAlive;
+    if ((b.kills || 0) !== (a.kills || 0)) return (b.kills || 0) - (a.kills || 0);
+    return (b.energy || 0) - (a.energy || 0);
+  });
+  document.getElementById("postmatch-board").innerHTML = sorted.map((f, idx) => `
+    <div class="score-row" style="${f.id === controlledId ? "border-color:#38bdf8;" : ""}">
+      <div><strong>#${idx + 1} ${f.name}</strong> <span class="tag">${f.power}</span></div>
+      <div style="color:#cbd5e1;">擊殺 <strong style="color:#fbbf24">${f.kills}</strong> ｜ 金幣 ${f.coins}</div>
+    </div>
+  `).join("");
+  modal.classList.add("visible");
+}
+
+async function resetAndStartMatch({ numFighters = 6, enterDraft = true, tutorial = false, takeOverId = "f_1" } = {}) {
+  const mode = document.getElementById("mode-select").value || "STANDARD";
+  tutorialState.active = tutorial;
+  tutorialState.step = 0;
+  tutorialState.startPos = null;
+  tutorialState.didMove = false;
+  tutorialState.didTransform = false;
+  tutorialState.didAttack = false;
+  tutorialState.didMoveSkill = false;
+  tutorialState.didPowerOrFin = false;
+  tutorialState.didKill = false;
+  postMatchShownId = -1;
+  document.getElementById("postmatch-modal").classList.remove("visible");
+  document.getElementById("esc-modal").classList.remove("visible");
+  if (replayMode) {
+    stopReplayTimer();
+    replayMode = false;
+    replayPlaying = false;
+    document.getElementById("replay-bar").classList.remove("visible");
+  }
+  pollEpoch++;
+  clearAllInputs();
+  shopOpen = false;
+  nearVmDismissed = false;
+  lastDraftKey = "";
+  lastSkillBarKey = "";
+  lastShopKey = "";
+  selectedSkillIdx = 0;
+  actionQueue.length = 0;
+
+  await fetch("/api/reset", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ schedule_mode: mode, enter_draft: enterDraft, num_fighters: numFighters })
+  });
+  if (!enterDraft && takeOverId) {
+    await fetch("/api/draft/start", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ take_over_id: takeOverId })
+    });
+  }
+  art.resetMatch();
+  const res = await fetch("/api/state");
+  const fresh = await res.json();
+  state = fresh;
+  lastMatchId = fresh.match_id;
+  replayCount = fresh.replay_count || 0;
+  controlledId = enterDraft ? null : takeOverId;
+  sidebarCollapsed = Boolean(takeOverId);
+  if (takeOverId) {
+    followControlled = true;
+    camCtrl.setLocked(true);
+  } else {
+    followControlled = true;
+    camCtrl.autoDirector = true;
+  }
+  closeLobby();
+  updateFollowBtn();
+  updateToolbarVisibility();
+  syncScene(fresh);
+  updateSidebar();
+  renderMinimap();
+  if (!enterDraft && takeOverId) {
+    camCtrl.snapToTarget(state, art, camTarget, takeOverId);
+    updateCamera();
+  }
 }
 
 let botPoolCache = [];
@@ -2397,11 +2968,16 @@ document.getElementById("btn-proto-regen").onclick = async () => {
 
 async function takeOver(id) {
   controlledId = id;
-  updateToolbarVisibility();
   if (id) {
     followControlled = true;
-    updateFollowBtn();
+    sidebarCollapsed = true;
+    camCtrl.setLocked(true);
+  } else {
+    sidebarCollapsed = false;
+    camCtrl.autoDirector = true;
   }
+  updateFollowBtn();
+  updateToolbarVisibility();
   await fetch("/api/control", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -2411,14 +2987,119 @@ async function takeOver(id) {
 
 document.getElementById("btn-release").onclick = () => takeOver(null);
 document.getElementById("btn-center").onclick = () => {
-  const half = (state && state.map_size ? state.map_size : 500) * 0.5;
-  camTarget.set(half, 0, half);
-  camViewSize = 26;
-  followControlled = false;
+  if (!camCtrl.snapToTarget(state, art, camTarget, controlledId)) {
+    const half = (state && state.map_size ? state.map_size : 500) * 0.5;
+    camTarget.set(half, 0, half);
+    camViewSize = 26;
+    followControlled = false;
+    camCtrl.setLocked(false);
+    camCtrl.autoDirector = false;
+  }
   updateFollowBtn();
   updateCamera();
 };
-document.getElementById("btn-follow").onclick = () => { followControlled = !followControlled; updateFollowBtn(); };
+document.getElementById("btn-follow").onclick = () => {
+  if (controlledId) {
+    const locked = camCtrl.toggleLock();
+    followControlled = locked;
+  } else {
+    followControlled = !followControlled;
+    camCtrl.setLocked(followControlled);
+  }
+  updateFollowBtn();
+};
+document.getElementById("btn-auto-director").onclick = () => {
+  camCtrl.autoDirector = !camCtrl.autoDirector;
+  if (camCtrl.autoDirector) {
+    followControlled = true;
+    camCtrl.setSpectateTarget(null);
+  }
+  updateFollowBtn();
+};
+document.getElementById("btn-toggle-sidebar").onclick = () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  const sb = document.getElementById("sidebar");
+  if (sb) sb.classList.toggle("collapsed", sidebarCollapsed);
+  requestAnimationFrame(onResize);
+};
+document.getElementById("btn-lobby").onclick = () => openLobby();
+document.getElementById("btn-esc-menu").onclick = () => {
+  const esc = document.getElementById("esc-modal");
+  esc.classList.toggle("visible");
+};
+document.getElementById("btn-esc-resume").onclick = () => document.getElementById("esc-modal").classList.remove("visible");
+document.getElementById("btn-esc-restart").onclick = () => resetAndStartMatch({ numFighters: tutorialState.active ? 2 : 6, enterDraft: true, tutorial: tutorialState.active, takeOverId: "f_1" });
+document.getElementById("btn-esc-spectate").onclick = () => {
+  document.getElementById("esc-modal").classList.remove("visible");
+  takeOver(null);
+};
+document.getElementById("btn-esc-sidebar").onclick = () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  const sb = document.getElementById("sidebar");
+  if (sb) sb.classList.toggle("collapsed", sidebarCollapsed);
+  document.getElementById("esc-modal").classList.remove("visible");
+  requestAnimationFrame(onResize);
+};
+document.getElementById("btn-esc-lobby").onclick = () => openLobby();
+
+document.getElementById("btn-lobby-solo").onclick = () => resetAndStartMatch({ numFighters: 6, enterDraft: true, tutorial: false, takeOverId: "f_1" });
+document.getElementById("btn-lobby-tutorial").onclick = () => resetAndStartMatch({ numFighters: 2, enterDraft: false, tutorial: true, takeOverId: "f_1" });
+document.getElementById("btn-lobby-bots").onclick = () => openBotModal();
+document.getElementById("btn-lobby-p2p").onclick = () => document.getElementById("p2p-modal").classList.add("visible");
+document.getElementById("btn-p2p-close").onclick = () => document.getElementById("p2p-modal").classList.remove("visible");
+document.getElementById("btn-p2p-create").onclick = async () => {
+  const name = document.getElementById("p2p-player-name").value.trim();
+  try {
+    const info = await p2pRoom.createRoom(name);
+    document.getElementById("p2p-host-info").style.display = "block";
+    document.getElementById("p2p-code-display").textContent = info.code;
+    document.getElementById("btn-p2p-start").style.display = "";
+  } catch (e) {
+    document.getElementById("p2p-status-text").textContent = `建立失敗：${e.message}`;
+  }
+};
+document.getElementById("btn-p2p-copy").onclick = () => {
+  const code = document.getElementById("p2p-code-display").textContent;
+  if (code && navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+};
+document.getElementById("btn-p2p-join").onclick = async () => {
+  const code = document.getElementById("p2p-join-code").value.trim().toUpperCase();
+  const name = document.getElementById("p2p-player-name").value.trim();
+  try {
+    await p2pRoom.joinRoom(code, name);
+    document.getElementById("p2p-host-info").style.display = "none";
+    document.getElementById("btn-p2p-start").style.display = "none";
+  } catch (e) {
+    document.getElementById("p2p-status-text").textContent = `加入失敗：${e.message}`;
+  }
+};
+document.getElementById("btn-p2p-leave").onclick = () => {
+  p2pRoom.leaveRoom();
+  document.getElementById("p2p-host-info").style.display = "none";
+  document.getElementById("btn-p2p-start").style.display = "none";
+};
+document.getElementById("btn-p2p-start").onclick = async () => {
+  if (!p2pRoom.isHostActive()) return;
+  document.getElementById("p2p-modal").classList.remove("visible");
+  const seatCount = Math.max(6, p2pRoom.peers.length || 2);
+  await resetAndStartMatch({ numFighters: seatCount, enterDraft: false, tutorial: false, takeOverId: "f_1" });
+  await p2pRoom.syncMultiHumanSeats();
+};
+document.getElementById("btn-lobby-spectate").onclick = () => {
+  tutorialState.active = false;
+  closeLobby();
+  takeOver(null);
+  fetch("/api/draft/start", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ take_over_id: null }) });
+};
+document.getElementById("btn-lobby-replay").onclick = () => {
+  tutorialState.active = false;
+  closeLobby();
+  document.getElementById("btn-replay-toggle").click();
+};
+document.getElementById("btn-tut-finish").onclick = () => resetAndStartMatch({ numFighters: 6, enterDraft: true, tutorial: false, takeOverId: "f_1" });
+document.getElementById("btn-tut-exit").onclick = () => { tutorialState.active = false; openLobby(); };
+document.getElementById("btn-post-lobby").onclick = () => openLobby();
+document.getElementById("btn-post-again").onclick = () => resetAndStartMatch({ numFighters: tutorialState.active ? 2 : 6, enterDraft: true, tutorial: false, takeOverId: "f_1" });
 document.getElementById("btn-move-mode").onclick = () => {
   cursorMoveMode = !cursorMoveMode;
   document.getElementById("btn-move-mode").textContent = cursorMoveMode ? "移動: 朝向游標" : "移動: 螢幕方向";
@@ -2512,8 +3193,30 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) clear
 window.addEventListener("keydown", e => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  if (e.code === "Escape") {
+    const p2pModal = document.getElementById("p2p-modal");
+    const botModal = document.getElementById("bot-modal");
+    if (p2pModal && p2pModal.classList.contains("visible")) { p2pModal.classList.remove("visible"); return; }
+    if (botModal && botModal.classList.contains("visible")) { botModal.classList.remove("visible"); return; }
+    if (!lobbyVisible && state && state.phase === "RUNNING" && !replayMode) {
+      document.getElementById("esc-modal").classList.toggle("visible");
+    }
+    return;
+  }
+  const draftVisible = document.getElementById("draft-modal").classList.contains("visible");
+  if (draftVisible && state && state.draft && !lobbyVisible) {
+    const cards = state.draft.cards || [];
+    if (e.code === "Digit1" && cards[0]) { selectDraftPower(cards[0].id); return; }
+    if (e.code === "Digit2" && cards[1]) { selectDraftPower(cards[1].id); return; }
+    if (e.code === "Digit3" && cards[2]) { selectDraftPower(cards[2].id); return; }
+    if (e.code === "KeyR") {
+      const btn = document.getElementById("btn-draft-reroll");
+      if (btn && !btn.disabled) btn.click();
+      return;
+    }
+  }
   if (e.code === "Space" || e.code === "Tab") e.preventDefault();
-  if (!state || state.phase !== "RUNNING" || replayMode) return;
+  if (!state || state.phase !== "RUNNING" || replayMode || lobbyVisible) return;
   if (!keys[e.code]) {
     if (e.code === "KeyB" || e.code === "Tab") {
       if (shopOpen) { shopOpen = false; nearVmDismissed = true; }
@@ -2526,8 +3229,18 @@ window.addEventListener("keydown", e => {
       triggerSmartTransform();
     } else if (e.code === "KeyE") {
       castSelectedSkill();
-    } else if (e.code === "KeyQ" || e.code === "KeyC") {
+    } else if (e.code === "KeyQ") {
       sendImmediateAction({ action: "SWITCH_ATTACK_MODE" });
+    } else if (e.code === "KeyY") {
+      const locked = camCtrl.toggleLock();
+      if (controlledId) followControlled = locked;
+      updateFollowBtn();
+    } else if (e.code === "KeyC") {
+      if (camCtrl.snapToTarget(state, art, camTarget, controlledId)) {
+        if (controlledId) followControlled = true;
+        updateFollowBtn();
+        updateCamera();
+      }
     } else if (e.code === "Space" && controlledId && state) {
       const cf = state.fighters.find(f => f.id === controlledId);
       sendImmediateAction({ action: cf && cf.has_z_mobility ? "Z_MOBILITY" : "DEFEND" });
@@ -2627,24 +3340,31 @@ async function sendHumanInputStep() {
     sendAimY = my;
   }
 
+  const actionPayload = {
+    fighter_id: controlledId,
+    move_x: mx,
+    move_y: my,
+    aim_x: sendAimX,
+    aim_y: sendAimY,
+    target_x: mouseWorldPos ? mouseWorldPos.x : null,
+    target_y: mouseWorldPos ? mouseWorldPos.y : null,
+    action,
+    slot_index,
+    item_id,
+    interact_kind
+  };
+
+  if (p2pRoom.isGuestConnected()) {
+    p2pRoom.sendGuestAction(actionPayload);
+    return;
+  }
+
   actionInFlight = true;
   try {
     await fetch("/api/action", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        fighter_id: controlledId,
-        move_x: mx,
-        move_y: my,
-        aim_x: sendAimX,
-        aim_y: sendAimY,
-        target_x: mouseWorldPos ? mouseWorldPos.x : null,
-        target_y: mouseWorldPos ? mouseWorldPos.y : null,
-        action,
-        slot_index,
-        item_id,
-        interact_kind
-      })
+      body: JSON.stringify(actionPayload)
     });
   } catch (e) {
   } finally {
@@ -2655,7 +3375,7 @@ async function sendHumanInputStep() {
 setInterval(sendHumanInputStep, 25);
 
 async function pollState() {
-  if (!replayMode) {
+  if (!replayMode && !p2pRoom.isGuestConnected()) {
     const myEpoch = pollEpoch;
     try {
       const res = await fetch("/api/state");
@@ -2682,8 +3402,12 @@ async function pollState() {
         syncScene(state);
         updateSidebar();
         renderMinimap();
+        updateTutorialTracker(state);
+        renderPostMatchModal(state);
       } else if (state.phase === "DRAFT") {
         renderDraftModal();
+      } else if (state.finished) {
+        renderPostMatchModal(state);
       }
       const btnPause = document.getElementById("btn-pause");
       const pauseTxt = state.paused ? "繼續" : "暫停";
@@ -2728,31 +3452,21 @@ function animate(now = performance.now()) {
   } catch (e) {
     console.error("[animate:update]", e);
   }
-  if (state && followControlled && controlledId) {
-    const cf = state.fighters.find(f => f.id === controlledId);
-    if (cf && cf.form !== "ELIMINATED") {
-      const ip = art.getInterpolatedEntityPos("fighter", cf.id);
-      const fx = ip ? ip.x : cf.x;
-      const fy = ip ? ip.y : cf.y;
-      const fe = ip ? ip.elev : (cf.elev || 0);
-      let lookX = 0, lookY = 0;
-      if (mouseWorldPos && !replayMode) {
-        const dx = mouseWorldPos.x - fx;
-        const dy = mouseWorldPos.y - fy;
-        const d = Math.hypot(dx, dy);
-        if (d > 1.0) {
-          const shift = Math.min(3.8, d * 0.14);
-          lookX = (dx / d) * shift;
-          lookY = (dy / d) * shift;
-        }
-      }
-      const lerpPos = 1 - Math.pow(1 - 0.18, dtScale);
-      const lerpZoom = 1 - Math.pow(1 - 0.12, dtScale);
-      camTarget.x += ((fx + lookX) - camTarget.x) * lerpPos;
-      camTarget.y += (fe - camTarget.y) * lerpPos;
-      camTarget.z += ((fy + lookY) - camTarget.z) * lerpPos;
-      const desiredView = (cf.z_layer === 1 ? 22 : 16.5) + playerZoomOffset;
-      camViewSize += (desiredView - camViewSize) * lerpZoom;
+  if (state) {
+    const camRes = camCtrl.update({
+      state,
+      art,
+      dt,
+      controlledId,
+      replayMode,
+      followControlled,
+      mouseWorldPos,
+      camTarget,
+      camViewSize,
+      zoomOffset: playerZoomOffset,
+    });
+    if (camRes && camRes.changed) {
+      camViewSize = camRes.camViewSize;
       needCamUpdate = true;
     }
   }

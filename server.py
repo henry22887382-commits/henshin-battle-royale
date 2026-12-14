@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from arena.bot_registry import BotEntry, BotRegistry, MatchBotConfig
 from arena.build_sdk import build_arena_sdk, build_protocol_spec
 from arena.sandbox import SubprocessBotAdapter
-from bots.sample_bots import SimpleTacticalBot, TacticalZBot
+from bots.sample_bots import CasualBot, SimpleTacticalBot, TacticalZBot
 from engine.models import ActionType, BotAction
 from engine.replay import ActionReplayPlayer, ActionReplayRecorder, REPLAY_FORMAT
 from engine.simulation import GameSimulation, TICK_RATE
@@ -82,6 +82,7 @@ class SimulationController:
         self.seed = secrets.randbits(31)
         self.match_id = 1
         self.draft_fighter_id = "f_1"
+        self.human_ids: set[str] = set()
         self.replay_lock = threading.Lock()
         self.recorder: ActionReplayRecorder | None = None
         self.external_replay: ActionReplayPlayer | None = None
@@ -138,7 +139,8 @@ class SimulationController:
     def _new_sim(self, enter_draft: bool = True) -> GameSimulation:
         self._close_adapters()
         specs = list(self.selected_roster)
-        if len(specs) != 6:
+        expected_n = max(2, min(10, int(self.bot_config.num_fighters)))
+        if len(specs) != expected_n:
             specs = self.registry.draw_roster(self.bot_config, seed=self.seed)
             self.selected_roster = specs
 
@@ -154,6 +156,9 @@ class SimulationController:
                 self.adapters.append(ad)
                 roster.append((label, ad.decide))
                 subproc_entries.append((idx, ad))
+            elif entry.builtin_kind == "CasualBot":
+                cb = CasualBot(label, seed=(self.seed % 1000) + 17 + idx)
+                roster.append((label, cb.decide))
             elif entry.builtin_kind == "TacticalZBot":
                 zb = TacticalZBot(label, seed=(self.seed % 1000) + 33 + idx)
                 roster.append((label, zb.decide))
@@ -213,6 +218,7 @@ class SimulationController:
             self.seed = seed if seed is not None else secrets.randbits(31)
             self.match_id += 1
             self.draft_fighter_id = "f_1"
+            self.human_ids.clear()
             should_reroll = (
                 reroll_bots
                 if reroll_bots is not None
@@ -254,9 +260,17 @@ class SimulationController:
                 "phase": self.phase,
             }
 
+    def set_human_controls(self, ids: set[str]) -> None:
+        with self.lock:
+            self.human_ids = {str(x) for x in ids if x}
+            self.sim.set_human_controls(self.human_ids)
+            self.invalidate_state_cache()
+
     def start_from_draft(self, take_over_id: str | None = None) -> None:
         with self.lock:
-            self.sim.set_human_control(take_over_id)
+            if take_over_id:
+                self.human_ids = {take_over_id}
+            self.sim.set_human_controls(self.human_ids if self.human_ids else ({take_over_id} if take_over_id else set()))
             self.phase = "RUNNING"
             self.paused = False
             self._clear_replay_players()
@@ -266,7 +280,11 @@ class SimulationController:
         with self.lock:
             ok = self.sim.select_draft_power(fid, pid)
             if ok:
-                self.sim.set_human_control(fid if take_over else None)
+                if take_over:
+                    self.human_ids.add(fid)
+                else:
+                    self.human_ids.discard(fid)
+                self.sim.set_human_controls(self.human_ids)
                 self.phase = "RUNNING"
                 self.paused = False
                 self._clear_replay_players()
@@ -296,6 +314,26 @@ class SimulationController:
 
 
 CTRL = SimulationController()
+
+
+_P2P_LOCK = threading.Lock()
+_P2P_ROOMS: dict[str, dict[str, Any]] = {}
+_P2P_TTL_S = 600.0
+_P2P_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _prune_p2p_rooms(now: float) -> None:
+    expired = [code for code, r in _P2P_ROOMS.items() if now - r["updated_at"] > _P2P_TTL_S]
+    for code in expired:
+        _P2P_ROOMS.pop(code, None)
+
+
+def _new_p2p_code() -> str:
+    for _ in range(32):
+        code = "".join(secrets.choice(_P2P_CODE_CHARS) for _ in range(4))
+        if code not in _P2P_ROOMS:
+            return code
+    return "".join(secrets.choice(_P2P_CODE_CHARS) for _ in range(5))
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -334,12 +372,33 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         route = parsed.path
 
         if route == "/api/state":
+            qs = parse_qs(parsed.query)
+            req_viewer = qs.get("viewer_id", [None])[0]
             accept_gz = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            if req_viewer:
+                with CTRL.lock:
+                    req_f = CTRL.sim.fighter_by_id.get(req_viewer)
+                    v_id = req_viewer if (CTRL.phase == "RUNNING" and req_f is not None and req_f.form.value != "ELIMINATED") else None
+                    snap = CTRL.sim.get_render_snapshot(viewer_id=v_id)
+                    snap["match_id"] = CTRL.match_id
+                    snap["phase"] = CTRL.phase
+                    snap["paused"] = CTRL.paused
+                    snap["speed"] = CTRL.speed_mult
+                    snap["schedule_mode"] = CTRL.schedule_mode
+                    snap["human_id"] = req_viewer
+                    snap["human_ids"] = sorted(f.id for f in CTRL.sim.fighters if f.is_human_controlled)
+                    snap["replay_count"] = CTRL.get_replay_count()
+                    if CTRL.phase == "DRAFT":
+                        snap["draft"] = CTRL.sim.get_draft_state(req_viewer)
+                self._send_json(snap)
+                return
+
             cached_raw: bytes | None = None
             cached_gz: bytes | None = None
             with CTRL.lock:
                 human_f = next((f for f in CTRL.sim.fighters if f.is_human_controlled), None)
                 human_id = human_f.id if human_f else None
+                human_ids = sorted(f.id for f in CTRL.sim.fighters if f.is_human_controlled)
                 viewer_id = (
                     human_id
                     if (CTRL.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
@@ -352,7 +411,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     CTRL.paused,
                     CTRL.speed_mult,
                     viewer_id,
-                    human_id,
+                    tuple(human_ids),
                     CTRL.get_replay_count(),
                     CTRL.draft_fighter_id if CTRL.phase == "DRAFT" else "",
                 )
@@ -367,6 +426,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     snap["speed"] = CTRL.speed_mult
                     snap["schedule_mode"] = CTRL.schedule_mode
                     snap["human_id"] = human_id
+                    snap["human_ids"] = human_ids
                     snap["replay_count"] = CTRL.get_replay_count()
                     if CTRL.phase == "DRAFT":
                         snap["draft"] = CTRL.sim.get_draft_state(CTRL.draft_fighter_id)
@@ -390,6 +450,26 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
+            return
+
+        if route == "/api/p2p/poll":
+            qs = parse_qs(parsed.query)
+            code = str(qs.get("code", [""])[0]).strip().upper()
+            peer = str(qs.get("peer", [""])[0]).strip()
+            now = time.time()
+            with _P2P_LOCK:
+                _prune_p2p_rooms(now)
+                room = _P2P_ROOMS.get(code)
+                if not room or peer not in room["peers"]:
+                    self._send_json({"ok": False, "error": "Room or peer not found"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                room["updated_at"] = now
+                msgs = room["queues"].pop(peer, [])
+                peers_info = [
+                    {"peer_id": pid, "fighter_id": p["fighter_id"], "name": p["name"], "is_host": pid == "host"}
+                    for pid, p in room["peers"].items()
+                ]
+            self._send_json({"ok": True, "messages": msgs, "peers": peers_info})
             return
 
         if route == "/api/replays":
@@ -502,8 +582,78 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     CTRL.speed_mult = max(0.25, min(4.0, spd))
                 if "human_id" in payload:
                     hid = payload["human_id"]
-                    CTRL.sim.set_human_control(str(hid) if hid else None)
+                    CTRL.human_ids = {str(hid)} if hid else set()
+                    CTRL.sim.set_human_controls(CTRL.human_ids)
                 CTRL.invalidate_state_cache()
+            self._send_json({"ok": True})
+            return
+
+        if route == "/api/multi_human":
+            fids_raw = payload.get("fighter_ids", [])
+            fids = {str(x) for x in fids_raw if x} if isinstance(fids_raw, list) else set()
+            CTRL.set_human_controls(fids)
+            self._send_json({"ok": True, "human_ids": sorted(fids)})
+            return
+
+        if route == "/api/p2p/create":
+            now = time.time()
+            host_name = str(payload.get("name", "房主 (1號席)"))[:24] or "房主 (1號席)"
+            with _P2P_LOCK:
+                _prune_p2p_rooms(now)
+                code = _new_p2p_code()
+                _P2P_ROOMS[code] = {
+                    "created_at": now,
+                    "updated_at": now,
+                    "next_seat": 2,
+                    "peers": {"host": {"fighter_id": "f_1", "name": host_name}},
+                    "queues": {},
+                }
+            self._send_json({"ok": True, "code": code, "host_id": "host", "fighter_id": "f_1"})
+            return
+
+        if route == "/api/p2p/join":
+            code = str(payload.get("code", "")).strip().upper()
+            guest_name = str(payload.get("name", ""))[:24]
+            now = time.time()
+            with _P2P_LOCK:
+                _prune_p2p_rooms(now)
+                room = _P2P_ROOMS.get(code)
+                if not room:
+                    self._send_json({"ok": False, "error": "找不到房間號"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                seat_idx = room["next_seat"]
+                if seat_idx > 10:
+                    self._send_json({"ok": False, "error": "房間已滿"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                room["next_seat"] += 1
+                peer_id = f"peer_{seat_idx}"
+                fighter_id = f"f_{seat_idx}"
+                room["peers"][peer_id] = {
+                    "fighter_id": fighter_id,
+                    "name": guest_name or f"好友 ({seat_idx}號席)",
+                }
+                room["updated_at"] = now
+                peers_info = [
+                    {"peer_id": pid, "fighter_id": p["fighter_id"], "name": p["name"], "is_host": pid == "host"}
+                    for pid, p in room["peers"].items()
+                ]
+            self._send_json({"ok": True, "code": code, "peer_id": peer_id, "fighter_id": fighter_id, "peers": peers_info})
+            return
+
+        if route == "/api/p2p/signal":
+            code = str(payload.get("code", "")).strip().upper()
+            sender = str(payload.get("from", "")).strip()
+            target = str(payload.get("to", "")).strip()
+            sig_payload = payload.get("payload")
+            now = time.time()
+            with _P2P_LOCK:
+                _prune_p2p_rooms(now)
+                room = _P2P_ROOMS.get(code)
+                if not room or sender not in room["peers"] or target not in room["peers"]:
+                    self._send_json({"ok": False, "error": "Invalid room or peer"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                room["updated_at"] = now
+                room["queues"].setdefault(target, []).append({"from": sender, "payload": sig_payload})
             self._send_json({"ok": True})
             return
 
