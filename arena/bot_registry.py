@@ -536,19 +536,19 @@ class BotRegistry:
         }
 
     def preset_roster(self, n: int = DEFAULT_FIGHTERS) -> list[BotEntry]:
-        """預設強敵陣容：前 6 席相容既有預設體驗，7~10 席依序補上其他強 Bot。"""
+        """預設強敵陣容：以 GeneralApex 與 Apex 為核心，確保永遠可用且具高強度。"""
         with self._lock:
             entries = dict(self._entries)
         preset_ids = [
-            ("competitor:strong_bot", "StrongBot (玩家席)"),
-            ("competitor:sonnet", "Sonnet (遠程控場)"),
-            ("competitor:6.2sol", "6.2sol GPT (神裝猛攻)"),
-            ("competitor:strong_bot", "StrongBot (戰術殘局)"),
-            ("competitor:opus", "Opus (生存游擊)"),
+            ("competitor:general_apex", "GeneralApex (玩家席)"),
+            ("competitor:apex", "Apex (精準單挑)"),
+            ("competitor:general_apex", "GeneralApex (全域適配 A)"),
+            ("competitor:apex", "Apex (戰術殘局)"),
+            ("competitor:general_apex", "GeneralApex (全域適配 B)"),
             ("builtin:tactical_z", "Z軸風箏 (TacticalZ)"),
-            ("competitor:neon", "Neon (深思熟慮)"),
-            ("competitor:Hydrogen", "Hydrogen (快攻)"),
-            ("competitor:sonnet", "Sonnet (第二席)"),
+            ("competitor:general_apex", "GeneralApex (全域適配 C)"),
+            ("competitor:apex", "Apex (高壓控場)"),
+            ("competitor:general_apex", "GeneralApex (全域適配 D)"),
             ("builtin:simple_tactical", "標準戰術 (SimpleTactical)"),
         ][: clamp_fighters(n)]
         out: list[BotEntry] = []
