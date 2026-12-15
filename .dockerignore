@@ -1,8 +1,21 @@
 .git
 .gitignore
+.gitattributes
 .pytest_cache
-__pycache__
-*.pyc
-*.pyo
-bots/rejected
+**/__pycache__
+**/*.pyc
+**/*.pyo
 *.log
+.env
+.env.*
+# 本機收到的第三方 Bot 不進公開映像
+bots/incoming
+bots/uploaded
+bots/rejected
+# 執行時用不到
+deploy
+docs
+tests
+CLAUDE.md
+Caddyfile
+docker-compose.yml

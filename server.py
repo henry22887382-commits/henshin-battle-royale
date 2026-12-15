@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import gzip
+import ipaddress
 import json
 import math
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 from http import HTTPStatus
@@ -17,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 from arena.bot_registry import BotEntry, BotRegistry, MatchBotConfig
 from arena.build_sdk import build_arena_sdk, build_protocol_spec
 from arena.sandbox import SubprocessBotAdapter
+from arena.websocket import WebSocketClosed, WebSocketConnection, handshake_headers
 from bots.sample_bots import CasualBot, SimpleTacticalBot, TacticalZBot
 from engine.models import ActionType, BotAction
 from engine.replay import ActionReplayPlayer, ActionReplayRecorder, REPLAY_FORMAT
@@ -25,6 +28,54 @@ from engine.simulation import GameSimulation, TICK_RATE
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 MAX_POST_BYTES = 524288
+# WebSocket：推送間隔下限、未確認上限（慢速連線不堆積舊畫面）、心跳與濫用防護
+WS_MIN_INTERVAL_S = 0.045
+WS_MAX_IN_FLIGHT = 10
+WS_HEARTBEAT_S = 5.0
+WS_TIMEOUT_S = 30.0
+WS_MAX_TOTAL = 256
+WS_MAX_PER_IP = 16
+WS_MAX_FRAMES_PER_5S = 600
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# 公開上線模式：關閉會執行或改動伺服器檔案的管理端點，並讓帶 ?v=N 的 JS 可被瀏覽器快取。
+PUBLIC_MODE = _env_flag("PUBLIC_MODE")
+# 只有伺服器確定躲在自家反向代理後面時才開啟，否則 X-Forwarded-For 可以被偽造。
+TRUST_PROXY_HEADERS = _env_flag("TRUST_PROXY_HEADERS")
+PUBLIC_BLOCKED_ROUTES = frozenset({
+    "/api/bots/upload",
+    "/api/bots/fetch",
+    "/api/bots/rescan",
+    "/api/bots/delete",
+    "/api/protocol/regenerate",
+})
+
+
+def normalize_client_ip(raw: str) -> str:
+    """把 IP 轉成計數用的鍵；IPv6 以 /64 計，因為單一用戶通常擁有整個 /64。"""
+    try:
+        ip = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return raw.strip()
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        if not ip.is_loopback:
+            return str(ipaddress.ip_network((ip, 64), strict=False))
+    return str(ip)
+
+
+def resolve_client_ip(peer_ip: str, forwarded_for: str | None, trust_proxy: bool) -> str:
+    """取得真實客戶端 IP；信任代理時只採 X-Forwarded-For 最後一段（由最近的代理寫入）。"""
+    if trust_proxy and forwarded_for:
+        last = forwarded_for.split(",")[-1].strip()
+        if last:
+            return normalize_client_ip(last)
+    return normalize_client_ip(peer_ip)
 
 
 def _finite_float(val: Any, default: float = 0.0) -> float:
@@ -102,13 +153,17 @@ class SimulationController:
             self.registry = registry
         self.bot_config = MatchBotConfig()
         self.selected_roster: list[BotEntry] = self.registry.draw_roster(self.bot_config, seed=self.seed)
-        self._state_cache_key: tuple[Any, ...] | None = None
-        self._state_cache_raw: bytes = b""
-        self._state_cache_gzip: bytes = b""
+        # (指定視角, 是否省略 obstacles) -> [原始 JSON, gzip 或 None]；狀態一變就整個清空
+        self._state_cache: dict[tuple[str, bool], list[Any]] = {}
+        self._state_rev = 0
+        self._token = secrets.token_hex(4)
+        self._changed = threading.Condition()
         self.sim = self._new_sim(enter_draft=True)
 
     def close(self) -> None:
         self._stop_event.set()
+        with self._changed:
+            self._changed.notify_all()
         with self.lock:
             self._close_adapters()
 
@@ -138,7 +193,94 @@ class SimulationController:
             print(f"[protocol] 自動同步失敗: {exc}")
 
     def invalidate_state_cache(self) -> None:
-        self._state_cache_key = None
+        """任何會影響 /api/state 內容的改動都要呼叫（須持有 self.lock），同時喚醒 WebSocket 推送。"""
+        self._state_cache.clear()
+        with self._changed:
+            self._state_rev += 1
+            self._changed.notify_all()
+
+    def wait_state_change(self, seen_rev: int, timeout: float) -> int:
+        with self._changed:
+            self._changed.wait_for(lambda: self._state_rev != seen_rev or self._stop_event.is_set(), timeout)
+            return self._state_rev
+
+    @property
+    def closed(self) -> bool:
+        return self._stop_event.is_set()
+
+    def render_state(self, req_viewer: str, client_obs_key: str) -> tuple[int, str, list[Any]]:
+        """回傳 (狀態版本, 障礙物版本鍵, 快取項目)；req_viewer 空白時採房主視角。"""
+        with self.lock:
+            sim = self.sim
+            obs_key = self.obs_key()
+            slim = client_obs_key == obs_key
+            cache_id = (req_viewer, slim)
+            entry = self._state_cache.get(cache_id)
+            if entry is not None:
+                return self._state_rev, obs_key, entry
+
+            human_ids = sorted(f.id for f in sim.fighters if f.is_human_controlled)
+            first_human = next((f.id for f in sim.fighters if f.is_human_controlled), None)
+            focus_id = req_viewer or first_human
+            focus = sim.fighter_by_id.get(focus_id) if focus_id else None
+            sees_fog = self.phase == "RUNNING" and focus is not None and focus.form.value != "ELIMINATED"
+            snap = sim.get_render_snapshot(viewer_id=focus_id if sees_fog else None)
+            snap["obs_key"] = obs_key
+            # 輪詢與推送走不同連線，先後順序由 srv（哪個房間實例）與 rev（第幾版）判斷
+            snap["srv"] = self._token
+            snap["rev"] = self._state_rev
+            if slim:
+                del snap["obstacles"]
+            snap["match_id"] = self.match_id
+            snap["phase"] = self.phase
+            snap["paused"] = self.paused
+            snap["speed"] = self.speed_mult
+            snap["schedule_mode"] = self.schedule_mode
+            snap["human_id"] = focus_id
+            snap["human_ids"] = human_ids
+            snap["replay_count"] = self.get_replay_count()
+            if self.phase == "DRAFT":
+                snap["draft"] = sim.get_draft_state(req_viewer or self.draft_fighter_id)
+            entry = [json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), None]
+            # 只快取真實存在的視角，避免亂填 viewer_id 把記憶體撐大
+            if not req_viewer or focus is not None:
+                self._state_cache[cache_id] = entry
+            return self._state_rev, obs_key, entry
+
+    def submit_action(self, payload: dict[str, Any]) -> None:
+        fid = payload.get("fighter_id")
+        if not fid:
+            return
+        try:
+            atype = ActionType(payload.get("action", "NONE"))
+        except ValueError:
+            atype = ActionType.NONE
+        try:
+            slot_idx = int(payload.get("slot_index", 0))
+        except (TypeError, ValueError, OverflowError):
+            slot_idx = 0
+        tx_raw = payload.get("target_x")
+        ty_raw = payload.get("target_y")
+        tx_val = _finite_float(tx_raw, float("nan")) if tx_raw is not None else float("nan")
+        ty_val = _finite_float(ty_raw, float("nan")) if ty_raw is not None else float("nan")
+        act = BotAction(
+            move_x=_finite_float(payload.get("move_x", 0.0), 0.0),
+            move_y=_finite_float(payload.get("move_y", 0.0), 0.0),
+            aim_x=_finite_float(payload.get("aim_x", 1.0), 1.0),
+            aim_y=_finite_float(payload.get("aim_y", 0.0), 0.0),
+            action=atype,
+            slot_index=max(0, min(5, slot_idx)),
+            item_id=str(payload.get("item_id", ""))[:48],
+            interact_kind=str(payload.get("interact_kind", ""))[:32],
+            target_x=tx_val if math.isfinite(tx_val) else None,
+            target_y=ty_val if math.isfinite(ty_val) else None,
+        )
+        with self.lock:
+            self.sim.submit_human_action(str(fid), act)
+
+    def obs_key(self) -> str:
+        """障礙物資料的版本鍵；每張地圖用隨機碼，換局或房間重建後不會誤判為同一份。"""
+        return f"{self.map_token}.{self.sim._obs_version}"
 
     def _close_adapters(self) -> None:
         for a in self.adapters:
@@ -189,6 +331,7 @@ class SimulationController:
             skip_draft_ids=skip_ids,
         )
         self.recorder = ActionReplayRecorder.attach(sim)
+        self.map_token = secrets.token_hex(4)
         self._clear_replay_players()
         static_map = sim.get_static_map_info()
         for idx, ad in subproc_entries:
@@ -334,6 +477,9 @@ class RoomManager:
         self.rooms: dict[str, SimulationController] = {}
         self.max_rooms = max(2, int(os.environ.get("MAX_ROOMS", "32")))
         self.idle_ttl_s = max(60.0, float(os.environ.get("ROOM_IDLE_TTL_S", "600")))
+        # 單一 IP 同時擁有的房間數上限；0 代表不限制。
+        self.max_rooms_per_ip = max(0, int(os.environ.get("MAX_ROOMS_PER_IP", "3")))
+        self.room_owner: dict[str, str] = {}
 
     @staticmethod
     def sanitize_room_id(raw: str | None) -> str:
@@ -347,10 +493,22 @@ class RoomManager:
         ]
         for rid in expired:
             c = self.rooms.pop(rid, None)
+            self.room_owner.pop(rid, None)
             if c is not None:
                 c.close()
 
-    def get_or_create(self, raw_room_id: str | None = None) -> SimulationController | None:
+    def get_or_create(
+        self, raw_room_id: str | None = None, client_ip: str | None = None
+    ) -> SimulationController | None:
+        return self.acquire(raw_room_id, client_ip)[0]
+
+    def acquire(
+        self, raw_room_id: str | None = None, client_ip: str | None = None
+    ) -> tuple[SimulationController | None, str]:
+        """取得或建立房間，失敗時第二個值為 "ip_limit" 或 "full"。
+
+        加入既有房間不受 IP 上限影響；本機迴路與未提供 IP 的內部呼叫不計數。
+        """
         rid = self.sanitize_room_id(raw_room_id)
         now = time.time()
         with self._lock:
@@ -358,15 +516,24 @@ class RoomManager:
             ctrl = self.rooms.get(rid)
             if ctrl is not None:
                 ctrl.last_access = now
-                return ctrl
+                return ctrl, ""
+            owner = client_ip if client_ip and client_ip not in ("127.0.0.1", "::1") else ""
+            if rid == "default":
+                owner = ""
+            if owner and self.max_rooms_per_ip:
+                owned = sum(1 for ip in self.room_owner.values() if ip == owner)
+                if owned >= self.max_rooms_per_ip:
+                    return None, "ip_limit"
             if len(self.rooms) >= self.max_rooms:
-                return None
+                return None, "full"
             ctrl = SimulationController(registry=self.registry)
             ctrl.last_access = now
             self.rooms[rid] = ctrl
+            if owner:
+                self.room_owner[rid] = owner
             t = threading.Thread(target=ctrl.step_loop, name=f"room-{rid}", daemon=True)
             t.start()
-            return ctrl
+            return ctrl, ""
 
     def count(self) -> int:
         with self._lock:
@@ -376,6 +543,7 @@ class RoomManager:
         rid = self.sanitize_room_id(raw_room_id)
         with self._lock:
             c = self.rooms.pop(rid, None)
+            self.room_owner.pop(rid, None)
             if c is not None:
                 c.close()
 
@@ -385,6 +553,9 @@ SHARED_REGISTRY.start_background_sync(interval_s=8.0)
 ROOMS = RoomManager(SHARED_REGISTRY)
 CTRL = ROOMS.get_or_create("default")
 
+
+_WS_LOCK = threading.Lock()
+_WS_BY_IP: dict[str, int] = {}
 
 _P2P_LOCK = threading.Lock()
 _P2P_ROOMS: dict[str, dict[str, Any]] = {}
@@ -437,6 +608,107 @@ class ArenaHandler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
 
+    def _client_ip(self) -> str:
+        return resolve_client_ip(
+            self.client_address[0], self.headers.get("X-Forwarded-For"), TRUST_PROXY_HEADERS
+        )
+
+    def _serve_websocket(self, parsed: Any) -> None:
+        """推送狀態並接收操作；客戶端連不上或被拒絕時會自行退回 HTTP 輪詢。"""
+        self.close_connection = True
+        origin = self.headers.get("Origin")
+        if origin and urlsplit(origin).netloc.lower() != self.headers.get("Host", "").lower():
+            self._send_json({"ok": False, "error": "Origin not allowed"}, status=HTTPStatus.FORBIDDEN)
+            return
+        reply = handshake_headers(self.headers)
+        if reply is None:
+            self._send_json({"ok": False, "error": "WebSocket upgrade required"}, status=HTTPStatus.BAD_REQUEST)
+            return
+        ip = self._client_ip()
+        with _WS_LOCK:
+            full = sum(_WS_BY_IP.values()) >= WS_MAX_TOTAL or (
+                ip not in ("127.0.0.1", "::1") and _WS_BY_IP.get(ip, 0) >= WS_MAX_PER_IP
+            )
+            if not full:
+                _WS_BY_IP[ip] = _WS_BY_IP.get(ip, 0) + 1
+        if full:
+            self._send_json({"ok": False, "error": "連線數已達上限"}, status=HTTPStatus.TOO_MANY_REQUESTS)
+            return
+        try:
+            ctrl = self._get_ctrl(parsed)
+            if ctrl is None:
+                return
+            self.send_response(HTTPStatus.SWITCHING_PROTOCOLS)
+            for name, value in reply.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.connection.settimeout(WS_TIMEOUT_S)
+            ws = WebSocketConnection(self.rfile, self.connection, "Sec-WebSocket-Extensions" in reply, WS_MAX_FRAMES_PER_5S)
+            self._run_websocket(ws, ctrl, parse_qs(parsed.query).get("viewer_id", [""])[0])
+        except (OSError, WebSocketClosed):
+            pass
+        finally:
+            with _WS_LOCK:
+                _WS_BY_IP[ip] -= 1
+                if _WS_BY_IP[ip] <= 0:
+                    del _WS_BY_IP[ip]
+
+    def _run_websocket(self, ws: WebSocketConnection, ctrl: SimulationController, viewer_id: str) -> None:
+        done = threading.Event()
+        counts = {"sent": 0, "acked": 0}
+
+        def push() -> None:
+            seen_rev, obs_key, last_send, last_beat = -1, "", 0.0, time.monotonic()
+            try:
+                while not done.is_set() and not ctrl.closed:
+                    ctrl.last_access = time.time()
+                    now = time.monotonic()
+                    if now - last_beat >= WS_HEARTBEAT_S:
+                        # 用文字訊息而非 ping，網頁才看得到，斷線時能自己察覺
+                        ws.send_text(b"{}")
+                        last_beat = now
+                    if counts["sent"] - counts["acked"] >= WS_MAX_IN_FLIGHT:
+                        if now - last_send > WS_TIMEOUT_S:
+                            return
+                        done.wait(0.02)
+                        continue
+                    if ctrl.wait_state_change(seen_rev, 1.0) == seen_rev:
+                        continue
+                    wait_s = last_send + WS_MIN_INTERVAL_S - time.monotonic()
+                    if wait_s > 0:
+                        done.wait(wait_s)
+                    last_send = time.monotonic()
+                    seen_rev, obs_key, entry = ctrl.render_state(viewer_id, obs_key)
+                    counts["sent"] += 1
+                    ws.send_text(entry[0])
+            except WebSocketClosed:
+                pass
+            finally:
+                done.set()
+                ws.close(1001)
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)  # 喚醒還卡在讀取的主執行緒
+                except OSError:
+                    pass
+
+        pusher = threading.Thread(target=push, name="ws-push", daemon=True)
+        pusher.start()
+        try:
+            while not done.is_set():
+                data = ws.recv_text()
+                if data == b"ack":
+                    counts["acked"] += 1
+                    continue
+                try:
+                    payload = json.loads(data)
+                except (ValueError, RecursionError):
+                    return
+                if isinstance(payload, dict):
+                    ctrl.submit_action(payload)
+        finally:
+            done.set()
+            pusher.join(timeout=2.0)
+
     def _get_ctrl(self, parsed: Any = None) -> SimulationController | None:
         raw_room = ""
         if parsed is not None and getattr(parsed, "query", ""):
@@ -444,8 +716,13 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             raw_room = str(qs.get("room", [""])[0] or "")
         if not raw_room:
             raw_room = str(self.headers.get("X-Room-Id", "") or "")
-        ctrl = ROOMS.get_or_create(raw_room or "default")
-        if ctrl is None:
+        ctrl, reason = ROOMS.acquire(raw_room or "default", self._client_ip())
+        if ctrl is None and reason == "ip_limit":
+            self._send_json(
+                {"ok": False, "error": f"同一個網路最多同時開 {ROOMS.max_rooms_per_ip} 間房，請先關閉其他分頁或稍後再試"},
+                status=HTTPStatus.TOO_MANY_REQUESTS,
+            )
+        elif ctrl is None:
             self._send_json({"ok": False, "error": "伺服器房間數已達上限，請稍後再試"}, status=HTTPStatus.SERVICE_UNAVAILABLE)
         return ctrl
 
@@ -462,73 +739,13 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             if ctrl is None:
                 return
             qs = parse_qs(parsed.query)
-            req_viewer = qs.get("viewer_id", [None])[0]
-            accept_gz = "gzip" in self.headers.get("Accept-Encoding", "").lower()
-            if req_viewer:
-                with ctrl.lock:
-                    req_f = ctrl.sim.fighter_by_id.get(req_viewer)
-                    v_id = req_viewer if (ctrl.phase == "RUNNING" and req_f is not None and req_f.form.value != "ELIMINATED") else None
-                    snap = ctrl.sim.get_render_snapshot(viewer_id=v_id)
-                    snap["match_id"] = ctrl.match_id
-                    snap["phase"] = ctrl.phase
-                    snap["paused"] = ctrl.paused
-                    snap["speed"] = ctrl.speed_mult
-                    snap["schedule_mode"] = ctrl.schedule_mode
-                    snap["human_id"] = req_viewer
-                    snap["human_ids"] = sorted(f.id for f in ctrl.sim.fighters if f.is_human_controlled)
-                    snap["replay_count"] = ctrl.get_replay_count()
-                    if ctrl.phase == "DRAFT":
-                        snap["draft"] = ctrl.sim.get_draft_state(req_viewer)
-                self._send_json(snap)
-                return
-
-            cached_raw: bytes | None = None
-            cached_gz: bytes | None = None
-            with ctrl.lock:
-                human_f = next((f for f in ctrl.sim.fighters if f.is_human_controlled), None)
-                human_id = human_f.id if human_f else None
-                human_ids = sorted(f.id for f in ctrl.sim.fighters if f.is_human_controlled)
-                viewer_id = (
-                    human_id
-                    if (ctrl.phase == "RUNNING" and human_f is not None and human_f.form.value != "ELIMINATED")
-                    else None
-                )
-                cache_key = (
-                    ctrl.match_id,
-                    ctrl.sim.tick,
-                    ctrl.phase,
-                    ctrl.paused,
-                    ctrl.speed_mult,
-                    viewer_id,
-                    tuple(human_ids),
-                    ctrl.get_replay_count(),
-                    ctrl.draft_fighter_id if ctrl.phase == "DRAFT" else "",
-                )
-                if ctrl._state_cache_key == cache_key and ctrl._state_cache_raw:
-                    cached_raw = ctrl._state_cache_raw
-                    cached_gz = ctrl._state_cache_gzip
-                else:
-                    snap = ctrl.sim.get_render_snapshot(viewer_id=viewer_id)
-                    snap["match_id"] = ctrl.match_id
-                    snap["phase"] = ctrl.phase
-                    snap["paused"] = ctrl.paused
-                    snap["speed"] = ctrl.speed_mult
-                    snap["schedule_mode"] = ctrl.schedule_mode
-                    snap["human_id"] = human_id
-                    snap["human_ids"] = human_ids
-                    snap["replay_count"] = ctrl.get_replay_count()
-                    if ctrl.phase == "DRAFT":
-                        snap["draft"] = ctrl.sim.get_draft_state(ctrl.draft_fighter_id)
-                    raw = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    gz = gzip.compress(raw, compresslevel=4) if len(raw) > 1024 else b""
-                    ctrl._state_cache_key = cache_key
-                    ctrl._state_cache_raw = raw
-                    ctrl._state_cache_gzip = gz
-                    cached_raw = raw
-                    cached_gz = gz
+            # 客戶端帶上手邊的障礙物版本鍵；相同就省略 obstacles，沒帶則一律回完整狀態
+            _, _, entry = ctrl.render_state(qs.get("viewer_id", [""])[0], qs.get("obs_key", [""])[0])
+            use_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            if use_gzip and entry[1] is None:
+                entry[1] = gzip.compress(entry[0], compresslevel=4)
+            body = entry[1] if use_gzip else entry[0]
             try:
-                use_gzip = accept_gz and bool(cached_gz)
-                body = cached_gz if use_gzip else (cached_raw or b"{}")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 if use_gzip:
@@ -539,6 +756,10 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
+            return
+
+        if route == "/api/ws":
+            self._serve_websocket(parsed)
             return
 
         if route == "/api/p2p/poll":
@@ -640,9 +861,17 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             self.path = "/index.html"
         super().do_GET()
 
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._last_status = int(code)
+        super().send_response(code, message)
+
     def end_headers(self) -> None:
-        route = urlsplit(self.path).path
-        if route.startswith("/vendor/"):
+        parts = urlsplit(getattr(self, "path", ""))
+        route = parts.path
+        versioned_js = route.endswith(".js") and "v" in parse_qs(parts.query)
+        if PUBLIC_MODE and versioned_js and getattr(self, "_last_status", 0) in (200, 304):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        elif route.startswith("/vendor/"):
             self.send_header("Cache-Control", "public, max-age=86400")
         else:
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
@@ -661,6 +890,9 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         raw = self.rfile.read(length) if length > 0 else b"{}"
+        if PUBLIC_MODE and route in PUBLIC_BLOCKED_ROUTES:
+            self._send_json({"ok": False, "error": "公開伺服器不開放此功能"}, status=HTTPStatus.FORBIDDEN)
+            return
         try:
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
@@ -885,34 +1117,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/action":
-            fid = payload.get("fighter_id")
-            if fid:
-                try:
-                    atype = ActionType(payload.get("action", "NONE"))
-                except ValueError:
-                    atype = ActionType.NONE
-                try:
-                    slot_idx = int(payload.get("slot_index", 0))
-                except (TypeError, ValueError):
-                    slot_idx = 0
-                tx_raw = payload.get("target_x")
-                ty_raw = payload.get("target_y")
-                tx_val = _finite_float(tx_raw, float("nan")) if tx_raw is not None else float("nan")
-                ty_val = _finite_float(ty_raw, float("nan")) if ty_raw is not None else float("nan")
-                act = BotAction(
-                    move_x=_finite_float(payload.get("move_x", 0.0), 0.0),
-                    move_y=_finite_float(payload.get("move_y", 0.0), 0.0),
-                    aim_x=_finite_float(payload.get("aim_x", 1.0), 1.0),
-                    aim_y=_finite_float(payload.get("aim_y", 0.0), 0.0),
-                    action=atype,
-                    slot_index=max(0, min(5, slot_idx)),
-                    item_id=str(payload.get("item_id", ""))[:48],
-                    interact_kind=str(payload.get("interact_kind", ""))[:32],
-                    target_x=tx_val if math.isfinite(tx_val) else None,
-                    target_y=ty_val if math.isfinite(ty_val) else None,
-                )
-                with ctrl.lock:
-                    ctrl.sim.submit_human_action(str(fid), act)
+            ctrl.submit_action(payload)
             self._send_json({"ok": True})
             return
 

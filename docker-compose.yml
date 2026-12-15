@@ -1,3 +1,11 @@
+name: henshin-arena
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   game:
     build: .
@@ -6,26 +14,57 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=8765
-      - MAX_ROOMS=32
-      - ROOM_IDLE_TTL_S=600
+      - MAX_ROOMS=${MAX_ROOMS:-16}
+      - MAX_ROOMS_PER_IP=${MAX_ROOMS_PER_IP:-3}
+      - ROOM_IDLE_TTL_S=${ROOM_IDLE_TTL_S:-600}
+      - PUBLIC_MODE=1
+      # 8765 只在內部網路開放，請求一定經過 Caddy，所以可以信任它寫的 X-Forwarded-For
+      - TRUST_PROXY_HEADERS=1
     expose:
       - "8765"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # 以 2 OCPU / 12 GB 主機計算，替系統、Caddy 與 CrowdSec 留餘裕
+    cpus: 1.75
+    mem_limit: 8g
+    pids_limit: 2048
+    logging: *default-logging
 
   caddy:
-    image: caddy:2-alpine
+    build:
+      context: ./deploy
+      dockerfile: caddy.Dockerfile
     container_name: henshin-caddy
     restart: unless-stopped
     depends_on:
-      - game
+      game:
+        condition: service_healthy
     environment:
       - GAME_DOMAIN=${GAME_DOMAIN:-localhost}
     ports:
-      - "80:80"
-      - "443:443"
+      # 明確綁 IPv4：防火牆規則與來源 IP 判定都以 IPv4 為準
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/log/henshin-caddy:/var/log/caddy
       - caddy_data:/data
       - caddy_config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 512
+    logging: *default-logging
 
 volumes:
   caddy_data:

@@ -1,65 +1,106 @@
 # 《變身大亂鬥》Oracle Cloud Always Free ARM 零成本上線指南
 
-這份指南協助你用 **Oracle Cloud Always Free ARM（4C / 24GB RAM，\$0/月永久免費）** 搭配你現有的網域，5 分鐘把遊戲公開上線（自動申請免費 HTTPS 憑證、多人多房間隔離、支援 WebRTC P2P + 雲端房號自動備援）。
+使用 **Oracle Cloud Always Free ARM（2 OCPU / 12 GB RAM）**，搭配免申請的 `sslip.io` 網址與 Caddy 自動 HTTPS。不需要買網域。
+
+流量路徑：玩家 → Oracle 安全清單 → 主機 iptables（CrowdSec 黑名單、每 IP 連線數）→ Caddy（HTTPS、限流、安全標頭）→ 遊戲容器（非 root、唯讀檔案系統）
 
 ---
 
-## 1. 建立免費 Oracle ARM 主機
-1. 登入 Oracle Cloud → **Compute → Instances → Create Instance**
-2. **Image**：選 **Ubuntu 22.04 Minimal aarch64（ARM）**（或 24.04 ARM）
-3. **Shape**：`VM.Standard.A1.Flex`（Always Free Eligible，選 2–4 OCPU、12–24 GB RAM）
-4. 下載 SSH 私鑰（`.key`），建立後記下主機 **Public IP**。
+## 1. 建立主機
 
----
+1. Oracle Cloud → **Compute → Instances → Create Instance**
+2. **Image**：Ubuntu 24.04（aarch64）
+3. **Shape**：`VM.Standard.A1.Flex`，2 OCPU、12 GB RAM，磁碟維持預設 50 GB
+4. 下載 SSH 私鑰並妥善保存。這是唯一的登入方式。
 
-## 2. 開放防火牆 80 / 443 埠
-> **注意**：Oracle Cloud 有兩層防火牆，兩個都要開！
+## 2. 把 Public IP 換成保留 IP
 
-1. **雲端 VCN 安全清單**：
-   - 在 Instance 頁面點進 **Subnet → Default Security List → Add Ingress Rules**
-   - 新增兩條規則（Source CIDR 皆填 `0.0.0.0/0`、Protocol 選 TCP）：
-     - Destination Port Range: `80`
-     - Destination Port Range: `443`
-2. **Ubuntu 本機防火牆**（SSH 連線進主機後執行）：
-   ```bash
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-   sudo netfilter-persistent save
-   ```
+預設的臨時 IP 會在主機終止時釋放，網址也會跟著失效。
 
----
+在主機的 VNIC → IPv4 Addresses 編輯 Public IP，改用 **Reserved Public IP**，並記下這個 IP。
 
-## 3. 設定網域 DNS
-到你的網域商（如 Cloudflare、Namecheap、GoDaddy）新增一筆 **A 紀錄**：
-- **Name**：`play`（或其他子網域，如 `arena`）
-- **Content / IPv4**：填剛記下的 Oracle 主機 Public IP
-- *(若使用 Cloudflare，建議一開始 Proxy 選灰色 DNS only，讓 Caddy 自動拿 Let's Encrypt 憑證；若開橙雲 Proxied，Cloudflare SSL 模式請設 **Full (Strict)**)*
+## 3. 設定 Oracle 安全清單
 
----
+在 **Subnet → Default Security List → Ingress Rules** 設定：
 
-## 4. 安裝 Docker 並一鍵啟動
-SSH 進入 Oracle ARM 主機後執行：
+| 協定 | 埠 | 來源 | 用途 |
+|---|---|---|---|
+| TCP | 80 | `0.0.0.0/0` | 申請憑證、轉址到 HTTPS |
+| TCP | 443 | `0.0.0.0/0` | 遊戲 |
+| TCP | 22 | 你的固定 IP，沒有的話才用 `0.0.0.0/0` | SSH |
+
+其他 TCP/UDP 埠不要開。
+
+> 主機內不要安裝或啟用 UFW。Oracle 映像自帶的 iptables 規則含有開機磁碟所需的項目，UFW 可能與它衝突；而且 Docker 發布的埠本來就不經過 UFW。80/443 由 Docker 自動開通，不必另外加 INPUT 規則。
+
+## 4. 安裝 Docker 並下載專案
 
 ```bash
-# 安裝 Docker 與 Docker Compose
 curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker $USER
-newgrp docker
-
-# 下載專案
 git clone https://github.com/henry22887382-commits/henshin-battle-royale.git
 cd henshin-battle-royale
-
-# 指定你的網域並背景啟動（將 play.你的網域.com 換成實際網址）
-GAME_DOMAIN=play.你的網域.com docker compose up -d --build
+cp .env.example .env
+nano .env
 ```
+
+把 `.env` 裡的 `203.0.113.10` 換成你的保留 IP，例如 `GAME_DOMAIN=play.1.2.3.4.sslip.io`。
+
+## 5. 套用主機防護
+
+```bash
+sudo bash deploy/harden-host.sh
+```
+
+腳本會設定 SSH 僅限金鑰、SYN cookies、每 IP 連線上限（預設 100），以及 CrowdSec 與 Firewall Bouncer。可以重複執行。
+
+**跑完先不要關視窗**，另開一個 SSH 連線確認還能登入。
+
+## 6. 啟動
+
+```bash
+sudo docker compose up -d --build
+```
+
+第一次會編譯含限流外掛的 Caddy，需要等幾分鐘。
+
+## 7. 檢查
+
+```bash
+# 應回傳 {"ok":true,"rooms":1,"max_rooms":16}
+curl https://play.1.2.3.4.sslip.io/healthz
+
+# 應為 403：公開模式關閉了上傳 Bot
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' https://play.1.2.3.4.sslip.io/api/bots/upload
+
+# 應看到安全標頭
+curl -sI https://play.1.2.3.4.sslip.io/
+
+# 應顯示 firewall bouncer，以及 access.log 有被讀取
+sudo cscli bouncers list
+sudo cscli metrics
+```
+
+再用瀏覽器實際開一局，並開啟開發者工具的 Console，確認沒有 Content-Security-Policy 錯誤。
+
+## 8. 更新版本
+
+```bash
+git pull
+sudo docker compose up -d --build
+```
+
+更新時遊戲容器會重啟，**進行中的對局會消失**，請挑沒人玩的時候更新。
 
 ---
 
-## 5. 檢查是否上線
-- 開啟瀏覽器訪問 `https://play.你的網域.com`
-- 健康檢查：`curl https://play.你的網域.com/healthz` 會回傳 `{"ok":true,"rooms":1,"max_rooms":32}`
-- 之後每次更新程式碼，在主機裡執行以下兩行即可零停機更新：
-  ```bash
-  git pull && GAME_DOMAIN=play.你的網域.com docker compose up -d --build
-  ```
+## 調整與排錯
+
+| 狀況 | 處理 |
+|---|---|
+| 玩家看到「同一個網路最多同時開 3 間房」 | 在 `.env` 調高 `MAX_ROOMS_PER_IP`，再執行 `sudo docker compose up -d`。房間閒置 10 分鐘會自動釋放 |
+| 憑證申請失敗 | 看 `sudo docker compose logs caddy`。先確認 80 埠可連、`GAME_DOMAIN` 的 IP 正確；`sslip.io` 是共用網域，也可能碰到憑證簽發的頻率限制，等 Caddy 自動重試 |
+| 玩家被 CrowdSec 誤封 | `sudo cscli decisions list` 查詢，`sudo cscli decisions delete --ip <IP>` 解除 |
+| 多人共用 IP 時連線被拒 | `sudo CONN_LIMIT=200 bash deploy/harden-host.sh` |
+| 需要新增 Bot | 公開伺服器不能上傳。把 Bot 放進 repo 的 `competitors/<名稱>/submission/bot.py`，再更新版本 |
+
+Always Free 主機長期閒置時，Oracle 可能會回收，請留意帳號信箱的通知。

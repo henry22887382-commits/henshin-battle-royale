@@ -1,0 +1,7 @@
+# 這些檔案會直接在 Linux 主機或容器內執行，必須維持 LF
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+.env.example text eol=lf

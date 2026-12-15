@@ -1,4 +1,95 @@
+{
+	# 外掛 rate_limit 沒有預設順序，必須在這裡指定
+	order rate_limit before basic_auth
+
+	servers {
+		# 只開放 TCP 443，所以不宣告 HTTP/3
+		protocols h1 h2
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+}
+
 {$GAME_DOMAIN:localhost} {
 	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		# index.html 使用行內 script 與 style，所以需要 'unsafe-inline'
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# 靜態資源的 Cache-Control 由 server.py 決定（PUBLIC_MODE 下帶 ?v=N 的 JS 快取 1 天），
+	# 因為只有它知道回應是否成功，避免把錯誤頁快取起來
+
+	# 這些端點會執行或改動伺服器上的程式；server.py 的 PUBLIC_MODE 也會擋，這是第二道
+	@admin path /api/bots/upload /api/bots/fetch /api/bots/rescan /api/bots/delete /api/protocol/regenerate
+	respond @admin "Forbidden" 403
+
+	@p2p path /api/p2p/*
+	request_body @p2p {
+		max_size 16KB
+	}
+	@notp2p not path /api/p2p/*
+	request_body @notp2p {
+		max_size 512KB
+	}
+
+	rate_limit {
+		# 會重建整場模擬或讀大檔的操作
+		zone heavy {
+			match {
+				path /api/reset /api/bots/config /api/bots/reroll /api/load_replay /api/replays
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+		zone p2p_rooms {
+			match {
+				path /api/p2p/create /api/p2p/join
+			}
+			key {remote_host}
+			events 20
+			window 1m
+		}
+		zone p2p_signal {
+			match {
+				path /api/p2p/signal
+			}
+			key {remote_host}
+			events 300
+			window 1m
+		}
+		# 平常走 WebSocket（只算一次請求，訊息速率由 server.py 限制）；退回輪詢時
+		# 一位玩家約 60 次/秒（狀態 22 + 操作 40），帶 9 位好友的 P2P 房主約 600 次/秒，
+		# 所以總量上限放寬到 800 次/秒，只用來擋洪水
+		zone overall {
+			key {remote_host}
+			events 8000
+			window 10s
+		}
+	}
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 10MiB
+			roll_keep 3
+		}
+		format json
+	}
+	# 高頻輪詢不寫紀錄，避免日誌暴增；其餘請求供 CrowdSec 分析
+	@hot path /api/state /api/ws /api/action /api/replay /api/p2p/poll /healthz
+	log_skip @hot
+
 	reverse_proxy game:8765
 }

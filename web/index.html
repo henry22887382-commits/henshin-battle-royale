@@ -532,7 +532,7 @@
           <div>
             <div class="lobby-title">《變身大亂鬥》VOXEL ARENA</div>
             <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
-              0.05m³ 體素立體都市戰場 ｜ Neo-Tactical 免費開玩 · P2P 好友房間連線
+              0.05m³ 體素立體都市戰場 ｜ Neo-Tactical 免費開玩 · 好友房間連線
             </div>
           </div>
           <div style="font-size:11px;color:#7dd3fc;text-align:right;">
@@ -564,12 +564,12 @@
           </div>
           <div class="lobby-card">
             <div>
-              <div style="font-size:16px;font-weight:800;color:#a7f3d0;">🌐 好友房間號 P2P 連線</div>
+              <div style="font-size:16px;font-weight:800;color:#a7f3d0;">🌐 好友房間連線</div>
               <div style="font-size:12px;color:#cbd5e1;margin-top:6px;line-height:1.5;">
-                零伺服器架構！房主建立 4 碼房號，好友輸入房號透過 WebRTC DataChannel 直連同場對戰（空位自動補 AI）。
+                房主建立 4 碼房號，好友輸入房號即可同場對戰（空位自動補 AI）。
               </div>
             </div>
-            <button id="btn-lobby-p2p" class="cta-cyan" style="border-color:#34d399;color:#d1fae5;">建立 / 加入 P2P 房間</button>
+            <button id="btn-lobby-p2p" class="cta-cyan" style="border-color:#34d399;color:#d1fae5;">建立 / 加入好友房間</button>
           </div>
           <div class="lobby-card">
             <div>
@@ -590,13 +590,13 @@
     <div id="p2p-modal" class="neo-overlay" style="z-index:55;">
       <div class="modal-card" style="border-color:#34d399;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h3 style="margin:0;color:#34d399;">🌐 好友房間號 WebRTC P2P 對戰</h3>
+          <h3 style="margin:0;color:#34d399;">🌐 好友房間對戰</h3>
           <button id="btn-p2p-close">關閉</button>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
           <div class="bot-section" style="margin-top:0;">
             <strong style="color:#fbbf24;">當房主建立房間</strong>
-            <div style="font-size:11px;color:#94a3b8;margin:6px 0;">生成 4 碼房間號，分享給同一伺服器／信令下的好友直連。</div>
+            <div style="font-size:11px;color:#94a3b8;margin:6px 0;">生成 4 碼房間號，分享給開啟同一網址的好友。</div>
             <button id="btn-p2p-create" class="cta-amber" style="width:100%;">建立新房間</button>
             <div id="p2p-host-info" style="margin-top:8px;font-size:12px;color:#fde68a;display:none;">
               房間號：<strong id="p2p-code-display" style="font-size:18px;letter-spacing:3px;color:#38bdf8;">----</strong>
@@ -796,7 +796,8 @@
 <script src="/art/animator.js?v=12"></script>
 <script src="/art/camera_controller.js?v=1"></script>
 <script src="/art/engine.js?v=16"></script>
-<script src="/p2p_room.js?v=1"></script>
+<script src="/state_client.js?v=3"></script>
+<script src="/p2p_room.js?v=3"></script>
 <script>
 const VOXEL_UNIT = 0.05; // 統一 0.05m 半尺寸微體素單元
 const soloRoomId = sessionStorage.getItem("arena_room_id") || ("S_" + Math.random().toString(36).slice(2, 8).toUpperCase());
@@ -825,7 +826,7 @@ const p2pRoom = new window.__P2PRoom({
     if (badge) {
       if (p2pRoom.code) {
         badge.style.display = "";
-        badge.textContent = `P2P[${p2pRoom.code}] ${p2pRoom.role === "host" ? "房主" : p2pRoom.fighterId}`;
+        badge.textContent = `房間[${p2pRoom.code}] ${p2pRoom.role === "host" ? "房主" : p2pRoom.fighterId}`;
       } else {
         badge.style.display = "none";
       }
@@ -838,40 +839,17 @@ const p2pRoom = new window.__P2PRoom({
       listEl.innerHTML = '<span style="color:#64748b">目前無連線成員</span>';
       return;
     }
-    listEl.innerHTML = peers.map(p =>
-      `<div style="padding:3px 0;border-bottom:1px solid #1e293b;">${p.is_host ? "👑 " : "🎮 "}<strong>${p.name}</strong> → <code>${p.fighter_id}</code></div>`
-    ).join("");
-  },
-  onGuestState(nextState, guestFid) {
-    if (nextState.match_id !== undefined && nextState.match_id !== lastMatchId) {
-      lastMatchId = nextState.match_id;
-      resetVisualEffects();
-    }
-    const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
-    state = nextState;
-    if (state.phase === "RUNNING" && lobbyVisible) {
-      lobbyVisible = false;
-      document.getElementById("lobby-overlay").classList.remove("visible");
-      document.getElementById("p2p-modal").classList.remove("visible");
-    }
-    if (controlledId !== guestFid) {
-      controlledId = guestFid;
-      sidebarCollapsed = true;
-      followControlled = true;
-      camCtrl.setLocked(true);
-      updateFollowBtn();
-      updateToolbarVisibility();
-    }
-    if (!sameTick) {
-      syncScene(state);
-      updateSidebar();
-      renderMinimap();
-      renderPostMatchModal(state);
-    } else if (state.phase === "DRAFT") {
-      renderDraftModal();
-    } else if (state.finished) {
-      renderPostMatchModal(state);
-    }
+    // 暱稱是別人輸入的，一律當純文字放入，不可組成 HTML
+    listEl.replaceChildren(...peers.map(p => {
+      const row = document.createElement("div");
+      row.style.cssText = "padding:3px 0;border-bottom:1px solid #1e293b;";
+      const name = document.createElement("strong");
+      name.textContent = p.name;
+      const seat = document.createElement("code");
+      seat.textContent = p.fighter_id;
+      row.append(p.is_host ? "👑 " : "🎮 ", name, " → ", seat);
+      return row;
+    }));
   },
 });
 const hudCanvas = document.getElementById("hud-overlay");
@@ -2243,10 +2221,6 @@ function renderSkillBarAndShop() {
 async function selectDraftPower(powerId) {
   const takeOverChk = document.getElementById("chk-draft-takeover").checked;
   const fid = state?.draft?.fighter_id || "f_1";
-  if (p2pRoom.isGuestConnected()) {
-    p2pRoom.sendGuestDraftSelect(powerId);
-    return;
-  }
   await fetch("/api/draft/select", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -2263,10 +2237,6 @@ async function selectDraftPower(powerId) {
 }
 
 document.getElementById("btn-draft-reroll").onclick = async () => {
-  if (p2pRoom.isGuestConnected()) {
-    p2pRoom.sendGuestDraftReroll();
-    return;
-  }
   const btn = document.getElementById("btn-draft-reroll");
   const fid = state?.draft?.fighter_id || "f_1";
   btn.disabled = true;
@@ -2684,9 +2654,11 @@ async function resetAndStartMatch({ numFighters = 6, enterDraft = true, tutorial
       body: JSON.stringify({ take_over_id: takeOverId })
     });
   }
+  // 重開一局會清空真人席位，房主要把好友的席位登記回去
+  if (p2pRoom.isHostActive()) await p2pRoom.syncMultiHumanSeats();
   art.resetMatch();
-  const res = await fetch("/api/state");
-  const fresh = await res.json();
+  const { state: fresh } = await window.__fetchArenaState();
+  if (!fresh) throw new Error("讀取對戰狀態失敗");
   state = fresh;
   lastMatchId = fresh.match_id;
   replayCount = fresh.replay_count || 0;
@@ -3105,7 +3077,6 @@ document.getElementById("btn-p2p-start").onclick = async () => {
   document.getElementById("p2p-modal").classList.remove("visible");
   const seatCount = Math.max(6, p2pRoom.peers.length || 2);
   await resetAndStartMatch({ numFighters: seatCount, enterDraft: false, tutorial: false, takeOverId: "f_1" });
-  await p2pRoom.syncMultiHumanSeats();
 };
 document.getElementById("btn-lobby-spectate").onclick = () => {
   tutorialState.active = false;
@@ -3180,10 +3151,11 @@ document.getElementById("btn-reset").onclick = async () => {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ schedule_mode: mode, enter_draft: true })
     });
+    if (p2pRoom.isHostActive()) await p2pRoom.syncMultiHumanSeats();
     art.resetMatch();
     state = null;
-    const res = await fetch("/api/state");
-    const fresh = await res.json();
+    const { state: fresh } = await window.__fetchArenaState();
+    if (!fresh) throw new Error("讀取對戰狀態失敗");
     state = fresh;
     lastMatchId = fresh.match_id;
     replayCount = fresh.replay_count || 0;
@@ -3285,10 +3257,13 @@ window.addEventListener("keydown", e => {
 window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 let lastAutoPickupMs = 0;
+let lastSocketActionMs = 0;
 let targetCamYaw = camYaw;
 
 async function sendHumanInputStep() {
   if (actionInFlight) return;
+  // 伺服器每秒 20 拍、每人只排 4 個操作；持續動作配合拍數送，才不會把閃避等單次按鍵擠掉
+  if (actionQueue.length === 0 && performance.now() - lastSocketActionMs < 45) return;
   if (!controlledId || replayMode || !state || state.phase !== "RUNNING" || state.paused) return;
   const cf = state.fighters.find(f => f.id === controlledId);
   if (!cf || cf.form === "ELIMINATED") return;
@@ -3376,8 +3351,8 @@ async function sendHumanInputStep() {
     interact_kind
   };
 
-  if (p2pRoom.isGuestConnected()) {
-    p2pRoom.sendGuestAction(actionPayload);
+  if (window.__ArenaSocket.sendAction(actionPayload)) {
+    lastSocketActionMs = performance.now();
     return;
   }
 
@@ -3396,58 +3371,102 @@ async function sendHumanInputStep() {
 
 setInterval(sendHumanInputStep, 25);
 
+// 房間額滿、限流或伺服器重啟時，在畫面上方顯示原因；傳空字串即隱藏
+function showServerNotice(msg) {
+  let el = document.getElementById("server-notice");
+  if (!msg) {
+    if (el) el.style.display = "none";
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "server-notice";
+    el.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9999;max-width:90vw;padding:10px 16px;border-radius:6px;background:#7f1d1d;color:#fff;font-size:14px;";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.display = "";
+}
+
+function applyServerState(nextState) {
+  if (nextState.match_id !== undefined && nextState.match_id !== lastMatchId) {
+    lastMatchId = nextState.match_id;
+    resetVisualEffects();
+  }
+  const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
+  state = nextState;
+  replayCount = state.replay_count || 0;
+  if (cloudGuestFid && state.phase === "RUNNING" && lobbyVisible) {
+    lobbyVisible = false;
+    document.getElementById("lobby-overlay").classList.remove("visible");
+    document.getElementById("p2p-modal").classList.remove("visible");
+  }
+  const serverHuman = cloudGuestFid || state.human_id || null;
+  if (serverHuman !== controlledId) {
+    controlledId = serverHuman;
+    followControlled = !!serverHuman;
+    sidebarCollapsed = !!serverHuman;
+    if (cloudGuestFid) camCtrl.setLocked(true);
+    updateFollowBtn();
+    updateToolbarVisibility();
+  }
+  if (!sameTick) {
+    syncScene(state);
+    updateSidebar();
+    renderMinimap();
+    updateTutorialTracker(state);
+    renderPostMatchModal(state);
+  } else if (state.phase === "DRAFT") {
+    renderDraftModal();
+  } else if (state.finished) {
+    renderPostMatchModal(state);
+  }
+  const btnPause = document.getElementById("btn-pause");
+  const pauseTxt = state.paused ? "繼續" : "暫停";
+  if (btnPause && btnPause.textContent !== pauseTxt) btnPause.textContent = pauseTxt;
+  if (state.schedule_mode) {
+    const ms = document.getElementById("mode-select");
+    if (ms && ms.value !== state.schedule_mode) ms.value = state.schedule_mode;
+  }
+}
+
+// 推送來的狀態；重播中或切換流程未完成時忽略，由 pollState 補抓一次最新狀態
+function onPushedState(nextState) {
+  if (replayMode || syncedKey !== syncKey()) return;
+  try {
+    applyServerState(nextState);
+  } catch (e) {
+    console.error("[onPushedState]", e);
+  }
+}
+
+// 換局、離開重播、換房或換視角後，要先用 HTTP 對齊一次才接受推送
+const syncKey = () => `${pollEpoch}|${activeRoomId}|${cloudGuestFid}`;
+let syncedKey = "";
+
 async function pollState() {
-  if (!replayMode && !p2pRoom.isGuestConnected()) {
-    const myEpoch = pollEpoch;
+  // 分頁在背景時改用低頻輪詢，不佔用推送
+  const live = window.__ArenaSocket.sync(!document.hidden, activeRoomId, cloudGuestFid, onPushedState);
+  if (!replayMode && !(live && syncedKey === syncKey())) {
+    const myKey = syncKey();
     try {
-      const stateUrl = cloudGuestFid ? `/api/state?viewer_id=${encodeURIComponent(cloudGuestFid)}` : "/api/state";
-      const res = await fetch(stateUrl);
-      const nextState = await res.json();
-      if (replayMode || myEpoch !== pollEpoch) {
-        setTimeout(pollState, 45);
+      const { res, state: nextState } = await window.__fetchArenaState(cloudGuestFid);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showServerNotice(err.error || `伺服器忙碌中（HTTP ${res.status}），自動重試…`);
+        setTimeout(pollState, 2500);
         return;
       }
-      if (nextState.match_id !== undefined && nextState.match_id !== lastMatchId) {
-        lastMatchId = nextState.match_id;
-        resetVisualEffects();
-      }
-      const sameTick = state && nextState.tick === state.tick && nextState.phase === state.phase && nextState.match_id === state.match_id && nextState.paused === state.paused;
-      state = nextState;
-      replayCount = state.replay_count || 0;
-      if (cloudGuestFid && state.phase === "RUNNING" && lobbyVisible) {
-        lobbyVisible = false;
-        document.getElementById("lobby-overlay").classList.remove("visible");
-        document.getElementById("p2p-modal").classList.remove("visible");
-      }
-      const serverHuman = cloudGuestFid || state.human_id || null;
-      if (serverHuman !== controlledId) {
-        controlledId = serverHuman;
-        followControlled = !!serverHuman;
-        sidebarCollapsed = !!serverHuman;
-        updateFollowBtn();
-        updateToolbarVisibility();
-      }
-      if (!sameTick) {
-        syncScene(state);
-        updateSidebar();
-        renderMinimap();
-        updateTutorialTracker(state);
-        renderPostMatchModal(state);
-      } else if (state.phase === "DRAFT") {
-        renderDraftModal();
-      } else if (state.finished) {
-        renderPostMatchModal(state);
-      }
-      const btnPause = document.getElementById("btn-pause");
-      const pauseTxt = state.paused ? "繼續" : "暫停";
-      if (btnPause && btnPause.textContent !== pauseTxt) btnPause.textContent = pauseTxt;
-      if (state.schedule_mode) {
-        const ms = document.getElementById("mode-select");
-        if (ms && ms.value !== state.schedule_mode) ms.value = state.schedule_mode;
+      showServerNotice("");
+      if (!replayMode && myKey === syncKey()) {
+        applyServerState(nextState);
+        syncedKey = myKey;
       }
     } catch (e) {
       console.error("[pollState]", e);
     }
+  } else if (live) {
+    showServerNotice("");
   }
   setTimeout(pollState, document.hidden ? 600 : 45);
 }

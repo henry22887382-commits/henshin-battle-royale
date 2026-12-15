@@ -27,3 +27,6 @@ bots/incoming/*.py
 bots/uploaded/*.py
 bots/uploaded/sources.json
 bots/rejected/
+
+# 主機部署設定
+.env
