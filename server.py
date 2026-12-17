@@ -126,6 +126,8 @@ def _list_saved_replays() -> list[dict[str, Any]]:
 
 
 class SimulationController:
+    is_preview = False  # True 代表「房間尚未建立」時給大廳看的唯讀樣板，沒有時鐘
+
     def __init__(self, registry: BotRegistry | None = None) -> None:
         self.lock = threading.Lock()
         self.last_access = time.time()
@@ -480,6 +482,8 @@ class RoomManager:
         # 單一 IP 同時擁有的房間數上限；0 代表不限制。
         self.max_rooms_per_ip = max(0, int(os.environ.get("MAX_ROOMS_PER_IP", "3")))
         self.room_owner: dict[str, str] = {}
+        self._preview_lock = threading.Lock()
+        self._preview: SimulationController | None = None
 
     @staticmethod
     def sanitize_room_id(raw: str | None) -> str:
@@ -533,7 +537,35 @@ class RoomManager:
                 self.room_owner[rid] = owner
             t = threading.Thread(target=ctrl.step_loop, name=f"room-{rid}", daemon=True)
             t.start()
-            return ctrl, ""
+        self._wake_preview()
+        return ctrl, ""
+
+    def peek(self, raw_room_id: str | None = None) -> SimulationController | None:
+        """只讀查詢：房間存在就回傳（並續命），不存在回 None；絕不建立、不佔名額。"""
+        rid = self.sanitize_room_id(raw_room_id)
+        now = time.time()
+        with self._lock:
+            self._prune_idle_locked(now)
+            ctrl = self.rooms.get(rid)
+            if ctrl is not None:
+                ctrl.last_access = now
+            return ctrl
+
+    def preview(self) -> SimulationController:
+        """房間尚未建立時，只讀請求看到的大廳畫面：不在 rooms 內、沒有時鐘執行緒、不計名額。"""
+        with self._preview_lock:
+            if self._preview is None:
+                ctrl = SimulationController(registry=self.registry)
+                ctrl.is_preview = True
+                self._preview = ctrl
+            return self._preview
+
+    def _wake_preview(self) -> None:
+        """有房間被建立時喚醒停在大廳畫面的 WebSocket，讓它們立刻改接真房間。"""
+        p = self._preview
+        if p is not None:
+            with p.lock:
+                p.invalidate_state_cache()  # 版本號加一並喚醒等待者
 
     def count(self) -> int:
         with self._lock:
@@ -635,16 +667,15 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": False, "error": "連線數已達上限"}, status=HTTPStatus.TOO_MANY_REQUESTS)
             return
         try:
-            ctrl = self._get_ctrl(parsed)
-            if ctrl is None:
-                return
+            # 只讀連線不建房間：房間還沒開時先接大廳樣板，開局後在 _run_websocket 內改接真房間
+            ctrl = self._view_ctrl(parsed)
             self.send_response(HTTPStatus.SWITCHING_PROTOCOLS)
             for name, value in reply.items():
                 self.send_header(name, value)
             self.end_headers()
             self.connection.settimeout(WS_TIMEOUT_S)
             ws = WebSocketConnection(self.rfile, self.connection, "Sec-WebSocket-Extensions" in reply, WS_MAX_FRAMES_PER_5S)
-            self._run_websocket(ws, ctrl, parse_qs(parsed.query).get("viewer_id", [""])[0])
+            self._run_websocket(ws, ctrl, parse_qs(parsed.query).get("viewer_id", [""])[0], self._room_id(parsed))
         except (OSError, WebSocketClosed):
             pass
         finally:
@@ -653,14 +684,23 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                 if _WS_BY_IP[ip] <= 0:
                     del _WS_BY_IP[ip]
 
-    def _run_websocket(self, ws: WebSocketConnection, ctrl: SimulationController, viewer_id: str) -> None:
+    def _run_websocket(
+        self, ws: WebSocketConnection, ctrl: SimulationController, viewer_id: str, room_id: str = "default"
+    ) -> None:
         done = threading.Event()
         counts = {"sent": 0, "acked": 0}
+        cur = [ctrl]  # 目前接的房間；大廳樣板會在真房間出現時被換掉
 
         def push() -> None:
             seen_rev, obs_key, last_send, last_beat = -1, "", 0.0, time.monotonic()
             try:
-                while not done.is_set() and not ctrl.closed:
+                while not done.is_set() and not cur[0].closed:
+                    ctrl = cur[0]
+                    if ctrl.is_preview:
+                        real = ROOMS.peek(room_id)
+                        if real is not None:
+                            cur[0] = ctrl = real
+                            seen_rev, obs_key = -1, ""
                     ctrl.last_access = time.time()
                     now = time.monotonic()
                     if now - last_beat >= WS_HEARTBEAT_S:
@@ -672,7 +712,9 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                             return
                         done.wait(0.02)
                         continue
-                    if ctrl.wait_state_change(seen_rev, 1.0) == seen_rev:
+                    if ctrl.wait_state_change(seen_rev, 1.0) == seen_rev or (
+                        ctrl.is_preview and ROOMS.peek(room_id) is not None
+                    ):
                         continue
                     wait_s = last_send + WS_MIN_INTERVAL_S - time.monotonic()
                     if wait_s > 0:
@@ -703,20 +745,28 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     payload = json.loads(data)
                 except (ValueError, RecursionError):
                     return
-                if isinstance(payload, dict):
-                    ctrl.submit_action(payload)
+                if isinstance(payload, dict) and not cur[0].is_preview:
+                    cur[0].submit_action(payload)
         finally:
             done.set()
             pusher.join(timeout=2.0)
 
-    def _get_ctrl(self, parsed: Any = None) -> SimulationController | None:
+    def _room_id(self, parsed: Any = None) -> str:
         raw_room = ""
         if parsed is not None and getattr(parsed, "query", ""):
             qs = parse_qs(parsed.query)
             raw_room = str(qs.get("room", [""])[0] or "")
         if not raw_room:
             raw_room = str(self.headers.get("X-Room-Id", "") or "")
-        ctrl, reason = ROOMS.acquire(raw_room or "default", self._client_ip())
+        return raw_room or "default"
+
+    def _view_ctrl(self, parsed: Any = None) -> SimulationController:
+        """只讀請求用：房間存在回真房間，否則回大廳樣板；不建房間、不佔名額。"""
+        return ROOMS.peek(self._room_id(parsed)) or ROOMS.preview()
+
+    def _get_ctrl(self, parsed: Any = None) -> SimulationController | None:
+        """會改變對戰的請求用：房間不存在就建立（受單一 IP 與整台上限約束）。"""
+        ctrl, reason = ROOMS.acquire(self._room_id(parsed), self._client_ip())
         if ctrl is None and reason == "ip_limit":
             self._send_json(
                 {"ok": False, "error": f"同一個網路最多同時開 {ROOMS.max_rooms_per_ip} 間房，請先關閉其他分頁或稍後再試"},
@@ -735,9 +785,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/state":
-            ctrl = self._get_ctrl(parsed)
-            if ctrl is None:
-                return
+            ctrl = self._view_ctrl(parsed)
             qs = parse_qs(parsed.query)
             # 客戶端帶上手邊的障礙物版本鍵；相同就省略 obstacles，沒帶則一律回完整狀態
             _, _, entry = ctrl.render_state(qs.get("viewer_id", [""])[0], qs.get("obs_key", [""])[0])
@@ -791,11 +839,9 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/bots":
-            ctrl = self._get_ctrl(parsed)
-            if ctrl is None:
-                return
+            ctrl = self._view_ctrl(parsed)
             with ctrl.lock:
-                preview = [e.to_public_dict() for e in ctrl.selected_roster]
+                preview =[e.to_public_dict() for e in ctrl.selected_roster]
                 cfg = ctrl.bot_config.to_dict()
                 phase = ctrl.phase
             self._send_json({
@@ -808,9 +854,7 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             return
 
         if route == "/api/replay":
-            ctrl = self._get_ctrl(parsed)
-            if ctrl is None:
-                return
+            ctrl = self._view_ctrl(parsed)
             qs = parse_qs(parsed.query)
             try:
                 idx = int(qs.get("index", ["0"])[0])
@@ -976,6 +1020,15 @@ class ArenaHandler(SimpleHTTPRequestHandler):
             })
             return
 
+        if route == "/api/action":
+            # 操作只送給已存在的房間；房間不存在代表沒有進行中的對戰，不為它建房
+            ctrl = ROOMS.peek(self._room_id(parsed))
+            if ctrl is not None:
+                ctrl.submit_action(payload)
+            self._send_json({"ok": True})
+            return
+
+        # 以下都是會改變對戰的請求：第一次出現時才建立房間
         ctrl = self._get_ctrl(parsed)
         if ctrl is None:
             return
@@ -1114,11 +1167,6 @@ class ArenaHandler(SimpleHTTPRequestHandler):
                     ctrl._live_replay_player = None
                     ctrl.invalidate_state_cache()
             self._send_json({"ok": True, "replay_count": player.frame_count, "meta": player.meta})
-            return
-
-        if route == "/api/action":
-            ctrl.submit_action(payload)
-            self._send_json({"ok": True})
             return
 
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
